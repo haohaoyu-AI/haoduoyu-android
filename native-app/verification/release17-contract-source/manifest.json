@@ -1,0 +1,74 @@
+[
+  {
+    "path": "src/todos.mjs",
+    "local": "todos.mjs",
+    "gitBlobSha1": "c67fe312f3c402727e4ff3c1bee0becfc49ed9a6",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/todos.mjs",
+    "bytes": 14885,
+    "sha256": "8e87d53031b6f9f3e510de25733cacbeea6b9049a8a871123da5108f1c3de6bc",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/todo-templates.mjs",
+    "local": "todo-templates.mjs",
+    "gitBlobSha1": "bd41759820054edb3255e726346a71e0385a5c31",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/todo-templates.mjs",
+    "bytes": 8359,
+    "sha256": "ae4b740e19221cd8fdc2137f0aeb1606ae49a4a986dbbb22a671b3d21a403732",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/todo-preferences.mjs",
+    "local": "todo-preferences.mjs",
+    "gitBlobSha1": "7b7668400a166fb5f8fd7494d62e9e907560cc17",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/todo-preferences.mjs",
+    "bytes": 2598,
+    "sha256": "f5fb4fb463b3be71ea41682740ad80678ee97f76cce7d248c0ab7add327d0fdd",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/business-access.mjs",
+    "local": "business-access.mjs",
+    "gitBlobSha1": "6576473dddf66100efb9aafbe13a0b49c9fc1114",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/business-access.mjs",
+    "bytes": 1074,
+    "sha256": "14ac390e37013ab810ddcec96e0857986bd3a087aa17906771e971d4641f0693",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/public-business.mjs",
+    "local": "public-business.mjs",
+    "gitBlobSha1": "e90beb56e605e63d89f017cbbfbf1ce29d5b797d",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/public-business.mjs",
+    "bytes": 6339,
+    "sha256": "2b3e1496961ce660f6d87539488841aa6eaad6fa163c1286a3eb0ed4d58f5bc8",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/workbench-snapshot.mjs",
+    "local": "workbench-snapshot.mjs",
+    "gitBlobSha1": "5d87103e6cefb313195caac69c468180e390d8ea",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/workbench-snapshot.mjs",
+    "bytes": 12628,
+    "sha256": "76a98aa12d42bd03797886c10d4000aa076794b99658b9df3fa6c1efcefcc36f",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/note-entries.mjs",
+    "local": "note-entries.mjs",
+    "gitBlobSha1": "ed7f66dc8ebd2e72e40b885c513c6c4a1b7af9f4",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/note-entries.mjs",
+    "bytes": 14302,
+    "sha256": "6e15550a62036df768414c73628681b6af51d393fe9aa2098da8b142e9eabffa",
+    "gitBlobVerified": true
+  },
+  {
+    "path": "src/note-entry-validation.mjs",
+    "local": "note-entry-validation.mjs",
+    "gitBlobSha1": "c5ca7d537a38bde90128025f2a195b2560de2a7c",
+    "url": "https://github.com/haohaoyu-AI/haoduoyu-web/blob/5044ed66af80f9593879453d23c88c3851a06f12/src/note-entry-validation.mjs",
+    "bytes": 3024,
+    "sha256": "7722345e648be29c90d0963a13a535aded2d2793e47778392083c8ad470c2e84",
+    "gitBlobVerified": true
+  }
+]

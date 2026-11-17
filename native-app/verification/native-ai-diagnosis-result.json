@@ -1,0 +1,172 @@
+{
+  "scope": "Focused native AI diagnosis module; parent owns final Main/navigation integration and aggregate verification",
+  "test_result": {
+    "complete_pass": true,
+    "tests": 44,
+    "failures": 0,
+    "source_inputs_stable_during_run": true,
+    "suites": [
+      {
+        "class": "xyz.haoduoyu.personal.modules.DiagnosisReaderTest",
+        "exit_code": 0,
+        "timed_out": false,
+        "tests": 9,
+        "failures": 0,
+        "complete_pass": true,
+        "log": "xyz.haoduoyu.personal.modules.DiagnosisReaderTest.log"
+      },
+      {
+        "class": "xyz.haoduoyu.personal.modules.LocalDiagnosisStoreTest",
+        "exit_code": 0,
+        "timed_out": false,
+        "tests": 8,
+        "failures": 0,
+        "complete_pass": true,
+        "log": "xyz.haoduoyu.personal.modules.LocalDiagnosisStoreTest.log"
+      },
+      {
+        "class": "xyz.haoduoyu.personal.modules.NativeAiDiagnosisActivityTest",
+        "exit_code": 0,
+        "timed_out": false,
+        "tests": 14,
+        "failures": 0,
+        "complete_pass": true,
+        "log": "xyz.haoduoyu.personal.modules.NativeAiDiagnosisActivityTest.log"
+      },
+      {
+        "class": "xyz.haoduoyu.personal.modules.ModuleRuntimeTest",
+        "exit_code": 0,
+        "timed_out": false,
+        "tests": 13,
+        "failures": 0,
+        "complete_pass": true,
+        "log": "xyz.haoduoyu.personal.modules.ModuleRuntimeTest.log"
+      }
+    ],
+    "finished_utc": "2026-11-09T09:53:08.063215+00:00"
+  },
+  "android_release_assemble": "passed",
+  "android_release_lint": {
+    "errors": 0,
+    "warnings": 106,
+    "suppressions_added": false
+  },
+  "module_build_apk": {
+    "path": "native-app/android/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "bytes": 429812,
+    "sha256": "831938caf61d2ed7b7b26fd50bd39698c473b87ee76037d8874d30d129584c62",
+    "zip_crc_valid": true,
+    "unsigned": true,
+    "apksigner_verify_exit": 1,
+    "package": "xyz.haoduoyu.personal",
+    "installable_release": false,
+    "not_final_integrated_app": true
+  },
+  "source_sha256": {
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/DiagnosisReader.java": "20f1f56f86c3764156aada768b28f8c6c452ce1f40114580da116d1da76af4ad",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/LocalDiagnosisStore.java": "647b42c2d77db2d6e3b837aec31901a577bfa64f77e8e22de1f4096abaff607e",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/NativeAiDiagnosisActivity.java": "1a6643763619c54eabaa72d45f651a8f74485a56577d6bb92f4303b8d2dc9b97",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ModuleRuntime.java": "a347e531a509dbdcbb6fea46365057d5a79c5d166a2e4f49d7d1b1ad879e5cae",
+    "native-app/android/app/src/test/java/xyz/haoduoyu/personal/modules/DiagnosisReaderTest.java": "7dcb804c108fcbf5c079ee41c7401723a88e893c0662e829d13edcc49b9c994b",
+    "native-app/android/app/src/test/java/xyz/haoduoyu/personal/modules/LocalDiagnosisStoreTest.java": "987138fe148884812b76b75a6e565183b25d42ca23c745bba4ced0c678a2b48b",
+    "native-app/android/app/src/test/java/xyz/haoduoyu/personal/modules/NativeAiDiagnosisActivityTest.java": "4a8a11cb6d86fd91316e00878b9e11a0c72b78bf94b3f1a843452ae9088ca5e6",
+    "native-app/android/app/src/test/java/xyz/haoduoyu/personal/modules/ModuleRuntimeTest.java": "7a1461418212f94d9fdc4f1aa82d3ff910590cc5ab379f8b6d43c7d582e97847",
+    "native-app/android/app/src/main/AndroidManifest.xml": "576b908b55856793180461fda53010e8af2bf9e609b3126818d201213f98230a",
+    "native-app/verification/jvm-tests/build.gradle": "fedb27d20bbbfad7591facdace270c7d073473a2162b9253f81dc3b46584ec85"
+  },
+  "parent_navigation_dependencies": {
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/NativeModuleCatalog.java": "0f7ba064f2e042b3a995582b2fdef64e5748a9c52c64f9fae9dd37a16dd54044",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/NativeNavigation.java": "f6d93b792bc0ecbbc007e4084fb66069b7b58c7d31fec4b43a1f0c4eb9425497"
+  },
+  "renders": [
+    {
+      "path": "validation/native-ai-diagnosis-renders/diagnosis-help-360.png",
+      "bytes": 164805,
+      "sha256": "ba68ef81d51589ca14124c114403098c0489d0cf0dfaa9a3b6c0065a01941e6f",
+      "receipt": {
+        "image": "diagnosis-help-360.png",
+        "width": 360,
+        "height": 800,
+        "renderer": "Robolectric GraphicsMode.NATIVE / Android native View.draw and Skia",
+        "theme": "Theme.Material.Light.NoActionBar before onCreate",
+        "viewport": "App content only. System bars, cutout and IME insets explicitly zero. No crop.",
+        "native_scroll_y": 0,
+        "viewport_top": 64,
+        "viewport_height": 660,
+        "synthetic_data_only": true,
+        "network_requests": 0,
+        "webview_count": 0,
+        "physical_device_acceptance": false
+      }
+    },
+    {
+      "path": "validation/native-ai-diagnosis-renders/diagnosis-report-360.png",
+      "bytes": 174630,
+      "sha256": "596a9bf9796ae74a0f2d33b541885ec8bb76fa62df40cb4ba8f4f2d825d90856",
+      "receipt": {
+        "image": "diagnosis-report-360.png",
+        "width": 360,
+        "height": 800,
+        "renderer": "Robolectric GraphicsMode.NATIVE / Android native View.draw and Skia",
+        "theme": "Theme.Material.Light.NoActionBar before onCreate",
+        "viewport": "App content only. System bars, cutout and IME insets explicitly zero. No crop.",
+        "native_scroll_y": 430,
+        "viewport_top": 64,
+        "viewport_height": 660,
+        "synthetic_data_only": true,
+        "network_requests": 0,
+        "webview_count": 0,
+        "physical_device_acceptance": false
+      }
+    },
+    {
+      "path": "validation/native-ai-diagnosis-renders/diagnosis-reports-calendar-320.png",
+      "bytes": 167774,
+      "sha256": "c78b3688214c003c066885c7f4acc9f50c993f21aaec63c4bf71d4e146ffede3",
+      "receipt": {
+        "image": "diagnosis-reports-calendar-320.png",
+        "width": 320,
+        "height": 800,
+        "renderer": "Robolectric GraphicsMode.NATIVE / Android native View.draw and Skia",
+        "theme": "Theme.Material.Light.NoActionBar before onCreate",
+        "viewport": "App content only. System bars, cutout and IME insets explicitly zero. No crop.",
+        "native_scroll_y": 0,
+        "viewport_top": 64,
+        "viewport_height": 660,
+        "synthetic_data_only": true,
+        "network_requests": 0,
+        "webview_count": 0,
+        "physical_device_acceptance": false
+      }
+    },
+    {
+      "path": "validation/native-ai-diagnosis-renders/diagnosis-reports-calendar-360.png",
+      "bytes": 181496,
+      "sha256": "994c4eeeb1346a7e0ecd4be85c99ed627ecc8934d62780165529ce356c7d78cb",
+      "receipt": {
+        "image": "diagnosis-reports-calendar-360.png",
+        "width": 360,
+        "height": 800,
+        "renderer": "Robolectric GraphicsMode.NATIVE / Android native View.draw and Skia",
+        "theme": "Theme.Material.Light.NoActionBar before onCreate",
+        "viewport": "App content only. System bars, cutout and IME insets explicitly zero. No crop.",
+        "native_scroll_y": 0,
+        "viewport_top": 64,
+        "viewport_height": 660,
+        "synthetic_data_only": true,
+        "network_requests": 0,
+        "webview_count": 0,
+        "physical_device_acceptance": false
+      }
+    }
+  ],
+  "production_api_used": false,
+  "paid_api_called": false,
+  "website_modified": false,
+  "credentials_created_or_accessed": false,
+  "phone_installed": false,
+  "user_data_cleared": false,
+  "diagnosis_store_included_in_core_backup": false,
+  "whole_diagnosis_store_export_implemented": false,
+  "physical_device_acceptance": false
+}

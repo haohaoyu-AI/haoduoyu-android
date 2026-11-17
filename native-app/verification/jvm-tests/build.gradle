@@ -1,0 +1,332 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import org.gradle.api.artifacts.transform.InputArtifact
+import org.gradle.api.artifacts.transform.TransformAction
+import org.gradle.api.artifacts.transform.TransformOutputs
+import org.gradle.api.artifacts.transform.TransformParameters
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
+
+plugins { id 'java' }
+
+// This is a separate verification project. It does not apply AGP or use an Android SDK.
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+abstract class AarClassesToJar implements TransformAction<TransformParameters.None> {
+    @InputArtifact
+    abstract Provider<FileSystemLocation> getInputArtifact()
+
+    @Override
+    void transform(TransformOutputs outputs) {
+        File aar = inputArtifact.get().asFile
+        new ZipFile(aar).withCloseable { zip ->
+            def classes = zip.getEntry('classes.jar')
+            if (classes == null) {
+                throw new GradleException("AAR has no classes.jar: ${aar.name}")
+            }
+            File target = outputs.file(aar.name.replaceFirst(/\.aar$/, '') + '-classes.jar')
+            zip.getInputStream(classes).withCloseable { input ->
+                target.withOutputStream { output -> output << input }
+            }
+        }
+    }
+}
+
+def artifactType = ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+dependencies {
+    registerTransform(AarClassesToJar) {
+        from.attribute(artifactType, 'aar')
+        to.attribute(artifactType, 'jar')
+    }
+}
+configurations.configureEach {
+    if (canBeResolved) { attributes.attribute(artifactType, 'jar') }
+}
+
+dependencies {
+    // android-all is Robolectric's Maven-hosted AOSP framework, not Google's SDK package.
+    compileOnly 'org.robolectric:android-all:15-robolectric-12650502'
+    testCompileOnly 'org.robolectric:android-all:15-robolectric-12650502'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testRuntimeOnly 'org.robolectric:android-all:15-robolectric-12650502'
+    // Preinstrumented API 28/runtime and API 35/resource frameworks are verified
+    // separately by ../fetch-robolectric-frameworks.py and used strictly offline.
+}
+
+def androidProject = file('../../android')
+def appGradle = new File(androidProject, 'app/build.gradle')
+def generatedBuildConfig = layout.buildDirectory.dir('generated/sources/buildConfig')
+
+tasks.register('generateVerificationBuildConfig') {
+    inputs.file(appGradle)
+    outputs.dir(generatedBuildConfig)
+    doLast {
+        String source = appGradle.getText('UTF-8')
+        def required = { String pattern ->
+            def match = source =~ pattern
+            if (!match.find()) { throw new GradleException("Cannot read app metadata: ${pattern}") }
+            match.group(1)
+        }
+        String namespace = required(/namespace\s+['"]([^'"]+)['"]/)
+        String applicationId = required(/applicationId\s+['"]([^'"]+)['"]/)
+        String versionName = required(/versionName\s+['"]([^'"]+)['"]/)
+        String versionCode = required(/versionCode\s+(\d+)/)
+        File output = new File(generatedBuildConfig.get().asFile, namespace.replace('.', '/') + '/BuildConfig.java')
+        output.parentFile.mkdirs()
+        output.setText("""// Test-only release metadata read from the current app/build.gradle.
+package ${namespace};
+public final class BuildConfig {
+    public static final boolean DEBUG = false;
+    public static final String APPLICATION_ID = ${JsonOutput.toJson(applicationId)};
+    public static final String BUILD_TYPE = "release";
+    public static final int VERSION_CODE = ${versionCode};
+    public static final String VERSION_NAME = ${JsonOutput.toJson(versionName)};
+    private BuildConfig() {}
+}
+""", 'UTF-8')
+    }
+}
+
+def coreDomainClasses = [
+    'xyz.haoduoyu.personal.TodoRemarkPresentationTest',
+    'xyz.haoduoyu.personal.offline.NativeNoteLabelsReadTest',
+    'xyz.haoduoyu.personal.NativeNotesLabelsTest',
+    'xyz.haoduoyu.personal.offline.LocalRepositoryTest',
+    'xyz.haoduoyu.personal.offline.LocalFeatureRepositoryTest',
+    'xyz.haoduoyu.personal.offline.SyncEngineTest',
+    'xyz.haoduoyu.personal.offline.ReadOnlyWebsiteImportTest',
+    'xyz.haoduoyu.personal.offline.NativeCoreRepositoryTest',
+    'xyz.haoduoyu.personal.offline.DraftWriteExecutorTest',
+    'xyz.haoduoyu.personal.UrlPolicyTest'
+]
+def additionalDomainClasses = [
+    'xyz.haoduoyu.personal.UnifiedBridgePolicyTest',
+    'xyz.haoduoyu.personal.offline.LegacyArchiveTest',
+    'xyz.haoduoyu.personal.offline.LegacyMigrationCoordinatorTest',
+    'xyz.haoduoyu.personal.offline.LegacyRestoredDraftTest',
+    'xyz.haoduoyu.personal.offline.LocalDraftExportTest',
+    'xyz.haoduoyu.personal.offline.DraftExportFileTest',
+    'xyz.haoduoyu.personal.offline.AndroidApiTransportCsvTest',
+    'xyz.haoduoyu.personal.offline.RetainedCopyExportTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupExportFileTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupInspectionTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupInspectionFilesTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupRoundTripTest',
+    'xyz.haoduoyu.personal.offline.NativeRecoveredTextTest',
+    'xyz.haoduoyu.personal.offline.NativeRecoveredTextStoreTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupArchiveScannerTest',
+    'xyz.haoduoyu.personal.offline.NativeBackupArchiveStoreTest'
+]
+def sqliteClasses = [
+    'xyz.haoduoyu.personal.offline.OfflineRuntimeLocalFirstTest',
+    'xyz.haoduoyu.personal.offline.SqliteStateStoreTest',
+    'xyz.haoduoyu.personal.offline.LocalFeatureSqliteTest',
+    'xyz.haoduoyu.personal.offline.TodoRemarksSqliteTest',
+    'xyz.haoduoyu.personal.offline.LegacyMigrationSqliteTest'
+]
+def legacyOwnerClasses = ['xyz.haoduoyu.personal.offline.LegacyRecoveryOwnerTest']
+def selectedClasses = coreDomainClasses + additionalDomainClasses + sqliteClasses + legacyOwnerClasses
+def nativeUiClasses = ['xyz.haoduoyu.personal.NativeWorkbenchActivityTest','xyz.haoduoyu.personal.NativeModuleCatalogTest','xyz.haoduoyu.personal.NativePageShellTest','xyz.haoduoyu.personal.NativeSettingsSheetTest']
+def nativeMemoClasses = ['xyz.haoduoyu.personal.offline.NativeMemoRepositoryTest', 'xyz.haoduoyu.personal.memos.NativeMemoEditorTest']
+def nativeMemoUiClasses = ['xyz.haoduoyu.personal.NativeMemosActivityTest']
+def moduleClasses = ['ModuleBackupExportActivityTest','ModuleBackupExportRenderTest','ModuleBackupCapacityTest','SelectedModuleBackupTest','ModuleBackupSelectionTest','RecoveredModulesCatalogTest','RecoveredModulesActivityTest','RecoveredModulesRenderTest','ModuleBackupSnapshotTest','ContentReviewLocalStoreTest','NativeContentReviewRenderTest','NativeContentReviewActivityTest','DiagnosisReaderTest','LocalDiagnosisStoreTest','NativeAiDiagnosisActivityTest','AiDailyPresentationTest','LocalAiReportsStoreTest','NativeAiDailyActivityTest','LocalRemindersStoreTest','NativeRemindersActivityTest','ReminderPresentationTest','AIReportsReaderTest','ModuleCacheTest','ModuleRuntimeTest','NativeReadActivityTest','ReminderNotificationsTest','RemindersReaderTest','RemindersActivityTest','ReportsActivityTest','ReviewActivityTest','ReviewMetricsTest','ReviewReaderTest','TodoMonthReaderTest','TodoMonthActivityTest','LocalTodoMonthReaderTest','LocalTodoMonthSqliteTest','LocalTodoMonthActivityTest','AuditReaderTest','AuditActivityTest','PublicationCsvTest','PublicationExportActivityTest','NativeBackupInspectorActivityTest','RecoveredTextActivityTest','IndependentBackupsActivityTest'].collect { 'xyz.haoduoyu.personal.modules.' + it }
+
+def preview3Classes = (['TodoRemarksTest','LocalFeatureRepositoryTest','FutureCoreTest','NoteLabelsCoreTest','NoteLabelsProtocolTest','LabelRepositoryTest','LabelSyncEngineTest','TodoFeaturesTest'].collect { 'xyz.haoduoyu.personal.offline.'+it }) + (['NoteLabelsActivityTest','NotesHistoryReaderTest','NotesHistoryActivityTest','LocalNotesHistoryUiTest','TodoFeaturesActivityTest'].collect { 'xyz.haoduoyu.personal.modules.'+it })
+
+def environmentClasses = ['xyz.haoduoyu.verification.NativeEnvironmentCheck']
+
+sourceSets {
+    main {
+        java.srcDirs = [new File(androidProject, 'app/src/main/java'), generatedBuildConfig]
+    }
+    test {
+        java {
+            srcDirs = [new File(androidProject, 'app/src/test/java'), 'src/test/java']
+            (selectedClasses + nativeUiClasses + nativeMemoClasses + nativeMemoUiClasses + moduleClasses + preview3Classes + environmentClasses).each { include(it.replace('.', '/') + '.java') }
+        }
+        resources.srcDirs = [new File(androidProject, 'app/src/test/resources'), 'src/test/resources']
+    }
+}
+tasks.named('compileJava') { dependsOn('generateVerificationBuildConfig') }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+def frameworkDirectory = layout.projectDirectory.dir('../robolectric-deps')
+def testTempDirectory = file(providers.gradleProperty('verificationTempDir').getOrElse(
+        layout.buildDirectory.dir('isolated-tmp').get().asFile.absolutePath))
+def frameworkNames = [
+    'android-all-instrumented-9-robolectric-4913185-2-i7.jar',
+    'android-all-instrumented-15-robolectric-12650502-i7.jar'
+]
+tasks.register('prepareRobolectricRuntime') {
+    description = 'Checks both independently downloaded official Maven framework JARs; does no network I/O.'
+    doLast {
+        File receipt = new File(frameworkDirectory.asFile, 'framework-receipt.json')
+        if (!receipt.isFile()) {
+            throw new GradleException('Run verification/fetch-robolectric-frameworks.py before offline tests.')
+        }
+        def records = new JsonSlurper().parse(receipt).artifacts.collectEntries { [(it.filename): it] }
+        frameworkNames.each { name ->
+            File jar = new File(frameworkDirectory.asFile, name)
+            if (!jar.isFile() || records[name] == null || jar.length() != records[name].bytes) {
+                throw new GradleException("Missing or incomplete verified framework: ${name}")
+            }
+            MessageDigest digest = MessageDigest.getInstance('SHA-256')
+            jar.withInputStream { input ->
+                byte[] buffer = new byte[1024 * 1024]
+                int count
+                while ((count = input.read(buffer)) != -1) { digest.update(buffer, 0, count) }
+            }
+            if (digest.digest().encodeHex().toString() != records[name].sha256) {
+                throw new GradleException("Verified framework SHA256 changed: ${name}")
+            }
+            logger.lifecycle("Verified local framework: ${name} (${jar.length()} bytes)")
+        }
+    }
+}
+
+tasks.register('prepareVerificationDependencies') {
+    description = 'Resolves pinned JVM/AAR/framework artifacts without compiling app sources or running tests.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    doLast {
+        ['compileClasspath', 'testCompileClasspath', 'testRuntimeClasspath'].each { name ->
+            def artifacts = configurations.getByName(name).files
+            logger.lifecycle("${name}: ${artifacts.size()} resolved classpath artifacts")
+        }
+    }
+}
+
+def configureVerificationTest = { Test task, List<String> classes ->
+    task.testClassesDirs = sourceSets.test.output.classesDirs
+    task.classpath = sourceSets.test.runtimeClasspath
+    task.useJUnit()
+    task.filter { classes.each { includeTestsMatching(it) } }
+    task.maxParallelForks = 1
+    task.maxHeapSize = providers.gradleProperty('verificationMaxHeap').getOrElse('1536m')
+    task.jvmArgs('-XX:ActiveProcessorCount=2')
+    task.workingDir = projectDir
+    task.systemProperty('file.encoding', 'UTF-8')
+    task.systemProperty('review.contract', file('../modules-read-contracts.synthetic.json').absolutePath)
+    task.systemProperty('user.home', layout.buildDirectory.dir('isolated-home').get().asFile.absolutePath)
+    task.systemProperty('java.io.tmpdir', testTempDirectory.absolutePath)
+    task.systemProperty('robolectric.offline', 'true')
+    task.systemProperty('robolectric.dependency.dir', frameworkDirectory.asFile.absolutePath)
+    task.systemProperty('robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2')
+    task.jvmArgs('--add-opens=java.base/java.lang=ALL-UNNAMED',
+        '--add-opens=java.base/java.util=ALL-UNNAMED',
+        '--add-opens=java.base/java.io=ALL-UNNAMED',
+        '--add-opens=java.base/java.net=ALL-UNNAMED',
+        '--add-opens=java.base/java.security=ALL-UNNAMED',
+        '--add-opens=java.base/java.text=ALL-UNNAMED',
+        '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED',
+        '--add-opens=java.desktop/java.awt.font=ALL-UNNAMED',
+        '--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED')
+    task.doFirst {
+        layout.buildDirectory.dir('isolated-home').get().asFile.mkdirs()
+        testTempDirectory.mkdirs()
+    }
+    task.testLogging { events('passed', 'skipped', 'failed'); exceptionFormat = 'full' }
+}
+
+tasks.register('domainTest', Test) {
+    description = 'Runs LocalRepository, SyncEngine and URL policy tests on the JVM.'
+    group = 'verification'
+    configureVerificationTest(delegate, coreDomainClasses)
+}
+tasks.register('domainRegressionTest', Test) {
+    description = 'Runs all selected non-UI domain and migration policy tests.'
+    group = 'verification'
+    configureVerificationTest(delegate, coreDomainClasses + additionalDomainClasses)
+}
+tasks.register('sqliteTest', Test) {
+    description = 'Runs existing API 28 Robolectric NATIVE SQLite tests without an SDK.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, sqliteClasses)
+}
+
+tasks.register('nativeEnvironmentCheck', Test) {
+    description = 'Diagnoses synthetic Windows native SQLite path access; does not run application code.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, environmentClasses)
+}
+tasks.register('nativeUiTest', Test) {
+    description = 'Runs the new programmatic native workbench UI tests, separately from storage.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, nativeUiClasses)
+    failFast = true
+}
+tasks.register('moduleTest', Test) {
+    description = 'Runs native read modules, cache, identity, and local notification tests against isolated data.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, moduleClasses)
+    failFast = false
+}
+
+tasks.register('preview3NativeTest', Test) {
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, nativeUiClasses + sqliteClasses + legacyOwnerClasses + preview3Classes.findAll { it.startsWith('xyz.haoduoyu.personal.modules.') && it.endsWith('ActivityTest') })
+    failFast = false
+}
+
+tasks.register('legacyOwnerTest', Test) {
+    description = 'Runs only the legacy recovery single-writer/network ownership regression tests.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, legacyOwnerClasses)
+}
+tasks.named('legacyOwnerTest') { mustRunAfter('sqliteTest') }
+tasks.named('sqliteTest') { mustRunAfter('nativeEnvironmentCheck') }
+tasks.named('nativeUiTest') { mustRunAfter('legacyOwnerTest') }
+tasks.register('nativeRegression') {
+    description = 'Runs SQLite, legacy ownership, and native UI groups in order with separate reports.'
+    group = 'verification'
+    dependsOn('nativeEnvironmentCheck', 'sqliteTest', 'legacyOwnerTest', 'nativeUiTest')
+}
+tasks.named('test', Test) {
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, selectedClasses)
+}
+
+// Allows constrained cloud executors to run the identical JUnit classes after
+// Gradle has exited, without keeping a build daemon resident beside Robolectric.
+tasks.register('writeVerificationClasspath') {
+    dependsOn('testClasses', 'prepareRobolectricRuntime')
+    doLast {
+        File bundleRoot = file('../../..')
+        def inputs = fileTree(new File(androidProject, 'app/src')).files + fileTree('src').files + fileTree('.') { include('*.gradle') }.files + [new File(androidProject, 'app/build.gradle')]
+        def sourceHashes = inputs.findAll { it.isFile() }.sort { it.absolutePath }.collectEntries { input ->
+            [(bundleRoot.toPath().relativize(input.toPath()).toString().replace('\\', '/')): MessageDigest.getInstance('SHA-256').digest(input.bytes).encodeHex().toString()]
+        }
+        layout.buildDirectory.file('verification-source-sha256.json').get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(sourceHashes))
+        layout.buildDirectory.file('verification-classpath.txt').get().asFile.text = sourceSets.test.runtimeClasspath.asPath
+        layout.buildDirectory.file('verification-test-plan.json').get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson([
+            domain: coreDomainClasses + additionalDomainClasses,
+            sqlite: sqliteClasses + legacyOwnerClasses,
+            nativeUi: nativeUiClasses,
+            memoCompatibility: nativeMemoClasses,
+            modules: moduleClasses,
+            preview3: preview3Classes,
+            environment: environmentClasses
+        ]))
+    }
+}
+
+tasks.register('nativeMemoTest', Test) {
+    description = 'Runs internal hidden-memo SQLite/session compatibility regressions; no visual renders.'
+    group = 'verification'
+    dependsOn('prepareRobolectricRuntime')
+    configureVerificationTest(delegate, nativeMemoClasses)
+}

@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+**/build*/
+**/.gradle/
+**/node_modules/
+**/local.properties
+**/.env*
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+*.apk
+*.aab
+*.msi
+*.log

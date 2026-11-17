@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://haoduoyu.xyz/",
+    "status": 200,
+    "date": "Mon, 09 Nov 2026 09:26:08 GMT",
+    "etag": null,
+    "sha256": "f14eebebbf4bf65ca8b9908d28d6d48a1d3951ac69d35387862b1c978964f765",
+    "bytes": 2701
+  },
+  {
+    "url": "https://haoduoyu.xyz/app.js?__shell=9ee30aaf90e1117f092292da432619cecbc62abd63443b5bd4c8b06d92e9d59a",
+    "status": 200,
+    "date": "Mon, 09 Nov 2026 09:26:17 GMT",
+    "etag": "\"209767820e131e0e4315a2dca6afcbe74e7b2a3b4d0b632d8a279af04d1cc226\"",
+    "sha256": "209767820e131e0e4315a2dca6afcbe74e7b2a3b4d0b632d8a279af04d1cc226",
+    "bytes": 901506
+  }
+]

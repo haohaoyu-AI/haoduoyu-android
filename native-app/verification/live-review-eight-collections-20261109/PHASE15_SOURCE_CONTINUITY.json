@@ -1,0 +1,14 @@
+{
+  "read_only_audit_source_commit": "30123d160164445edadb86b6de6d211ace293d2e",
+  "all_reader_inputs_byte_identical_to_audited_commit": true,
+  "source_sha256": {
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/offline/ApiClient.java": "8d2c7bb4c43d4e54881a6ff9b86f49dae1616c4058b8b92208180f5877e9db62",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/offline/JsonUtil.java": "e4629294cd038a721acdd58e293d10ebbe0640e5ede25c7f479b993bd994c438",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ModuleApi.java": "2ee1ee08947be5a81aa09fa5b44e6bbfb9c573c955265985626a8b7fe28f8e90",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ModuleData.java": "dddc8b7440c7c925332de0849cffd258933fad2ba8f960ba4f0abfe541427461",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ReviewReader.java": "85c78106d1d57f2b015f916eef4ffed9efac5af38ad39cdbccf6d2c76beb6268",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ContentReviewLocalStore.java": "0c0f6d52dd3f149ac57ca2c31f0d76280b0064117a8b81445d24591b37399875",
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ReviewMetrics.java": "6996df0226fbdaf2d966b1de6e38b79b28e90ae6658768619467da24c19e9757"
+  },
+  "scope": "No new live requests. Confirms same seven reader/validator/metric source files are carried forward into phase15; does not extend live audit to Android transport, private auth or active save."
+}

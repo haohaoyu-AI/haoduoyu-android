@@ -1,0 +1,37 @@
+{
+  "original_audit_source_commit": "30123d160164445edadb86b6de6d211ace293d2e",
+  "unchanged_from_preview16_commit": "ac5d5103b9b54b4c33964b50ec55ff4ed45775e9",
+  "earlier_continuity_evidence": "PHASE16_SOURCE_CONTINUITY.json",
+  "checks": {
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/offline/ApiClient.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "8d2c7bb4c43d4e54881a6ff9b86f49dae1616c4058b8b92208180f5877e9db62"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/offline/JsonUtil.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "e4629294cd038a721acdd58e293d10ebbe0640e5ede25c7f479b993bd994c438"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ModuleApi.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "2ee1ee08947be5a81aa09fa5b44e6bbfb9c573c955265985626a8b7fe28f8e90"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ModuleData.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "dddc8b7440c7c925332de0849cffd258933fad2ba8f960ba4f0abfe541427461"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ReviewReader.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "85c78106d1d57f2b015f916eef4ffed9efac5af38ad39cdbccf6d2c76beb6268"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ContentReviewLocalStore.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "eafb5e0632c8b8d766757c969153cd25efc744fdd5a73884edd716b29075b2c7"
+    },
+    "native-app/android/app/src/main/java/xyz/haoduoyu/personal/modules/ReviewMetrics.java": {
+      "compared_scope": "entire file unchanged from preview16 checkpoint",
+      "sha256": "6996df0226fbdaf2d966b1de6e38b79b28e90ae6658768619467da24c19e9757"
+    }
+  },
+  "new_live_reads_performed": false,
+  "boundary": "Existing public-business review audit only. New note-label/template/remark changes use pinned source contracts and synthetic tests, not fresh live data or production writes. No device, private-auth or signing acceptance inferred."
+}

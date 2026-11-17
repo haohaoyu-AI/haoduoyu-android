@@ -1,0 +1,1053 @@
+{
+  "synthetic": true,
+  "actual_http_executed": false,
+  "production_data_used": false,
+  "description": "Pure synthetic read-contract fixture generated in memory; no API request, credential or business record was used.",
+  "source_evidence": {
+    "baseline_commit": "e01b58c90a90dc025a7d9d72a496a2b21127c79c",
+    "production_version_verification": "Owned by parent audit; this fixture does not independently verify the current deployment.",
+    "files": [
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\src\\ai-reports.mjs",
+        "sha256": "740e47382804a8f7e35d9768944aa1662cdeaa3573890c110c2c7b5966d7a639",
+        "lines": [
+          8,
+          20,
+          29,
+          32,
+          36,
+          38,
+          39,
+          43,
+          44
+        ]
+      },
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\src\\security.mjs",
+        "sha256": "cf6a7bda2a12118123661dee169d1872f78725554700d331629115dc5bed5e9d",
+        "lines": [
+          23,
+          105
+        ]
+      },
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\src\\public-note-access.mjs",
+        "sha256": "70bddf4960df9010e033c0d1c6b4e3786b4e599bfd3811b86c21728530c9ac6b",
+        "lines": [
+          5,
+          23,
+          38
+        ]
+      },
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\src\\worker.mjs",
+        "sha256": "6027e05ef0bf4de97dc67d48a1f3dda58ed936ee37a2234608e9eea98ca0ff25",
+        "lines": [
+          272,
+          331,
+          337,
+          338
+        ]
+      },
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\web\\ai-reports-controller.mjs",
+        "sha256": "0b6504bb39fdb17ee97ef142c3a36b35e4e47c7e6bd1c0974ad4c9ad561f7ab4",
+        "lines": [
+          8,
+          14,
+          22,
+          29,
+          31,
+          44
+        ]
+      },
+      {
+        "path": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release\\web\\pages\\ai-reports.mjs",
+        "sha256": "3ccac1b9a0e94231d45afdb5942e9e6b3a1ebc556bdd29de182b52703cc0c861",
+        "lines": [
+          18,
+          25,
+          34,
+          45
+        ]
+      }
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/ai-reports?offset=0",
+    "body": null
+  },
+  "contract": {
+    "envelope_fields": [
+      "data"
+    ],
+    "data_fields": [
+      "items",
+      "has_more"
+    ],
+    "item_fields": [
+      "id",
+      "author",
+      "content",
+      "created_at",
+      "content_hash"
+    ],
+    "page_max_items": 100,
+    "server_order": [
+      "created_at DESC",
+      "id DESC"
+    ],
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "maximum": 999999999,
+      "lexical_pattern": "^(0|[1-9][0-9]{0,8})$",
+      "advance_by": 100
+    },
+    "unknown_query_or_repeated_query": "400 VALIDATION_ERROR",
+    "date_query_supported": false,
+    "search_query_supported": false,
+    "total_or_revision_or_cursor_available": false,
+    "cross_page_snapshot_guaranteed": false,
+    "stop_when": "has_more == false; 100 items and false is also terminal",
+    "invalid_page": "items is not an array, has_more is not boolean, more than 100 items, or has_more true with item count other than 100",
+    "duplicate_id_rule": "Keep the first observed row for each id. Advance offset by 100 regardless of unique-row count.",
+    "raw_preservation": "Cache exact author/content/created_at/hash. Do not trim, collapse whitespace, rewrite the author or remove the work-date line from stored content.",
+    "work_date_algorithm": [
+      "Split the raw content first line on CRLF or LF.",
+      "Accept a first line only when exactly YYYY-MM-DD and valid under UTC ISO-date round-trip.",
+      "If accepted, use it as work_date and remove that line plus at most one following CRLF/LF only from derived display_body.",
+      "Otherwise keep the full original content as display_body and derive work_date from created_at in Asia/Shanghai.",
+      "An invalid created_at without a valid declared work date yields work_date empty string."
+    ],
+    "date_controls": {
+      "timezone": "Asia/Shanghai",
+      "initial_selection": "yesterday in Beijing",
+      "maximum_selection": "today in Beijing"
+    },
+    "display_order": [
+      "author containing GPT case-insensitively",
+      "author matching BOT as an ASCII alphanumeric-delimited word case-insensitively",
+      "author containing GEMINI case-insensitively",
+      "other authors",
+      "within rank: lowercase author ASC, created_at string ASC, id string ASC"
+    ],
+    "content_hash": "SHA256 of UTF-8 JSON.stringify(stable({id,author,content,created_at})); stable recursively sorts object keys. It is not a hash of content alone.",
+    "read_rate_limit": "The AI-report module invokes the public write limiter only for PUT/DELETE, never GET. Do not treat reads as consuming the module 60/minute or 2000/UTC-day write budget.",
+    "cost_or_generation": "GET only reads D1; this module has no provider generation, asynchronous AI execution or paid call.",
+    "authentication": {
+      "anonymous_public_mode": "PUBLIC_BUSINESS_MODE=1 reads the configured daily-notes owner without credentials.",
+      "owner_session": "Supported.",
+      "explicit_invalid_credentials": "401, never fall back to public.",
+      "valid_bearer_key_or_foreign_session": "403."
+    }
+  },
+  "response": {
+    "data": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "author": "GPT",
+          "content": "2026-11-03\n完成本机验证。\n第二行：保留  两个空格。",
+          "created_at": "2026-11-04T00:30:00.000Z",
+          "content_hash": "1bb701045f5c9cc8b5706e6066fd30208e629db268534ffd681072e3a2fe8ff0"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "author": "BOT",
+          "content": "保留原文 <b>不是HTML</b>\n第二行  两个空格。",
+          "created_at": "2026-11-03T17:30:00.000Z",
+          "content_hash": "d360dcaf26bbdc255feaa666109098ebaf1b1595e7ea4617d130d212804f701e"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "author": "GEMINI",
+          "content": "2026-02-30\n这是无效日期首行，应完整保留。",
+          "created_at": "2026-11-03T15:59:00.000Z",
+          "content_hash": "85023961342cacfe7bb381354943b6d6e165a194aef6f16da734e345bf1fbfe0"
+        }
+      ],
+      "has_more": false
+    }
+  },
+  "expected": {
+    "work_dates": [
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-03"
+    ],
+    "display_bodies": [
+      "完成本机验证。\n第二行：保留  两个空格。",
+      "保留原文 <b>不是HTML</b>\n第二行  两个空格。",
+      "2026-02-30\n这是无效日期首行，应完整保留。"
+    ],
+    "author_order": [
+      "GPT",
+      "BOT",
+      "GEMINI"
+    ],
+    "declared_date_has_priority_over_submission_day": true,
+    "render_text_as_literal_not_html": true,
+    "original_records_unchanged": true
+  },
+  "empty_page": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ai-reports?offset=0"
+    },
+    "response": {
+      "data": {
+        "items": [],
+        "has_more": false
+      }
+    },
+    "expected": {
+      "complete": true,
+      "show_empty_state": true,
+      "next_offset": null
+    }
+  },
+  "pagination_cases": [
+    {
+      "name": "cross_page_duplicate_from_offset_shift",
+      "synthetic_algorithm_case_not_http": true,
+      "pages": [
+        {
+          "offset": 0,
+          "response": {
+            "data": {
+              "items": [
+                {
+                  "id": "10000000-0000-4000-8000-000000000000",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 0",
+                  "created_at": "2026-11-04T08:00:00.000Z",
+                  "content_hash": "fe53043918906e9a26c77a556f27a835d3feb3e3f33d7007292349726df301b5"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000001",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 1",
+                  "created_at": "2026-11-04T07:59:00.000Z",
+                  "content_hash": "d1fb043b53ee7a059848006434b3a3cc9f4f311227948b88dd81528c997c1b00"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000002",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 2",
+                  "created_at": "2026-11-04T07:58:00.000Z",
+                  "content_hash": "4d30e7967004b037948102a8f0c7e7715122805c9be146b54a103c22c11a997b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000003",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 3",
+                  "created_at": "2026-11-04T07:57:00.000Z",
+                  "content_hash": "329a45bcfa062e2c6c841cc9ea4201cc8911e07752bbdeea49385870ff3ea76e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000004",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 4",
+                  "created_at": "2026-11-04T07:56:00.000Z",
+                  "content_hash": "4e0da1840d0f4161c6cae75408a5583d2b18d2ef7ed6d2ddc4f8c6a13ba9c28d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000005",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 5",
+                  "created_at": "2026-11-04T07:55:00.000Z",
+                  "content_hash": "eb178375a6dd192a17c144df7c71ee3f6071b170fedbf89cc9cb778ce976d505"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000006",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 6",
+                  "created_at": "2026-11-04T07:54:00.000Z",
+                  "content_hash": "55e277a12d8fffd7de0ac7c02dce63e806bd64c2ee0bf983375a799f7e6e4237"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000007",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 7",
+                  "created_at": "2026-11-04T07:53:00.000Z",
+                  "content_hash": "81cd9827cb3506f13f00a473ebd0bcdba7864e8ca20570285f9545d0a1c8cc5d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000008",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 8",
+                  "created_at": "2026-11-04T07:52:00.000Z",
+                  "content_hash": "63a892698deedcff417f7b70be9f0504e5a7c443989208825d686b0f4812bb8d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000009",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 9",
+                  "created_at": "2026-11-04T07:51:00.000Z",
+                  "content_hash": "6bae80ecddd360cc6cb5c0416c21562dff87746efec4d8fe45aabdabb9501152"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 10",
+                  "created_at": "2026-11-04T07:50:00.000Z",
+                  "content_hash": "5f5447c37226ff33745aac1624c0b3532b28630be668198d5427ad2b65f48d53"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 11",
+                  "created_at": "2026-11-04T07:49:00.000Z",
+                  "content_hash": "9eff0bb819cb6a8781bbc6ac36b36318b4ec6e15bf6f6d396f21695842329df2"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 12",
+                  "created_at": "2026-11-04T07:48:00.000Z",
+                  "content_hash": "282451662597636d2b5297d7b6ad545c759e5fd55c0282a0d0005c0a89dd8047"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 13",
+                  "created_at": "2026-11-04T07:47:00.000Z",
+                  "content_hash": "6a182d5d6fa3d330ec5c3771fbea4705166ec3330700bf0b2889d0c1fbc609eb"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 14",
+                  "created_at": "2026-11-04T07:46:00.000Z",
+                  "content_hash": "18d03ec5918d2c36b46b54847891d2d1ff72ca9736561966f29df7739ebc8f55"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000000f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 15",
+                  "created_at": "2026-11-04T07:45:00.000Z",
+                  "content_hash": "6435116e255c3774788ed3b848384bf355d598f27527b72bc67892431692b06b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000010",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 16",
+                  "created_at": "2026-11-04T07:44:00.000Z",
+                  "content_hash": "093c85508519f501c9437139cbff80118715b2408641f4fbe40f3893660f0f83"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000011",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 17",
+                  "created_at": "2026-11-04T07:43:00.000Z",
+                  "content_hash": "fd7f55084f3cfec6f637d19e7272690b706565d5c41fcb516a751b41a1a71385"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000012",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 18",
+                  "created_at": "2026-11-04T07:42:00.000Z",
+                  "content_hash": "c01dcb22df781b31a61931c93dadf5fbf73d5c308686bed5c4ee8b7c578c3157"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000013",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 19",
+                  "created_at": "2026-11-04T07:41:00.000Z",
+                  "content_hash": "2fa962d94c4c39e5272be5a757b5ea14953ad3c1a705853d1aa1dd572daa11c9"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000014",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 20",
+                  "created_at": "2026-11-04T07:40:00.000Z",
+                  "content_hash": "5fa002db53549af412f1b6ba39626a8ac8dd2c25ad7cdfd84698090bbf70fee4"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000015",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 21",
+                  "created_at": "2026-11-04T07:39:00.000Z",
+                  "content_hash": "e12c2f3c82eb33857b665050693a62a257c074580e7e5cff38ea5ded927b4fe1"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000016",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 22",
+                  "created_at": "2026-11-04T07:38:00.000Z",
+                  "content_hash": "7e26783da54e78c39e79dba05b2558a69b18ecfc2c6686de605860cf844dcf93"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000017",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 23",
+                  "created_at": "2026-11-04T07:37:00.000Z",
+                  "content_hash": "b1651da5f4d6bf11e7f5f018903b1334b286a5d4437eb54042b4544c6bee6f54"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000018",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 24",
+                  "created_at": "2026-11-04T07:36:00.000Z",
+                  "content_hash": "bdebfc82e47e662d8b6b412c90042a061bb838d7ed3af0edd63cf580113d8443"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000019",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 25",
+                  "created_at": "2026-11-04T07:35:00.000Z",
+                  "content_hash": "0800d8fef87cc00797d3911705259e94c4ce847f4469af8c267f0b644be8630e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 26",
+                  "created_at": "2026-11-04T07:34:00.000Z",
+                  "content_hash": "5fafffc75add2db33f1549f0a16a92589930f197716e182edb85f665678069bd"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 27",
+                  "created_at": "2026-11-04T07:33:00.000Z",
+                  "content_hash": "4498127f706bb617627c6aca9fc97700a7cfaa60726057346c331cd397fcaa87"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 28",
+                  "created_at": "2026-11-04T07:32:00.000Z",
+                  "content_hash": "a27f0b271b74e645a9780f1a07a4618bfb01d3cc54e98a3d48fda001110f610b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 29",
+                  "created_at": "2026-11-04T07:31:00.000Z",
+                  "content_hash": "b435fa9106aec6d6700d64807c17c69322213ee63cb441952f2647c38de89471"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 30",
+                  "created_at": "2026-11-04T07:30:00.000Z",
+                  "content_hash": "f6d5a9a4e20e614464cd2cd9930846c6b784de56a69c6a447b4d5ae7dc6a7ad5"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000001f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 31",
+                  "created_at": "2026-11-04T07:29:00.000Z",
+                  "content_hash": "6ff9cfabaa4582ea23050000f70fcc8c3882264883f8c58b2909fdc1debeddee"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000020",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 32",
+                  "created_at": "2026-11-04T07:28:00.000Z",
+                  "content_hash": "cf13320d7f8f0a4e7c5b07a832291d242e7cd8ebb587d4198bebbb87b57433fe"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000021",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 33",
+                  "created_at": "2026-11-04T07:27:00.000Z",
+                  "content_hash": "c1cacab9944ca5ae9336df945dc5d1b5126e4c1d0b71e6383731fdbdb5445a3d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000022",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 34",
+                  "created_at": "2026-11-04T07:26:00.000Z",
+                  "content_hash": "9208cc0024153db0c1d1d8a0083715690c18f62aaaf42c09594bcc8c13a70f90"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000023",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 35",
+                  "created_at": "2026-11-04T07:25:00.000Z",
+                  "content_hash": "43c5e0d0cc74a2deb83185d7f8a4d3223ed80ca06498524c7cd8138f8aa1458c"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000024",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 36",
+                  "created_at": "2026-11-04T07:24:00.000Z",
+                  "content_hash": "b2e183efa6b1cb1bb581e547b676c54d521c932e25103efa6f97a6fa20fd9129"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000025",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 37",
+                  "created_at": "2026-11-04T07:23:00.000Z",
+                  "content_hash": "3aba81a8103adc941d04d2febfc1148889cc2db31535bbc01f6a082e305d741b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000026",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 38",
+                  "created_at": "2026-11-04T07:22:00.000Z",
+                  "content_hash": "6924f5527ca2eb42fbe0321d92316d7f1a116f913db673875d4a7e6d11a38f1f"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000027",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 39",
+                  "created_at": "2026-11-04T07:21:00.000Z",
+                  "content_hash": "7af922a7e73370552066cfe758d73b4a39c1ef387e5ca0e490c0c1aa4efc9c37"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000028",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 40",
+                  "created_at": "2026-11-04T07:20:00.000Z",
+                  "content_hash": "0fa02900877110ac060b1bf567b1e35c3cbd17529c955c56d15875e8564e0760"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000029",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 41",
+                  "created_at": "2026-11-04T07:19:00.000Z",
+                  "content_hash": "008d36cf8e2f27adcc43a57972a10732a160560f5a27c8dcf095c3200e1766b0"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 42",
+                  "created_at": "2026-11-04T07:18:00.000Z",
+                  "content_hash": "0f3575476415567273c0661aac945ce2682509f62fa20a3963c0a882b07d314b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 43",
+                  "created_at": "2026-11-04T07:17:00.000Z",
+                  "content_hash": "cc67f0896ded2c710142dc593b81c0d12da0f963b51fff0fe971415c97cc1a47"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 44",
+                  "created_at": "2026-11-04T07:16:00.000Z",
+                  "content_hash": "7bbc4432d07e9a0aeae875f8934efe705a8d39a184cd8855dfa7ad4fb14557e2"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 45",
+                  "created_at": "2026-11-04T07:15:00.000Z",
+                  "content_hash": "c5d0692277d92e449930726fdc54b64afbf50009f5cdf5d61bc11a9e4c869db0"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 46",
+                  "created_at": "2026-11-04T07:14:00.000Z",
+                  "content_hash": "7510b9c7ffe0cd965c0f102972202770f47f8b8aa7cb9ce12e3a7d6a0f5badbc"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000002f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 47",
+                  "created_at": "2026-11-04T07:13:00.000Z",
+                  "content_hash": "7805a918051872e96b321819e9f9ba21646ac2118efbc460d671ac4f37a012bc"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000030",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 48",
+                  "created_at": "2026-11-04T07:12:00.000Z",
+                  "content_hash": "56bc138fec972922e30930d030c4ae019dbc70028d4f996163454a58695df31e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000031",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 49",
+                  "created_at": "2026-11-04T07:11:00.000Z",
+                  "content_hash": "c1e63c5f510baf97bd7eb50588ef9f9d0ef34c83e45a16600d4ec293411a0e7b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000032",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 50",
+                  "created_at": "2026-11-04T07:10:00.000Z",
+                  "content_hash": "e402921d1c72e1c2b3e9d2446cc22c955a5c9883acb6783ade8721a6d8bad4b4"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000033",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 51",
+                  "created_at": "2026-11-04T07:09:00.000Z",
+                  "content_hash": "72349ec5ec250bd9c8c56a80f59e209297e6fdb30e063815bf6c82cb59f0bb52"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000034",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 52",
+                  "created_at": "2026-11-04T07:08:00.000Z",
+                  "content_hash": "a6110473cfa1dd6f4bedcfa90a67af0b4b44ba7322e56e1c70a579049f1fee70"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000035",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 53",
+                  "created_at": "2026-11-04T07:07:00.000Z",
+                  "content_hash": "dbf717150c4eab5ef580a6d0466a752004c0f70ec196eb1f3d147cbcb7456d0f"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000036",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 54",
+                  "created_at": "2026-11-04T07:06:00.000Z",
+                  "content_hash": "2dafa94ef59f5d1944d3ae81e1af7d36265717e77c551564fc12e7a9e2aaffad"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000037",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 55",
+                  "created_at": "2026-11-04T07:05:00.000Z",
+                  "content_hash": "e7b76a19bab3979d4a881f48bf9444f555d2ab3e48fa87d5011d3cc53905bd8b"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000038",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 56",
+                  "created_at": "2026-11-04T07:04:00.000Z",
+                  "content_hash": "0c56d776990170605264d742363246b0a81fbb22c11fef3ffa8c110c881a57fb"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000039",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 57",
+                  "created_at": "2026-11-04T07:03:00.000Z",
+                  "content_hash": "9ca28a69df4e9d5fba03e1be78888ad2cacb41b2e838951e6a436228771ff45e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 58",
+                  "created_at": "2026-11-04T07:02:00.000Z",
+                  "content_hash": "7313fa31ec884567c1b49d12208003193a7aa21c56b30a3d3f3cb4f20e209f8a"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 59",
+                  "created_at": "2026-11-04T07:01:00.000Z",
+                  "content_hash": "3db21f62915eeba5851ba90ed1683ffd1f5c60c7b085fccaad730fc5fac37c4e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 60",
+                  "created_at": "2026-11-04T07:00:00.000Z",
+                  "content_hash": "c7b4870bd8d2ad6b76ca86b08e7beaff323172e6747437fd4d274fb0eae5ab9f"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 61",
+                  "created_at": "2026-11-04T06:59:00.000Z",
+                  "content_hash": "5295d350e436a255209519494369d4851696d844a70c86e53f7a0ba1c868f003"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 62",
+                  "created_at": "2026-11-04T06:58:00.000Z",
+                  "content_hash": "51f936afccc1d2dbd1e46f6da827864577b16b76ac0e10503c612d0305b8874f"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000003f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 63",
+                  "created_at": "2026-11-04T06:57:00.000Z",
+                  "content_hash": "82b8ae04b6a1303920e34f06c1737d4c642d48f7c06990a9a6794c60b51d3f58"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000040",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 64",
+                  "created_at": "2026-11-04T06:56:00.000Z",
+                  "content_hash": "9663d4787aefacea83c305b229b9666b3473b0ea42e14e100b519a53baaece1c"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000041",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 65",
+                  "created_at": "2026-11-04T06:55:00.000Z",
+                  "content_hash": "cb492d0b951c2047ed62c4f7de66af2ded8fa0f0eaf2cfb326c9f464e8257c2c"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000042",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 66",
+                  "created_at": "2026-11-04T06:54:00.000Z",
+                  "content_hash": "f0e8325bd4d753429237a995ed5024aaed222fb8aeae16d68c6ad9c58e64d875"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000043",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 67",
+                  "created_at": "2026-11-04T06:53:00.000Z",
+                  "content_hash": "7a5c1519f16da82de972421e162cda121670170f72143cb39a9f8c881fb46428"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000044",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 68",
+                  "created_at": "2026-11-04T06:52:00.000Z",
+                  "content_hash": "f42ca99ee405651fbd07811fa1c86e5ac038d021eef758e029d51cb22399e838"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000045",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 69",
+                  "created_at": "2026-11-04T06:51:00.000Z",
+                  "content_hash": "4c8b2d8c3f88e5f968c76972c57479220d1defea4817048851d0f52564615204"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000046",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 70",
+                  "created_at": "2026-11-04T06:50:00.000Z",
+                  "content_hash": "5b7c265a03d7ba967a22c04b670e4957a0f906f7f13fec105a93b13d4333cd96"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000047",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 71",
+                  "created_at": "2026-11-04T06:49:00.000Z",
+                  "content_hash": "ed691e3291798de9b775048d0b45ae69b1e001d8f69892180c7ae9b14025decc"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000048",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 72",
+                  "created_at": "2026-11-04T06:48:00.000Z",
+                  "content_hash": "186618b206133f40b74b735de600604a2376c5c975fa083e92a1a5c96642cd93"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000049",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 73",
+                  "created_at": "2026-11-04T06:47:00.000Z",
+                  "content_hash": "aa8ecbb9cf66df34f45eb72b972275482a75b63eff11180f58ae84397f2207bd"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 74",
+                  "created_at": "2026-11-04T06:46:00.000Z",
+                  "content_hash": "ffb7c3e6b97ae9002cff46140127e0b585bb6137daf331ee270116af1e74b336"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 75",
+                  "created_at": "2026-11-04T06:45:00.000Z",
+                  "content_hash": "1b0a966503554626280c46b19ec0507857a84075f354a6b80a504483488aae22"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 76",
+                  "created_at": "2026-11-04T06:44:00.000Z",
+                  "content_hash": "823bb8b2c4ce173e6f8f9bb995abd7bc828da508a32a5ed805afd84385a65b5a"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 77",
+                  "created_at": "2026-11-04T06:43:00.000Z",
+                  "content_hash": "d132416a6c67d99dc302174f72e80b5cc5f4e213268ba9989ee4e3434b27eb4d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 78",
+                  "created_at": "2026-11-04T06:42:00.000Z",
+                  "content_hash": "107af147d579de08010bd2ef3b591ca87c5da32408c5aeba175b2dbc379aa010"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000004f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 79",
+                  "created_at": "2026-11-04T06:41:00.000Z",
+                  "content_hash": "a43bc05f7bb95ddd4b6f44e931c63222a33b2977f8cd650a31d30f073b2d9d1d"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000050",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 80",
+                  "created_at": "2026-11-04T06:40:00.000Z",
+                  "content_hash": "be27cf3cc57026c8e579f4f15c5f7c46960a80860351126c99e84317a0195f09"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000051",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 81",
+                  "created_at": "2026-11-04T06:39:00.000Z",
+                  "content_hash": "a8380bf3949323600d5653327af2300bc6aaa713dc9aea36c124f24cfb889330"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000052",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 82",
+                  "created_at": "2026-11-04T06:38:00.000Z",
+                  "content_hash": "93532ea02b46f64728edb62ed6879ce73fc90a7ef01887a34816bc9e83796f6a"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000053",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 83",
+                  "created_at": "2026-11-04T06:37:00.000Z",
+                  "content_hash": "38f275b49a8ead963fcfcd72676c3e35b0a44baa0ebb817a845ddeee38a3a7b2"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000054",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 84",
+                  "created_at": "2026-11-04T06:36:00.000Z",
+                  "content_hash": "ffc0733350ab49dae90dad27c08f966ded08a723a9621215ebf08c7b2e963224"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000055",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 85",
+                  "created_at": "2026-11-04T06:35:00.000Z",
+                  "content_hash": "eb6337c4b4cf8e12363f9256ae6dd4ddf9fd896d8d81816c62ca7e4c8855088a"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000056",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 86",
+                  "created_at": "2026-11-04T06:34:00.000Z",
+                  "content_hash": "eda480c3596e075f4a682b0735a2b275b59cad96475d6219a627bae8623afb0e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000057",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 87",
+                  "created_at": "2026-11-04T06:33:00.000Z",
+                  "content_hash": "5698ba2e7dd94a8c617f23629809bb3bfa8a11c3b1e7e30e1dc41276a8bcde68"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000058",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 88",
+                  "created_at": "2026-11-04T06:32:00.000Z",
+                  "content_hash": "311f60401e67c5bf7edf32371a18d20c1e8da30bc2e65c2e9dc7406a6cde9548"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000059",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 89",
+                  "created_at": "2026-11-04T06:31:00.000Z",
+                  "content_hash": "2d1193da6a847b8020719664cd87762c0d3ec6efe9f1719771bae1567f4c406e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005a",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 90",
+                  "created_at": "2026-11-04T06:30:00.000Z",
+                  "content_hash": "6bb149361235b71c6195b3cfd9025d29e747528defd3fd463d4d30cc2797650a"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005b",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 91",
+                  "created_at": "2026-11-04T06:29:00.000Z",
+                  "content_hash": "1aa05d67150dbec01c53cf8bbf1097119b9d94c5d9bf0b519af36ea5db2d3420"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005c",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 92",
+                  "created_at": "2026-11-04T06:28:00.000Z",
+                  "content_hash": "abd367679855120290d7a416e16f1984def6652314a406c5350db80fbc6f94d4"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005d",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 93",
+                  "created_at": "2026-11-04T06:27:00.000Z",
+                  "content_hash": "e0a34570ba3bb4f6845ff8f12b138aa67dbf1eb9cf41977998160c526803ba74"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005e",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 94",
+                  "created_at": "2026-11-04T06:26:00.000Z",
+                  "content_hash": "680e84f4ab7740464fa4fd96de30811a6a48750d4f6eda42e52f4c07e55113a8"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-00000000005f",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 95",
+                  "created_at": "2026-11-04T06:25:00.000Z",
+                  "content_hash": "cc46d48943a4c98634300d33a87c4685576c69dd768f93c3cbf450ab17ca5792"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000060",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 96",
+                  "created_at": "2026-11-04T06:24:00.000Z",
+                  "content_hash": "79857397ef7b6f3b5fe6228d49d4b0ed4a20413c0452ce7de4143535bac3ac01"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000061",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 97",
+                  "created_at": "2026-11-04T06:23:00.000Z",
+                  "content_hash": "f03ed897db941326246f1088aa341f5015d423e506485f99dbd468e2fe908546"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000062",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 98",
+                  "created_at": "2026-11-04T06:22:00.000Z",
+                  "content_hash": "199a8aadc9533277c51607d990fa47229323c07e8e5dbc7a3101213c6b56867e"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000063",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 99",
+                  "created_at": "2026-11-04T06:21:00.000Z",
+                  "content_hash": "8cab62540454e13fdc134c57af1b13bb49e6dfa95f6be647989464b0cf2ea3a5"
+                }
+              ],
+              "has_more": true
+            }
+          }
+        },
+        {
+          "offset": 100,
+          "response": {
+            "data": {
+              "items": [
+                {
+                  "id": "10000000-0000-4000-8000-000000000063",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 99",
+                  "created_at": "2026-11-04T06:21:00.000Z",
+                  "content_hash": "8cab62540454e13fdc134c57af1b13bb49e6dfa95f6be647989464b0cf2ea3a5"
+                },
+                {
+                  "id": "10000000-0000-4000-8000-000000000064",
+                  "author": "GPT",
+                  "content": "2026-11-03\n合成分页记录 100",
+                  "created_at": "2026-11-04T06:20:00.000Z",
+                  "content_hash": "f8544defd54f11406cdc73804c2078e9a776423e482a27c1a86daccaebba2afd"
+                }
+              ],
+              "has_more": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "request_offsets": [
+          0,
+          100
+        ],
+        "observed_rows": 102,
+        "unique_rows": 101,
+        "duplicate_ids": [
+          "10000000-0000-4000-8000-000000000063"
+        ],
+        "complete": true,
+        "further_offset": null,
+        "do_not_claim_cross_page_revision_consistency": true
+      }
+    },
+    {
+      "name": "refresh_fails_after_first_page",
+      "synthetic_algorithm_case_not_http": true,
+      "previous_complete_cache_reference": "response",
+      "first_page_reference": "pagination_cases[0].pages[0].response",
+      "next_request": {
+        "method": "GET",
+        "path": "/api/v1/ai-reports?offset=100"
+      },
+      "next_response": {
+        "status": 503,
+        "headers": {
+          "Retry-After": "1",
+          "X-Request-Id": "synthetic-request-503"
+        },
+        "body": {
+          "error": {
+            "code": "BUSY",
+            "message": "数据正在更新，请稍后重试"
+          },
+          "request_id": "synthetic-request-503"
+        }
+      },
+      "expected": {
+        "refresh_complete": false,
+        "partial": true,
+        "keep_previous_complete_cache": true,
+        "may_show_partial_rows_if_labelled": true,
+        "do_not_replace_previous_cache_with_empty_or_partial": true,
+        "do_not_show_no_reports_as_success": true,
+        "do_not_confirm_unknown_delete_from_absence": true
+      }
+    },
+    {
+      "name": "malformed_has_more_page",
+      "synthetic_algorithm_case_not_http": true,
+      "response": {
+        "data": {
+          "items": [],
+          "has_more": true
+        }
+      },
+      "expected": {
+        "protocol_error": true,
+        "complete": false,
+        "keep_previous_complete_cache": true
+      }
+    },
+    {
+      "name": "exactly_one_full_terminal_page",
+      "synthetic_algorithm_case_not_http": true,
+      "items_reference": "pagination_cases[0].pages[0].response.data.items",
+      "has_more": false,
+      "expected": {
+        "count": 100,
+        "complete": true,
+        "request_offsets": [
+          0
+        ]
+      }
+    }
+  ],
+  "errors": {
+    "envelope": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "message": "查询参数无效"
+      },
+      "request_id": "synthetic-request-400"
+    },
+    "read_statuses": [
+      400,
+      401,
+      403,
+      500,
+      503
+    ],
+    "read_503_codes": [
+      "NOTES_CONFIG",
+      "CONFIGURATION",
+      "SETUP_REQUIRED",
+      "BUSY"
+    ],
+    "read_503_retry_after_seconds": 1,
+    "behaviour": "Display a distinguishable refresh/auth/protocol failure, keep the last complete identity-scoped cache, and never mark partial or failed data as a successful empty response."
+  },
+  "future_mutation_boundary": "Not implemented by this read-only phase. PUT creates an immutable report by UUID; DELETE is permanent and needs expected_hash/save_id. There is no restore route or operation-receipt GET. List absence cannot acknowledge a frozen unknown DELETE."
+}

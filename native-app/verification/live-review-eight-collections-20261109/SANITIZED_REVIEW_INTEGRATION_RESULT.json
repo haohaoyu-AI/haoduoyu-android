@@ -1,0 +1,122 @@
+{
+  "purpose": "Current Android GET-only review eight-collection compatibility verification",
+  "source_commit": "30123d160164445edadb86b6de6d211ace293d2e",
+  "source_inputs_stable_during_audit": true,
+  "success": true,
+  "fresh_live_fetch": {
+    "fetch_complete": true,
+    "resource_counts": {
+      "articles": 53,
+      "snapshots": 238,
+      "reports": 12,
+      "playbooks": 4,
+      "benchmark-accounts": 6,
+      "benchmark-articles": 28,
+      "notes": 5,
+      "account-health": 0
+    },
+    "actual_get_count": 15,
+    "network_total_bytes": 669862,
+    "network_elapsed_ms": 79950,
+    "get_only": true,
+    "cookies_sent": false,
+    "credential_accessed": false,
+    "private_owner_authenticated": false,
+    "explicit_public_business_identity": true,
+    "scope_identity_bookends_verified": true,
+    "review_bookend_verified": true,
+    "fetched_utc": "2026-11-09T14:34:55.741420+00:00",
+    "read_revision": 1383,
+    "all_collections_terminal": true,
+    "budgets": {
+      "requests": 40,
+      "response_bytes": 2097152,
+      "total_bytes": 12582912,
+      "elapsed_seconds": 180
+    }
+  },
+  "current_native_reader_replay": {
+    "failed_fields": [],
+    "network_total_bytes": 669862,
+    "success": true,
+    "network_elapsed_ms": 79950,
+    "resource_counts": {
+      "snapshots": 238,
+      "reports": 12,
+      "notes": 5,
+      "benchmarkArticles": 28,
+      "playbooks": 4,
+      "articles": 53,
+      "benchmarkAccounts": 6,
+      "accountHealth": 0
+    },
+    "actual_get_count": 15,
+    "replay_get_count": 10,
+    "business_store_writes": 0,
+    "passed_fields": [
+      "ReviewReader.complete",
+      "ContentReviewLocalStore.validate",
+      "references",
+      "content_hash.format",
+      "read_revision",
+      "ReviewMetrics.enrichArticles",
+      "ReviewMetrics.overview",
+      "content_hash.preserved",
+      "input.unchanged",
+      "bookend",
+      "GET_only.no_request_body"
+    ]
+  },
+  "raw_website_function_parity": {
+    "success": true,
+    "website_app_sha256": "209767820e131e0e4315a2dca6afcbe74e7b2a3b4d0b632d8a279af04d1cc226",
+    "website_basis": "Previously captured same-day deployed app.js, exact hash verified; no claim of current redeployment check.",
+    "native_source_commit": "30123d160164445edadb86b6de6d211ace293d2e",
+    "articles_compared": 53,
+    "overview_ranges_compared": 3,
+    "formatted_metrics_per_article": 7,
+    "compared_nodes": 6400,
+    "difference_count": 0,
+    "difference_field_paths": [],
+    "network_requests": 0,
+    "private_records_in_output": false
+  },
+  "website_normalized_visible_metrics_parity": {
+    "success": true,
+    "website_app_sha256": "209767820e131e0e4315a2dca6afcbe74e7b2a3b4d0b632d8a279af04d1cc226",
+    "website_normalizeReviewData_applied": true,
+    "native_source_commit": "30123d160164445edadb86b6de6d211ace293d2e",
+    "articles_compared": 53,
+    "overview_ranges_compared": 3,
+    "formatted_metrics_per_article": 7,
+    "compared_nodes": 3488,
+    "difference_count": 0,
+    "difference_field_paths": [],
+    "network_requests": 0,
+    "private_records_in_output": false
+  },
+  "prior_current_source_synthetic_evidence": {
+    "rerun_in_this_audit": false,
+    "preserved_compilation_manifest_matched_inputs": 203,
+    "ReviewReaderTest_passed_tests": 12,
+    "ModuleRuntimeTest_passed_tests": 13
+  },
+  "privacy": {
+    "production_content_in_this_report": false,
+    "cookies_or_credentials_accessed": false,
+    "login_changes": false,
+    "remote_writes": 0,
+    "business_store_writes": 0,
+    "paid_provider_calls": 0,
+    "raw_record_uploads": 0,
+    "apk_source_signing_changes_by_this_audit": false
+  },
+  "remaining_boundaries": [
+    "Android production transport and physical-device UI were not exercised; real HTTP bodies were replayed through freshly compiled current native ApiClient and ReviewReader.",
+    "The service explicitly returned public-business identity without credentials. Authenticated private-account ownership is not established.",
+    "account-health returned a verified empty terminal collection; a populated live account-health row was not available to exercise.",
+    "Only snapshots needed real pagination (100+100+38). Other seven collections were complete first-page responses; other pagination edge cases rely on synthetic tests.",
+    "The metric comparison uses the preserved same-day deployed app.js with verified exact SHA256, not a claim that the website never redeployed afterward.",
+    "No real module cache/local business-store save, backup restore, APK installation, signing, or device recovery was performed in this read-only audit."
+  ]
+}

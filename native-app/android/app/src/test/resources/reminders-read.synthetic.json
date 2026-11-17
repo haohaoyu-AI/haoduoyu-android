@@ -1,0 +1,63 @@
+{
+  "synthetic": true,
+  "contains_production_data": false,
+  "source_golden_sha256": "391448a59668fdf9f990545b7ad48235fb7de251940a193cf0a03f4cf4eab774",
+  "cases": [
+    {
+      "label": "reminders_public_can_edit",
+      "method": "GET",
+      "path": "/api/v1/work-reminders?date=2026-11-04",
+      "http_status": 200,
+      "body": {
+        "data": {
+          "date": "2026-11-04",
+          "items": [
+            {
+              "id": "00000000-0000-4000-8000-000000000030",
+              "date": "2026-11-04",
+              "source_key": "synthetic:morning",
+              "summary": "SYNTHETIC daily work reminder\nNo real business content.",
+              "version": 1,
+              "change_seq": 40,
+              "created_at": "2026-11-04T07:00:00.000Z",
+              "updated_at": "2026-11-04T07:00:00.000Z",
+              "deleted_at": null,
+              "deleted": false,
+              "can_edit": true,
+              "content_hash": "4374ca2226584c089a333e9c2efdc7128e860e9367b228e0be35bed2dd529630"
+            }
+          ],
+          "can_edit": true
+        }
+      }
+    },
+    {
+      "label": "reminders_read_only_can_edit_false",
+      "method": "GET",
+      "path": "/api/v1/work-reminders?date=2026-11-04",
+      "http_status": 200,
+      "body": {
+        "data": {
+          "date": "2026-11-04",
+          "items": [
+            {
+              "id": "00000000-0000-4000-8000-000000000030",
+              "date": "2026-11-04",
+              "source_key": "synthetic:morning",
+              "summary": "SYNTHETIC daily work reminder\nNo real business content.",
+              "version": 1,
+              "change_seq": 40,
+              "created_at": "2026-11-04T07:00:00.000Z",
+              "updated_at": "2026-11-04T07:00:00.000Z",
+              "deleted_at": null,
+              "deleted": false,
+              "can_edit": false,
+              "content_hash": "4374ca2226584c089a333e9c2efdc7128e860e9367b228e0be35bed2dd529630"
+            }
+          ],
+          "can_edit": false
+        }
+      }
+    }
+  ]
+}

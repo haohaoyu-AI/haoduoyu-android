@@ -1,0 +1,75 @@
+{
+  "date_utc": "2026-11-08",
+  "project": "好多鱼原生 Android",
+  "version_name": "4.0.0-native-preview.9",
+  "version_code": 15,
+  "application_id": "xyz.haoduoyu.personal",
+  "launcher_activity": "xyz.haoduoyu.personal.NativeWorkbenchActivity",
+  "import_commit": "d3bd78db4eaa863fa90922e0d81e723190f5dc94",
+  "branch": "android/native-preview3-cloud",
+  "java_checks": {
+    "total": 714,
+    "application_checks": 713,
+    "environment_probe": 1,
+    "failures": 0
+  },
+  "node_checks": {
+    "total": 23,
+    "failures": 0
+  },
+  "isolated_worker_d1_checks": {
+    "total": 22,
+    "failures": 0,
+    "outbound_attempts": 0,
+    "coverage": "9 core/month scenarios plus 13 audit/CSV route-contract checks, all rerun"
+  },
+  "lint": {
+    "errors": 0,
+    "warnings": 92,
+    "issues_by_id": {
+      "ApplySharedPref": 12,
+      "UnusedAttribute": 16,
+      "SetTextI18n": 64
+    },
+    "suppression_or_baseline_added": false
+  },
+  "unsigned_apk": {
+    "path": "/workspace/scratch/e49e34e074a9/android-native-resume/source/native-app/android/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "bytes": 363260,
+    "sha256": "005107b39a0e170c30c808fe369a88146d797445462a0c81cb0beacd1622b76d",
+    "zip_crc_valid": true,
+    "signature_verification_exit": 1,
+    "signature_verification_output": "DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF",
+    "installable_release": false
+  },
+  "release_signed": false,
+  "phone_installation_performed": false,
+  "real_device_acceptance_complete": false,
+  "production_access_performed": false,
+  "website_deployment_performed": false,
+  "source_input_hashes_verified": true,
+  "remaining_features": [
+    "Native admin/password/credential management (outside this task)",
+    "Permanent trash clearing (not authorized or implemented in this task)",
+    "Active database replacement/merge is outside the chosen independent-copy mode",
+    "Original signing identity and separately authorized real-device acceptance"
+  ],
+  "next_release_gate": "Use original local release signing identity, then separately authorized device acceptance. Never substitute a new production key.",
+  "previous_checkpoint_commit": "21e22c0fafb7fd6d6d306985346b6a963eb54cb6",
+  "completed_new_features": [
+    "User-selected whole native-backup original file preserved as an independent persistent copy, never an active database replacement or merge",
+    "Strict bounded streaming inspection with exact original UTF-8 byte retention, durable action identities, duplicate protection and explicit same-ID recovery",
+    "Native SAF preparation, explicit confirmation, reopen, optional body projection and exact whole-file export; original active SQLite state and authorization unchanged in synthetic regression"
+  ],
+  "chosen_restore_mode": "Independent whole-file copy for inspection; no active replacement or merge",
+  "independent_backup_limits": {
+    "source_bytes": 41943040,
+    "permanent_files": 8,
+    "permanent_total_bytes": 268435456,
+    "container_header_bytes": 128,
+    "separate_preparation_files": 1,
+    "separate_preparation_bytes": 41943168,
+    "preparation_expiry_hours": 24,
+    "automatic_deletion": false
+  }
+}

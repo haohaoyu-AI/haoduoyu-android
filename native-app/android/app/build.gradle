@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'xyz.haoduoyu.personal'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'xyz.haoduoyu.personal'
+        minSdk 26
+        targetSdk 35
+        versionCode 24
+        versionName '4.0.0-native-preview.17'
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.nativepreview'
+            versionNameSuffix '-debug'
+            resValue 'string', 'app_name', '好多鱼原生·候选'
+        }
+        release {
+            minifyEnabled false
+            // Deliberately unsigned. A stable private signing key must stay outside the repository.
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint { abortOnError true }
+    testOptions { unitTests.includeAndroidResources = true }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

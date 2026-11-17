@@ -1,0 +1,806 @@
+{
+  "purpose": "Bounded read-only live API contract audit for native Android integration",
+  "origin": "https://haoduoyu.xyz",
+  "request_count": 8,
+  "request_limit": 8,
+  "cookies_sent": false,
+  "credential_accessed": false,
+  "logged_in": false,
+  "writes_sent": false,
+  "redirects_followed": false,
+  "request_timeout_seconds": 20,
+  "max_body_bytes": 2097152,
+  "identity": {
+    "explicit_public_business": true,
+    "authentication_not_proven": true,
+    "fields": {
+      "id": "string",
+      "username": "string",
+      "publicBusiness": "boolean"
+    }
+  },
+  "requests": [
+    {
+      "path": "/api/v1/auth/me",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:02:54 GMT",
+      "content_type": "application/json",
+      "bytes": 81,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "3af19a9305ba6a33fee31eb1bfec9cc015f0321f245065af79e941083009b84e",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "id": "str",
+        "username": "str",
+        "publicBusiness": "bool"
+      },
+      "explicit_public_business_identity": true,
+      "authenticated_flag": "not_provided"
+    },
+    {
+      "path": "/api/v1/workbench-snapshot/index",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:02:59 GMT",
+      "content_type": "application/json",
+      "bytes": 59491,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "7331667330ba7c10398b11b17d06b804bf1c1eee2153472315077e3f5ded0402",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "snapshot_format": "str",
+        "projection": "str",
+        "complete": "bool",
+        "scope_id": "str",
+        "timezone": "str",
+        "generated_at": "str",
+        "manifest_hash": "str",
+        "global_content_hash": "str",
+        "entities": "list",
+        "dates": "list",
+        "index_hash": "str"
+      },
+      "snapshot_format": "haoduoyu-workbench-snapshot-v1",
+      "complete": true,
+      "dated_partition_count": 20
+    },
+    {
+      "request_number": 3,
+      "path": "/api/v1/workbench-snapshot/index?version=2",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:04:34 GMT",
+      "content_type": "application/json",
+      "bytes": 63594,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "5a02c23ac2ccb0aa4c331ab266f241888b89a2fb017a9611b3698e90ca5ab41e",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "snapshot_format": "str",
+        "projection": "str",
+        "complete": "bool",
+        "scope_id": "str",
+        "timezone": "str",
+        "generated_at": "str",
+        "manifest_hash": "str",
+        "global_content_hash": "str",
+        "entities": "list",
+        "dates": "list",
+        "index_hash": "str"
+      },
+      "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+      "projection": "current",
+      "complete": true,
+      "timezone": "Asia/Shanghai",
+      "entity_count": 246,
+      "entity_type_counts": {
+        "life_note": 93,
+        "work_note": 9,
+        "memo_group": 4,
+        "note_label": 4,
+        "todo": 103,
+        "unscheduled_todo": 12,
+        "work_reminder": 21
+      },
+      "dated_partition_count": 20
+    },
+    {
+      "request_number": 4,
+      "path": "/api/v1/workbench-snapshot?date=2026-11-09&version=2",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:04:39 GMT",
+      "content_type": "application/json",
+      "bytes": 81319,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "0e4d15b2df45791dd686d114a1bd84b69f48aa7bfdc6d74a0501ed03c3bcb907",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "snapshot_format": "str",
+        "projection": "str",
+        "complete": "bool",
+        "scope_id": "str",
+        "timezone": "str",
+        "generated_at": "str",
+        "manifest_hash": "str",
+        "global_content_hash": "str",
+        "entities": "list",
+        "date": "str",
+        "date_content_hash": "str",
+        "data": "dict",
+        "content_hash": "str"
+      },
+      "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+      "projection": "current",
+      "complete": true,
+      "timezone": "Asia/Shanghai",
+      "entity_count": 246,
+      "entity_type_counts": {
+        "life_note": 93,
+        "work_note": 9,
+        "memo_group": 4,
+        "note_label": 4,
+        "todo": 103,
+        "unscheduled_todo": 12,
+        "work_reminder": 21
+      },
+      "dated_partition_count": 0,
+      "collection_counts": {
+        "todos": 6,
+        "life_notes": 6,
+        "work_notes": 0,
+        "work_reminders": 3,
+        "memo_groups": 4,
+        "memos": 0,
+        "unscheduled_todos": 12,
+        "note_labels": 4
+      },
+      "row_schemas": {
+        "todos": {
+          "completed": [
+            "int"
+          ],
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "str"
+          ],
+          "deleted_at": [
+            "NoneType"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "text": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        },
+        "life_notes": {
+          "category": [
+            "str"
+          ],
+          "change_seq": [
+            "int"
+          ],
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "str"
+          ],
+          "deleted_at": [
+            "NoneType"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "label": [
+            "str"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "text": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        },
+        "work_notes": {},
+        "work_reminders": {
+          "change_seq": [
+            "int"
+          ],
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "str"
+          ],
+          "deleted_at": [
+            "NoneType"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "source_key": [
+            "str"
+          ],
+          "summary": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        },
+        "memo_groups": {
+          "change_seq": [
+            "int"
+          ],
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "NoneType"
+          ],
+          "deleted_at": [
+            "NoneType"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "position": [
+            "int"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "title": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        },
+        "memos": {},
+        "unscheduled_todos": {
+          "completed": [
+            "int"
+          ],
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "NoneType"
+          ],
+          "deleted_at": [
+            "NoneType",
+            "str"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "text": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        },
+        "note_labels": {
+          "content_hash": [
+            "str"
+          ],
+          "created_at": [
+            "str"
+          ],
+          "date": [
+            "NoneType"
+          ],
+          "deleted_at": [
+            "NoneType"
+          ],
+          "entity_id": [
+            "str"
+          ],
+          "entity_type": [
+            "str"
+          ],
+          "name": [
+            "str"
+          ],
+          "source": [
+            "str"
+          ],
+          "source_id": [
+            "str"
+          ],
+          "updated_at": [
+            "str"
+          ],
+          "version": [
+            "int"
+          ]
+        }
+      }
+    },
+    {
+      "request_number": 5,
+      "path": "/api/v1/workbench-snapshot/index?version=2",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:04:44 GMT",
+      "content_type": "application/json",
+      "bytes": 63594,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "9c199b145e07f1584c45994fa4a33b03e9317697215209ba2828c9dbba40fb3b",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "snapshot_format": "str",
+        "projection": "str",
+        "complete": "bool",
+        "scope_id": "str",
+        "timezone": "str",
+        "generated_at": "str",
+        "manifest_hash": "str",
+        "global_content_hash": "str",
+        "entities": "list",
+        "dates": "list",
+        "index_hash": "str"
+      },
+      "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+      "projection": "current",
+      "complete": true,
+      "timezone": "Asia/Shanghai",
+      "entity_count": 246,
+      "entity_type_counts": {
+        "life_note": 93,
+        "work_note": 9,
+        "memo_group": 4,
+        "note_label": 4,
+        "todo": 103,
+        "unscheduled_todo": 12,
+        "work_reminder": 21
+      },
+      "dated_partition_count": 20
+    },
+    {
+      "request_number": 6,
+      "path": "/api/v1/review/articles?account=V%E5%AD%97&offset=0",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:04:53 GMT",
+      "content_type": "application/json",
+      "bytes": 141283,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "f6cd32bb30f9c73b60a2ef653fb98cc71f575a41847c3c227bf928663dbfd93f",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "items": "list",
+        "has_more": "bool",
+        "read_revision": "int"
+      },
+      "has_more": false,
+      "read_revision": 1383,
+      "item_count": 53,
+      "item_schema_union": {
+        "account": [
+          "str"
+        ],
+        "applied_rule_ids": [
+          "NoneType"
+        ],
+        "applied_rules": [
+          "list"
+        ],
+        "completion_24h": [
+          "NoneType",
+          "float",
+          "int"
+        ],
+        "content_hash": [
+          "str"
+        ],
+        "created_at": [
+          "str"
+        ],
+        "ctr_24h": [
+          "NoneType",
+          "int"
+        ],
+        "id": [
+          "str"
+        ],
+        "image_count": [
+          "NoneType",
+          "int"
+        ],
+        "platform": [
+          "str"
+        ],
+        "platform_article_id": [
+          "str"
+        ],
+        "playbook_version_used": [
+          "NoneType",
+          "int"
+        ],
+        "published_at": [
+          "str"
+        ],
+        "reads_24h": [
+          "NoneType",
+          "int"
+        ],
+        "reference_article_id": [
+          "NoneType",
+          "str"
+        ],
+        "reliable": [
+          "bool"
+        ],
+        "sample24h": [
+          "NoneType",
+          "dict"
+        ],
+        "sample_title": [
+          "NoneType",
+          "str"
+        ],
+        "sample_url": [
+          "NoneType",
+          "str"
+        ],
+        "source_chat": [
+          "NoneType",
+          "str"
+        ],
+        "title": [
+          "str"
+        ],
+        "title_pattern": [
+          "NoneType",
+          "str"
+        ],
+        "topic_category": [
+          "NoneType",
+          "str"
+        ],
+        "updated_at": [
+          "str"
+        ],
+        "url": [
+          "str"
+        ],
+        "verdict": [
+          "NoneType",
+          "str"
+        ],
+        "verdict_basis": [
+          "dict"
+        ],
+        "verdict_reliable": [
+          "bool"
+        ]
+      }
+    },
+    {
+      "request_number": 7,
+      "path": "/api/v1/ai-reports?offset=0",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:04:56 GMT",
+      "content_type": "application/json",
+      "bytes": 42070,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "9eb95bf86f3ccbeb56751f7e6161b7f75fc9e315396214796712d3802c9692fb",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "items": "list",
+        "has_more": "bool"
+      },
+      "has_more": false,
+      "item_count": 32,
+      "item_schema_union": {
+        "author": [
+          "str"
+        ],
+        "content": [
+          "str"
+        ],
+        "content_hash": [
+          "str"
+        ],
+        "created_at": [
+          "str"
+        ],
+        "id": [
+          "str"
+        ]
+      }
+    },
+    {
+      "request_number": 8,
+      "path": "/api/v1/openai-review/runs?offset=0",
+      "method": "GET",
+      "status": 200,
+      "date": "Mon, 09 Nov 2026 11:05:00 GMT",
+      "content_type": "application/json",
+      "bytes": 1525,
+      "over_limit": false,
+      "retry_after": null,
+      "sha256": "0e792b98d9bd3947d06313706c41c1122061473869367fac625f41f385afe4d2",
+      "top_type": "dict",
+      "top_keys": [
+        "data"
+      ],
+      "data_type": "dict",
+      "data_schema": {
+        "items": "list",
+        "has_more": "bool"
+      },
+      "has_more": false,
+      "item_count": 3,
+      "item_schema_union": {
+        "account": [
+          "str"
+        ],
+        "baseline_run_id": [
+          "NoneType"
+        ],
+        "beijing_date": [
+          "str"
+        ],
+        "completed_at": [
+          "str"
+        ],
+        "created_at": [
+          "str"
+        ],
+        "elapsed_ms": [
+          "int"
+        ],
+        "error_message": [
+          "str"
+        ],
+        "id": [
+          "str"
+        ],
+        "instruction_version": [
+          "int"
+        ],
+        "mode": [
+          "str"
+        ],
+        "model": [
+          "str"
+        ],
+        "provider_calls": [
+          "int"
+        ],
+        "released_at": [
+          "NoneType",
+          "str"
+        ],
+        "report_markdown": [
+          "str"
+        ],
+        "stage": [
+          "str"
+        ],
+        "status": [
+          "str"
+        ]
+      }
+    }
+  ],
+  "v2_contract": {
+    "v2_scope_id": "e85b7ba18e23bc0bf1e13f7f35c45569d0eb62cd85c88002b830e02f93047985",
+    "v2_manifest_hash": "53be57067377a8604c95288083a7c9c189fb3f9bc35557734691c5f0a6e4e31d",
+    "v2_global_content_hash": "67add9a9c054b933cb21341760b367b5294b25301efc470b20ebfcf49bdb53ea",
+    "bookend_stable": true,
+    "day_matches_index": true,
+    "counts": {
+      "life_note": 93,
+      "work_note": 9,
+      "memo_group": 4,
+      "note_label": 4,
+      "todo": 103,
+      "unscheduled_todo": 12,
+      "work_reminder": 21
+    },
+    "tombstone_descriptors": 30,
+    "global_descriptors": 20
+  },
+  "strict_original_native_verification": {
+    "native_v1_envelope": true,
+    "review_articles_basic_contract": {
+      "read_revision": 1383,
+      "pass": true,
+      "matching_account_rows": 53,
+      "has_more": false,
+      "rows": 53
+    },
+    "native_ai_reports": {
+      "pass": true,
+      "complete": true
+    },
+    "native_v2_final_envelope": true,
+    "v2_bookend_stable": true,
+    "native_v2_day": {
+      "pass": true,
+      "verified_rows": 35
+    },
+    "native_v2_initial_envelope": true,
+    "native_diagnosis": {
+      "failures": [
+        {
+          "reason": "诊断字段缺失或类型无效：error_code",
+          "exception_type": "IOException",
+          "ordinal": 0
+        },
+        {
+          "reason": "诊断字段缺失或类型无效：error_code",
+          "exception_type": "IOException",
+          "ordinal": 1
+        },
+        {
+          "reason": "诊断字段缺失或类型无效：error_code",
+          "exception_type": "IOException",
+          "ordinal": 2
+        }
+      ],
+      "observed_rows": 3,
+      "verified_rows": 0
+    }
+  },
+  "optional_error_code_only_private_copy_verification": {
+    "native_v1_envelope": true,
+    "review_articles_basic_contract": {
+      "read_revision": 1383,
+      "pass": true,
+      "matching_account_rows": 53,
+      "has_more": false,
+      "rows": 53
+    },
+    "native_ai_reports": {
+      "pass": true,
+      "complete": true
+    },
+    "native_v2_final_envelope": true,
+    "v2_bookend_stable": true,
+    "native_v2_day": {
+      "pass": true,
+      "verified_rows": 35
+    },
+    "native_v2_initial_envelope": true,
+    "native_diagnosis": {
+      "failures": [],
+      "observed_rows": 3,
+      "verified_rows": 3
+    }
+  },
+  "compatibility_notes": [
+    "Live v1 and v2 indexes pass the current native SyncEngine envelope/hash verifier.",
+    "One validated v2 day and all 35 returned rows pass current native row, descriptor, collection, content, date and global checks. The two v2 index bookends have the same semantic manifest despite different response-byte hashes caused by generated_at.",
+    "The full core workspace was NOT downloaded:20 dated partitions exist;only one was read in this bounded audit.",
+    "AI reports first page is terminal:32 items,has_more=false;current AIReportsReader passes.",
+    "Review articles first page is terminal:53 matching-account rows,has_more=false,read_revision=1383;basic current native row/page rules pass. Other7 review collections not read.",
+    "Diagnosis runs first page is terminal:3 rows,has_more=false. All3 omit error_code. Current strict DiagnosisReader rejects them;the original rows pass all its other checks when only error_code presence is optional. No original JSON was modified.",
+    "Snapshot v2 does not provide full v3 labels arrays or archived-label metadata. Current website obtains those through separate version3 selected reads. Snapshot note rows have singular label.",
+    "Snapshot does not include todo templates/preferences. Native todo remarks are explicitly local-only,not a real sync endpoint.",
+    "No authenticated private-account ownership is established by this audit. The API explicitly exposes public-business identity without supplied credentials.",
+    "No provider call,diagnosis creation,config read/write,login or alternate identity was attempted."
+  ],
+  "privacy": "Schema,counts,hashes and booleans only. No real record body,title,author,personal text,token or cookie is included."
+}

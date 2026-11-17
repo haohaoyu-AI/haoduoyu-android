@@ -1,0 +1,17 @@
+rootProject.name = 'haoduoyu-sdk-free-jvm-verification'
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven {
+            name = 'MavenCentralOfficial'
+            url = uri('https://repo.maven.apache.org/maven2')
+            content { excludeGroupByRegex('androidx\\..*') }
+        }
+        maven {
+            name = 'GoogleMavenOfficialAndroidXOnly'
+            url = uri('https://dl.google.com/dl/android/maven2')
+            content { includeGroupByRegex('androidx\\..*') }
+        }
+    }
+}

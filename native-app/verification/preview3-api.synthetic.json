@@ -1,0 +1,2634 @@
+{
+  "synthetic": true,
+  "contains_production_data": false,
+  "execution": {
+    "actual_source_handlers": true,
+    "actual_node_sqlite_memory_database": true,
+    "actual_worker_http": false,
+    "d1_rows_read_receipts": "synthetic returned-row count, not D1 scanned-row measurement",
+    "network_calls": 0,
+    "clock_start_utc": "2026-11-04T08:00:00.000Z",
+    "initial_revision": 42,
+    "final_revision": 64,
+    "database_closed": true
+  },
+  "source_root": "C:\\Users\\Thinkpad\\Documents\\Codex\\2026-11-03\\task-2\\safe-notes-release",
+  "source_head": "e01b58c90a90dc025a7d9d72a496a2b21127c79c",
+  "worker_sha256": "102aff57078d602eb0c77a37abe91e25cd35b875be6a14d1d8b5896a7dc92bd2",
+  "source_inputs_stable": true,
+  "source_sha256": {
+    "src/unscheduled-todos.mjs": "62e4c898ab6b0a5cadb05072ca41587f4e8692c260bbe1a8521e854406c107d1",
+    "src/workbench-snapshot.mjs": "7aa19fba0ad922e686c654c5f25d77406d49e90ec8cc20d3b5c13a8a172d58e6",
+    "src/note-entries.mjs": "6e15550a62036df768414c73628681b6af51d393fe9aa2098da8b142e9eabffa",
+    "src/note-labels.mjs": "95a47911dd018f578f61f804a562d85af062a8b877e69707c966cecc67dc5ce5",
+    "src/note-entry-validation.mjs": "7722345e648be29c90d0963a13a535aded2d2793e47778392083c8ad470c2e84",
+    "src/note-month.mjs": "ac98a5db009bfa44cb3aeb53d028bc1157399003bb8e962e7e111c0c7e1d0dcf",
+    "src/storage.mjs": "53acc6c04579ee02b8a06086338a0d4b52281e3a56c016293a1b6174fdea6bf1",
+    "src/business-access.mjs": "14ac390e37013ab810ddcec96e0857986bd3a087aa17906771e971d4641f0693",
+    "src/public-note-access.mjs": "70bddf4960df9010e033c0d1c6b4e3786b4e599bfd3811b86c21728530c9ac6b",
+    "src/public-business.mjs": "95bce69f1b6a4c220ddf6886696fc486f376816ce13ae32f7da6bf28e3eae986",
+    "src/snapshot-access.mjs": "18cac28d57567053ff8487b6d166708423c20262d4082269c82dd74bb0e1e209",
+    "src/security.mjs": "cf6a7bda2a12118123661dee169d1872f78725554700d331629115dc5bed5e9d",
+    "drizzle/0000_lively_stellaris.sql": "20ff1a36048fe4a04df6eecf1492d9449a3787517cacd093bc061ffad140d9c7",
+    "drizzle/0001_daily_todos.sql": "ae451594db16bd765c56215d11fa2db8b3b243c990049eeb9e4f8a75a926ccac",
+    "drizzle/0002_todo_templates.sql": "f80758bec690e099f5770b45f0b0ca4e4cb784b87779291037942f1d4faceeef",
+    "drizzle/0003_todo_recovery_preferences.sql": "d339b8a7f55878ae63761d187cd28773aa0cce68fe0dada4a8e038eb91421b50",
+    "drizzle/0004_daily_notes.sql": "f1afa67a8a40df0aa598a183579b063a6ac82f44bd19201bf5653e9d83f44c60",
+    "drizzle/0005_article_pipeline.sql": "b45a31900d6b7153a423b8c7fa870b0a98da3e5b074b6d6f62ac044f7782a2ba",
+    "drizzle/0006_long_term_memos.sql": "b17df8f270fcefa479efa1eb06d851b3c4af5f8b67279e34f9f852e55eacbd18",
+    "drizzle/0007_work_daily_notes.sql": "d87140387378fa76a6090dde1c054eaaf0d01a7488055dd933305cb90b90e24b",
+    "drizzle/0008_workbench_updates.sql": "d28ab09e68b119cd41c2e924f715ef893a5b4d6bd09b28dc23b64a10ced21e81",
+    "drizzle/0009_unscheduled_todos.sql": "1b6fc8d9bbfdd8bb9cf2b833d4b5fef3fa2ce4847fba5499f626981d012a37ae",
+    "drizzle/0010_note_labels.sql": "e956ae6739006806282201c50c55b13e45fe9d42b552d89aabe254628228feb5",
+    "drizzle/0011_note_entry_multi_labels.sql": "dd7ebad5ee3a0fe47000796af30908d8d3b6bb88ace153c5bdb474f2509c0a5a",
+    "drizzle/0012_note_entry_label_sets.sql": "57a95c6e93487e3b700fac667c14234e0df7bf99525b489dc447a063cafc5867",
+    "drizzle/0013_note_label_archives.sql": "24aedf46fb76ac8443c3bac88cf4a836361b4080ddf6d49f53bca2a8ae52d8ad",
+    "drizzle/0014_ai_reports.sql": "c0701ad17ae2331e4361160236d4cd4720b6346f4ea09ba4403556f5cff5c898",
+    "drizzle/0015_content_review.sql": "112d05af48a2984fac58ac322da334f04f7861842fd4e3bc2c9ef904059cb910",
+    "drizzle/0016_review_attribution.sql": "b86ea49a67d9890af0bab00428f415e5d1943c5adf894256047fd40dedfb9de3",
+    "drizzle/0017_review_resources.sql": "54ba48ec7ddd6746c2f76899c15d273ad9ebcbc142d48936e4383ae522414077",
+    "drizzle/0018_review_legacy_extensions.sql": "4be164c77d20d6c5a7b73b8cf20c5440fcb989d364dff20edd97c801e4a6717e"
+  },
+  "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+  "cases": [
+    {
+      "name": "empty-index-v1",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v1",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:01.000Z",
+          "manifest_hash": "20f3d47ad008cb40ad626dd67013be12391cadca8fb51fc6b33aeda710062e4f",
+          "global_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "entities": [],
+          "dates": [],
+          "index_hash": "20f3d47ad008cb40ad626dd67013be12391cadca8fb51fc6b33aeda710062e4f"
+        }
+      }
+    },
+    {
+      "name": "empty-index-v2",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:02.000Z",
+          "manifest_hash": "771df9bccabaccdf53a6519a7df1d16b193ec96d8d103ae132853d39eeb28ea9",
+          "global_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "entities": [],
+          "dates": [],
+          "index_hash": "771df9bccabaccdf53a6519a7df1d16b193ec96d8d103ae132853d39eeb28ea9"
+        }
+      }
+    },
+    {
+      "name": "empty-date-v2",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot?date=2026-11-04&version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:03.000Z",
+          "manifest_hash": "771df9bccabaccdf53a6519a7df1d16b193ec96d8d103ae132853d39eeb28ea9",
+          "global_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "entities": [],
+          "date": "2026-11-04",
+          "date_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "data": {
+            "todos": [],
+            "life_notes": [],
+            "work_notes": [],
+            "work_reminders": [],
+            "memo_groups": [],
+            "memos": [],
+            "unscheduled_todos": [],
+            "note_labels": []
+          },
+          "content_hash": "6848d9d2156cad60748d788ab741bd1b5d4bb441b2d091a0df927fec1099cf38"
+        }
+      }
+    },
+    {
+      "name": "reject-version-one-query",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=1",
+        "headers": {}
+      },
+      "status": 400,
+      "handler_error": {
+        "code": "VALIDATION_ERROR",
+        "message": "工作台快照只接受一个明确日期，完整索引不接受查询参数"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "reject-duplicate-version",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2&version=2",
+        "headers": {}
+      },
+      "status": 400,
+      "handler_error": {
+        "code": "VALIDATION_ERROR",
+        "message": "工作台快照只接受一个明确日期，完整索引不接受查询参数"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-create-trim",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos",
+        "headers": {},
+        "body": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "  未来事项 · 合成 ﻿"
+        }
+      },
+      "status": 201,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": false,
+          "version": 1,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:06.000Z",
+          "deleted_at": null
+        }
+      }
+    },
+    {
+      "name": "future-create-same-uuid-replay",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos",
+        "headers": {},
+        "body": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "  未来事项 · 合成 ﻿"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": false,
+          "version": 1,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:06.000Z",
+          "deleted_at": null
+        }
+      }
+    },
+    {
+      "name": "future-create-conflict",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos",
+        "headers": {},
+        "body": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "不同原文"
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "message": "同一待办标识已经用于不同内容"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-list",
+      "request": {
+        "method": "GET",
+        "path": "/unscheduled-todos",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "items": [
+            {
+              "id": "00000000-0000-4000-8000-000000000010",
+              "text": "未来事项 · 合成",
+              "completed": false,
+              "version": 1,
+              "created_at": "2026-11-04T08:00:06.000Z",
+              "updated_at": "2026-11-04T08:00:06.000Z",
+              "deleted_at": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "snapshot-future-active",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot?date=2026-11-04&version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:10.000Z",
+          "manifest_hash": "904b719b5da6ecade7e8b766cbd817088bd1b45174adba424f26d6f60e28efe3",
+          "global_content_hash": "507b720a51cfac7448dad04285074d6763f3f0b0c239cc520272645aad95d690",
+          "entities": [
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:06.000Z",
+              "deleted_at": null,
+              "content_hash": "32e044c1ec415fcd0aa92f2c93cfb1daab4384f01ebac56f57ee67be94c9ade3"
+            }
+          ],
+          "date": "2026-11-04",
+          "date_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "data": {
+            "todos": [],
+            "life_notes": [],
+            "work_notes": [],
+            "work_reminders": [],
+            "memo_groups": [],
+            "memos": [],
+            "unscheduled_todos": [
+              {
+                "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+                "entity_type": "unscheduled_todo",
+                "source": "unscheduled_todo",
+                "source_id": "00000000-0000-4000-8000-000000000010",
+                "date": null,
+                "version": 1,
+                "created_at": "2026-11-04T08:00:06.000Z",
+                "updated_at": "2026-11-04T08:00:06.000Z",
+                "deleted_at": null,
+                "text": "未来事项 · 合成",
+                "completed": 0,
+                "content_hash": "32e044c1ec415fcd0aa92f2c93cfb1daab4384f01ebac56f57ee67be94c9ade3"
+              }
+            ],
+            "note_labels": []
+          },
+          "content_hash": "33018db92730d070e633b0080de49afeb2c0e182e849a5e8097371749a100617"
+        }
+      }
+    },
+    {
+      "name": "future-completed",
+      "request": {
+        "method": "PATCH",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010",
+        "headers": {},
+        "body": {
+          "completed": true,
+          "version": 1
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": true,
+          "version": 2,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:11.000Z",
+          "deleted_at": null
+        }
+      }
+    },
+    {
+      "name": "future-stale-complete-conflict",
+      "request": {
+        "method": "PATCH",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010",
+        "headers": {},
+        "body": {
+          "completed": false,
+          "version": 1
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "VERSION_CONFLICT",
+        "message": "待办已更新，请刷新后重试"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010",
+        "headers": {},
+        "body": {
+          "version": 2
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": true,
+          "version": 3,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:13.000Z",
+          "deleted_at": "2026-11-04T08:00:13.000Z"
+        }
+      }
+    },
+    {
+      "name": "future-delete-replay",
+      "request": {
+        "method": "DELETE",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010",
+        "headers": {},
+        "body": {
+          "version": 2
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": true,
+          "version": 3,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:13.000Z",
+          "deleted_at": "2026-11-04T08:00:13.000Z"
+        }
+      }
+    },
+    {
+      "name": "snapshot-future-tombstone",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot?date=2026-11-04&version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:15.000Z",
+          "manifest_hash": "5faf9db340203d851788aedeaf874aa49320351fbfdf6e895341205b5ed4984c",
+          "global_content_hash": "791f63438be040eab6314c0fdbb7b8ab7e15f30c92e1872556f0bcbfdfc1a2a9",
+          "entities": [
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:13.000Z",
+              "deleted_at": "2026-11-04T08:00:13.000Z",
+              "content_hash": "8749838529cb130e589d21ba854edbe5ddd12ea8c0cd87cda20423380878bb1a"
+            }
+          ],
+          "date": "2026-11-04",
+          "date_content_hash": "d2a70e949f8bdf7742a28e67016b442cea7b3d8b6ecf6907bfcd0147af1a0aea",
+          "data": {
+            "todos": [],
+            "life_notes": [],
+            "work_notes": [],
+            "work_reminders": [],
+            "memo_groups": [],
+            "memos": [],
+            "unscheduled_todos": [
+              {
+                "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+                "entity_type": "unscheduled_todo",
+                "source": "unscheduled_todo",
+                "source_id": "00000000-0000-4000-8000-000000000010",
+                "date": null,
+                "version": 3,
+                "created_at": "2026-11-04T08:00:06.000Z",
+                "updated_at": "2026-11-04T08:00:13.000Z",
+                "deleted_at": "2026-11-04T08:00:13.000Z",
+                "content_hash": "8749838529cb130e589d21ba854edbe5ddd12ea8c0cd87cda20423380878bb1a"
+              }
+            ],
+            "note_labels": []
+          },
+          "content_hash": "84f91a894e4c5e51afde0e0db881f7a036e9702e597d71d706f3cb14cf54dc37"
+        }
+      }
+    },
+    {
+      "name": "future-create-deleted-conflict",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos",
+        "headers": {},
+        "body": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "  未来事项 · 合成 ﻿"
+        }
+      },
+      "status": 410,
+      "handler_error": {
+        "code": "TODO_DELETED",
+        "message": "待办已删除，请使用恢复操作"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-restore",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010/restore",
+        "headers": {},
+        "body": {
+          "version": 3
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": true,
+          "version": 4,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:17.000Z",
+          "deleted_at": null
+        }
+      }
+    },
+    {
+      "name": "future-move-atomic",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010/move",
+        "headers": {},
+        "body": {
+          "date": "2026-11-05",
+          "version": 4
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "todo": {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "date": "2026-11-05",
+            "text": "未来事项 · 合成",
+            "completed": true,
+            "version": 1,
+            "created_at": "2026-11-04T08:00:18.000Z",
+            "updated_at": "2026-11-04T08:00:18.000Z",
+            "deleted_at": null
+          },
+          "source": {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "text": "未来事项 · 合成",
+            "completed": true,
+            "version": 5,
+            "created_at": "2026-11-04T08:00:06.000Z",
+            "updated_at": "2026-11-04T08:00:18.000Z",
+            "deleted_at": "2026-11-04T08:00:18.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "future-move-replay",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010/move",
+        "headers": {},
+        "body": {
+          "date": "2026-11-05",
+          "version": 4
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "todo": {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "date": "2026-11-05",
+            "text": "未来事项 · 合成",
+            "completed": true,
+            "version": 1,
+            "created_at": "2026-11-04T08:00:18.000Z",
+            "updated_at": "2026-11-04T08:00:18.000Z",
+            "deleted_at": null
+          },
+          "source": {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "text": "未来事项 · 合成",
+            "completed": true,
+            "version": 5,
+            "created_at": "2026-11-04T08:00:06.000Z",
+            "updated_at": "2026-11-04T08:00:18.000Z",
+            "deleted_at": "2026-11-04T08:00:18.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "future-move-conflicting-target",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010/move",
+        "headers": {},
+        "body": {
+          "date": "2026-11-06",
+          "version": 4
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "message": "已有同一标识的不同待办，请核对当前状态"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-source-after-move",
+      "request": {
+        "method": "GET",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000010",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "text": "未来事项 · 合成",
+          "completed": true,
+          "version": 5,
+          "created_at": "2026-11-04T08:00:06.000Z",
+          "updated_at": "2026-11-04T08:00:18.000Z",
+          "deleted_at": "2026-11-04T08:00:18.000Z"
+        }
+      }
+    },
+    {
+      "name": "snapshot-after-move",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot?date=2026-11-05&version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:22.000Z",
+          "manifest_hash": "7ee3242557016b5df3678bf82ce5f3a2cdd917a996df4cf4d0fe0bb00dbf25fe",
+          "global_content_hash": "d26168ec4a42536d3f73cb2610f48768255ce17c1f340dadd167fd0b2818e3f6",
+          "entities": [
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            }
+          ],
+          "date": "2026-11-05",
+          "date_content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a",
+          "data": {
+            "todos": [
+              {
+                "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+                "entity_type": "todo",
+                "source": "todo",
+                "source_id": "00000000-0000-4000-8000-000000000010",
+                "date": "2026-11-05",
+                "version": 1,
+                "created_at": "2026-11-04T08:00:18.000Z",
+                "updated_at": "2026-11-04T08:00:18.000Z",
+                "deleted_at": null,
+                "text": "未来事项 · 合成",
+                "completed": 1,
+                "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+              }
+            ],
+            "life_notes": [],
+            "work_notes": [],
+            "work_reminders": [],
+            "memo_groups": [],
+            "memos": [],
+            "unscheduled_todos": [
+              {
+                "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+                "entity_type": "unscheduled_todo",
+                "source": "unscheduled_todo",
+                "source_id": "00000000-0000-4000-8000-000000000010",
+                "date": null,
+                "version": 5,
+                "created_at": "2026-11-04T08:00:06.000Z",
+                "updated_at": "2026-11-04T08:00:18.000Z",
+                "deleted_at": "2026-11-04T08:00:18.000Z",
+                "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+              }
+            ],
+            "note_labels": []
+          },
+          "content_hash": "ec7a9a6c65537ef970307b8a616f1f6ef9b56d03d5e9015f0f93a6718427c26c"
+        }
+      }
+    },
+    {
+      "name": "future-create-complete-today",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos",
+        "headers": {},
+        "body": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "text": "今天完成的合成事项"
+        }
+      },
+      "status": 201,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "text": "今天完成的合成事项",
+          "completed": false,
+          "version": 1,
+          "created_at": "2026-11-04T08:00:23.000Z",
+          "updated_at": "2026-11-04T08:00:23.000Z",
+          "deleted_at": null
+        }
+      }
+    },
+    {
+      "name": "future-complete-today-wrong-date",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000011/complete-today",
+        "headers": {},
+        "body": {
+          "date": "2026-11-05",
+          "version": 1
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "TODO_DAY_CHANGED",
+        "message": "北京时间日期已变化，请刷新后重新完成"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "future-complete-today",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000011/complete-today",
+        "headers": {},
+        "body": {
+          "date": "2026-11-04",
+          "version": 1
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "todo": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "date": "2026-11-04",
+            "text": "今天完成的合成事项",
+            "completed": true,
+            "version": 1,
+            "created_at": "2026-11-04T08:00:25.000Z",
+            "updated_at": "2026-11-04T08:00:25.000Z",
+            "deleted_at": null
+          },
+          "source": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "text": "今天完成的合成事项",
+            "completed": true,
+            "version": 2,
+            "created_at": "2026-11-04T08:00:23.000Z",
+            "updated_at": "2026-11-04T08:00:25.000Z",
+            "deleted_at": "2026-11-04T08:00:25.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "future-complete-today-replay",
+      "request": {
+        "method": "POST",
+        "path": "/unscheduled-todos/00000000-0000-4000-8000-000000000011/complete-today",
+        "headers": {},
+        "body": {
+          "date": "2026-11-04",
+          "version": 1
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "todo": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "date": "2026-11-04",
+            "text": "今天完成的合成事项",
+            "completed": true,
+            "version": 1,
+            "created_at": "2026-11-04T08:00:25.000Z",
+            "updated_at": "2026-11-04T08:00:25.000Z",
+            "deleted_at": null
+          },
+          "source": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "text": "今天完成的合成事项",
+            "completed": true,
+            "version": 2,
+            "created_at": "2026-11-04T08:00:23.000Z",
+            "updated_at": "2026-11-04T08:00:25.000Z",
+            "deleted_at": "2026-11-04T08:00:25.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "future-query-rejected",
+      "request": {
+        "method": "GET",
+        "path": "/unscheduled-todos?offset=0",
+        "headers": {}
+      },
+      "status": 400,
+      "handler_error": {
+        "code": "VALIDATION_ERROR",
+        "message": "未来待办接口不接受查询参数"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "life-v3-create",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 0,
+          "save_id": "00000000-0000-4000-8000-000000000100",
+          "labels": [
+            "生活",
+            "工作",
+            "合成标签A",
+            "合成标签B"
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 1,
+          "change_seq": 50,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:28.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签A",
+            "合成标签B",
+            "工作",
+            "生活"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "28ef7f2d2667fedf112faf564923120ebbc1ad916edd9089e7e1474619eb8bf5"
+        }
+      }
+    },
+    {
+      "name": "work-v3-create",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 0,
+          "save_id": "00000000-0000-4000-8000-000000000101",
+          "labels": [
+            "工作",
+            "合成标签B"
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 1,
+          "change_seq": 51,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:00:29.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "10babe4f0fecc72324fe94f1349b8fd3855a8a94fbef6ecbebad82d3ceb97906"
+        }
+      }
+    },
+    {
+      "name": "life-v3-list",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries?category=life&date=2026-11-04",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "category": "life",
+          "date": "2026-11-04",
+          "labels_version": 3,
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000020",
+              "category": "life",
+              "date": "2026-11-04",
+              "text": "合成正文\n保留  空格",
+              "version": 1,
+              "change_seq": 50,
+              "created_at": "2026-11-04T08:00:28.000Z",
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "labels_version": 3,
+              "labels": [
+                "合成标签A",
+                "合成标签B",
+                "工作",
+                "生活"
+              ],
+              "deleted": false,
+              "can_edit": true,
+              "content_hash": "28ef7f2d2667fedf112faf564923120ebbc1ad916edd9089e7e1474619eb8bf5"
+            }
+          ],
+          "can_edit": true
+        }
+      }
+    },
+    {
+      "name": "work-v3-list",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries?category=work&date=2026-11-04",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "category": "work",
+          "date": "2026-11-04",
+          "labels_version": 3,
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000021",
+              "category": "work",
+              "date": "2026-11-04",
+              "text": "合成正文\n保留  空格",
+              "version": 1,
+              "change_seq": 51,
+              "created_at": "2026-11-04T08:00:29.000Z",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "labels_version": 3,
+              "labels": [
+                "合成标签B",
+                "工作"
+              ],
+              "deleted": false,
+              "can_edit": true,
+              "content_hash": "10babe4f0fecc72324fe94f1349b8fd3855a8a94fbef6ecbebad82d3ceb97906"
+            }
+          ],
+          "can_edit": true
+        }
+      }
+    },
+    {
+      "name": "registry-initial",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "labels": [
+            {
+              "name": "合成标签A",
+              "created_at": "2026-11-04T08:00:28.000Z"
+            },
+            {
+              "name": "合成标签B",
+              "created_at": "2026-11-04T08:00:28.000Z"
+            }
+          ],
+          "archived_labels": [],
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "v2-shadow-cannot-represent-v3-labels",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot?date=2026-11-04&version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:33.000Z",
+          "manifest_hash": "1b947049a39912025b71e9d2df282b328d3a8a1f11cc583fd0f8c81a71279ce8",
+          "global_content_hash": "2747722626acd9cc80b7ba2f4e17c83f0c403efca20debbc0bfd33e33c99b54b",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9f57c42b9acfde1ccc546eb2b1a603f6f5e8e1e9f73f80f442b61acac9b7e005"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEA",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "88acb10121aa89f0d4d49e656854abac242ce3b4aaab295ca1d709a1cfc57238"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "date": "2026-11-04",
+          "date_content_hash": "c7936886ef3e4afd6d45146382f9cfe051f206dabe64cf0147bee66955b5a07a",
+          "data": {
+            "todos": [
+              {
+                "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+                "entity_type": "todo",
+                "source": "todo",
+                "source_id": "00000000-0000-4000-8000-000000000011",
+                "date": "2026-11-04",
+                "version": 1,
+                "created_at": "2026-11-04T08:00:25.000Z",
+                "updated_at": "2026-11-04T08:00:25.000Z",
+                "deleted_at": null,
+                "text": "今天完成的合成事项",
+                "completed": 1,
+                "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+              }
+            ],
+            "life_notes": [
+              {
+                "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+                "entity_type": "life_note",
+                "source": "note_entry",
+                "source_id": "00000000-0000-4000-8000-000000000020",
+                "date": "2026-11-04",
+                "category": "life",
+                "version": 1,
+                "change_seq": 50,
+                "created_at": "2026-11-04T08:00:28.000Z",
+                "updated_at": "2026-11-04T08:00:28.000Z",
+                "deleted_at": null,
+                "text": "合成正文\n保留  空格",
+                "label": "合成标签A",
+                "content_hash": "9f57c42b9acfde1ccc546eb2b1a603f6f5e8e1e9f73f80f442b61acac9b7e005"
+              }
+            ],
+            "work_notes": [
+              {
+                "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+                "entity_type": "work_note",
+                "source": "note_entry",
+                "source_id": "00000000-0000-4000-8000-000000000021",
+                "date": "2026-11-04",
+                "category": "work",
+                "version": 1,
+                "change_seq": 51,
+                "created_at": "2026-11-04T08:00:29.000Z",
+                "updated_at": "2026-11-04T08:00:29.000Z",
+                "deleted_at": null,
+                "text": "合成正文\n保留  空格",
+                "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+              }
+            ],
+            "work_reminders": [],
+            "memo_groups": [],
+            "memos": [],
+            "unscheduled_todos": [
+              {
+                "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+                "entity_type": "unscheduled_todo",
+                "source": "unscheduled_todo",
+                "source_id": "00000000-0000-4000-8000-000000000010",
+                "date": null,
+                "version": 5,
+                "created_at": "2026-11-04T08:00:06.000Z",
+                "updated_at": "2026-11-04T08:00:18.000Z",
+                "deleted_at": "2026-11-04T08:00:18.000Z",
+                "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+              },
+              {
+                "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+                "entity_type": "unscheduled_todo",
+                "source": "unscheduled_todo",
+                "source_id": "00000000-0000-4000-8000-000000000011",
+                "date": null,
+                "version": 2,
+                "created_at": "2026-11-04T08:00:23.000Z",
+                "updated_at": "2026-11-04T08:00:25.000Z",
+                "deleted_at": "2026-11-04T08:00:25.000Z",
+                "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+              }
+            ],
+            "note_labels": [
+              {
+                "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEA",
+                "entity_type": "note_label",
+                "source": "note_label",
+                "source_id": "%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEA",
+                "date": null,
+                "version": 1,
+                "created_at": "2026-11-04T08:00:28.000Z",
+                "updated_at": "2026-11-04T08:00:28.000Z",
+                "deleted_at": null,
+                "name": "合成标签A",
+                "content_hash": "88acb10121aa89f0d4d49e656854abac242ce3b4aaab295ca1d709a1cfc57238"
+              },
+              {
+                "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+                "entity_type": "note_label",
+                "source": "note_label",
+                "source_id": "%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+                "date": null,
+                "version": 1,
+                "created_at": "2026-11-04T08:00:28.000Z",
+                "updated_at": "2026-11-04T08:00:28.000Z",
+                "deleted_at": null,
+                "name": "合成标签B",
+                "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+              }
+            ]
+          },
+          "content_hash": "6cb5632d7d00340e66d3e3f56bb91928fd5bd2fd3b42227817c40556277c783f"
+        }
+      }
+    },
+    {
+      "name": "registry-create-nfc",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "name": " café ",
+          "save_id": "00000000-0000-4000-8000-000000000102"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "café",
+          "created_at": "2026-11-04T08:00:34.000Z",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-create-replay",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "name": " café ",
+          "save_id": "00000000-0000-4000-8000-000000000102"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "café",
+          "created_at": "2026-11-04T08:00:34.000Z",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-create-same-save-id-conflict",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "name": "其他名",
+          "save_id": "00000000-0000-4000-8000-000000000102"
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "message": "保存标识已用于其他标签"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "index-before-archive",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:37.000Z",
+          "manifest_hash": "161c8b2fb36dd3137aa7ec65262a846d49e9f8c95530ab1e6d4c92186b38f194",
+          "global_content_hash": "afb6220b841b3f5e43d00386c7f4188f30f3d9454989ab14bf47d952aca3d21f",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9f57c42b9acfde1ccc546eb2b1a603f6f5e8e1e9f73f80f442b61acac9b7e005"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEA",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "88acb10121aa89f0d4d49e656854abac242ce3b4aaab295ca1d709a1cfc57238"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "note-label:caf%C3%A9",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:34.000Z",
+              "deleted_at": null,
+              "content_hash": "a2b271f58a2dc220f28c31a208d438d6626988ccd563af85810cfc87f7771bbe"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "dates": [
+            {
+              "date": "2026-11-04",
+              "content_hash": "c7936886ef3e4afd6d45146382f9cfe051f206dabe64cf0147bee66955b5a07a"
+            },
+            {
+              "date": "2026-11-05",
+              "content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a"
+            }
+          ],
+          "index_hash": "161c8b2fb36dd3137aa7ec65262a846d49e9f8c95530ab1e6d4c92186b38f194"
+        }
+      }
+    },
+    {
+      "name": "registry-archive-custom",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "archive",
+          "name": "合成标签A",
+          "save_id": "00000000-0000-4000-8000-000000000103"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "合成标签A",
+          "archived_at": "2026-11-04T08:00:38.000Z",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-archive-builtin",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "archive",
+          "name": "工作",
+          "save_id": "00000000-0000-4000-8000-000000000104"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "工作",
+          "archived_at": "2026-11-04T08:00:39.000Z",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-with-archives",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "labels": [
+            {
+              "name": "合成标签A",
+              "created_at": "2026-11-04T08:00:28.000Z"
+            },
+            {
+              "name": "合成标签B",
+              "created_at": "2026-11-04T08:00:28.000Z"
+            },
+            {
+              "name": "café",
+              "created_at": "2026-11-04T08:00:34.000Z"
+            }
+          ],
+          "archived_labels": [
+            {
+              "name": "合成标签A",
+              "archived_at": "2026-11-04T08:00:38.000Z"
+            },
+            {
+              "name": "工作",
+              "archived_at": "2026-11-04T08:00:39.000Z"
+            }
+          ],
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "index-after-archive-unchanged",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:41.000Z",
+          "manifest_hash": "161c8b2fb36dd3137aa7ec65262a846d49e9f8c95530ab1e6d4c92186b38f194",
+          "global_content_hash": "afb6220b841b3f5e43d00386c7f4188f30f3d9454989ab14bf47d952aca3d21f",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9f57c42b9acfde1ccc546eb2b1a603f6f5e8e1e9f73f80f442b61acac9b7e005"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEA",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "88acb10121aa89f0d4d49e656854abac242ce3b4aaab295ca1d709a1cfc57238"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "note-label:caf%C3%A9",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:34.000Z",
+              "deleted_at": null,
+              "content_hash": "a2b271f58a2dc220f28c31a208d438d6626988ccd563af85810cfc87f7771bbe"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "dates": [
+            {
+              "date": "2026-11-04",
+              "content_hash": "c7936886ef3e4afd6d45146382f9cfe051f206dabe64cf0147bee66955b5a07a"
+            },
+            {
+              "date": "2026-11-05",
+              "content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a"
+            }
+          ],
+          "index_hash": "161c8b2fb36dd3137aa7ec65262a846d49e9f8c95530ab1e6d4c92186b38f194"
+        }
+      }
+    },
+    {
+      "name": "archived-label-does-not-delete-association",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 1,
+          "change_seq": 50,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:28.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签A",
+            "合成标签B",
+            "工作",
+            "生活"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "28ef7f2d2667fedf112faf564923120ebbc1ad916edd9089e7e1474619eb8bf5"
+        }
+      }
+    },
+    {
+      "name": "registry-delete-archived-rejected",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "delete",
+          "name": "合成标签A",
+          "save_id": "00000000-0000-4000-8000-000000000105"
+        }
+      },
+      "status": 404,
+      "handler_error": {
+        "code": "NOT_FOUND",
+        "message": "标签不存在"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "registry-restore-custom",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "restore",
+          "name": "合成标签A",
+          "save_id": "00000000-0000-4000-8000-000000000106"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "合成标签A",
+          "archived_at": null,
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "life-before-custom-delete",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 1,
+          "change_seq": 50,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:28.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签A",
+            "合成标签B",
+            "工作",
+            "生活"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "28ef7f2d2667fedf112faf564923120ebbc1ad916edd9089e7e1474619eb8bf5"
+        }
+      }
+    },
+    {
+      "name": "registry-delete-custom",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "delete",
+          "name": "合成标签A",
+          "save_id": "00000000-0000-4000-8000-000000000107"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "合成标签A",
+          "deleted": true,
+          "mode": "deleted",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "life-after-custom-delete",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 2,
+          "change_seq": 56,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:28.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作",
+            "生活"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "1236ce345a1210b86ee25f1f8d8394159718dbe27bca78f35d3d8f7ba2429e15"
+        }
+      }
+    },
+    {
+      "name": "index-before-label-only-edit",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:48.000Z",
+          "manifest_hash": "e82b676d6feb7b441a4b9b82063c8a5915034b74afffd3d05f2da0bd1abed42f",
+          "global_content_hash": "b50ea4e03578d8a931a9a5cad2169db95ca3a5903f3d1d830a477dcedeac8da1",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "63b03850d1551a4669352d42c2fa7de84e6101d3698b9dfd693e5f2dbd5482c3"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "note-label:caf%C3%A9",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:34.000Z",
+              "deleted_at": null,
+              "content_hash": "a2b271f58a2dc220f28c31a208d438d6626988ccd563af85810cfc87f7771bbe"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "dates": [
+            {
+              "date": "2026-11-04",
+              "content_hash": "17b7cff4dafa78ef4317df95a8f3b7d9630735a9ff0e9c1c3ad7eaf4c51a5a26"
+            },
+            {
+              "date": "2026-11-05",
+              "content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a"
+            }
+          ],
+          "index_hash": "e82b676d6feb7b441a4b9b82063c8a5915034b74afffd3d05f2da0bd1abed42f"
+        }
+      }
+    },
+    {
+      "name": "life-label-only-update",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 2,
+          "save_id": "00000000-0000-4000-8000-000000000108",
+          "labels": [
+            "合成标签B"
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 3,
+          "change_seq": 57,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:49.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "cc55bce973ff3cd29fbe4249a73f9396fe5b845907b4bf5cb1abbd69d382f365"
+        }
+      }
+    },
+    {
+      "name": "index-after-label-only-edit",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:00:50.000Z",
+          "manifest_hash": "0e25fd9dbd45c558290d0b2a210cc6d1b187096f481ca456682e1fe99ff12b0e",
+          "global_content_hash": "b50ea4e03578d8a931a9a5cad2169db95ca3a5903f3d1d830a477dcedeac8da1",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:49.000Z",
+              "deleted_at": null,
+              "content_hash": "b7c529f4aab9da0cc9d906891f76929369c7104144ee53355f4c89b589f7fd03"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:29.000Z",
+              "deleted_at": null,
+              "content_hash": "7a98d7d5e64e798f87a225c90212bd35f488d86f0526ccf308e0aa048a1a66ef"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "note-label:caf%C3%A9",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:34.000Z",
+              "deleted_at": null,
+              "content_hash": "a2b271f58a2dc220f28c31a208d438d6626988ccd563af85810cfc87f7771bbe"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "dates": [
+            {
+              "date": "2026-11-04",
+              "content_hash": "1db4d2b80b7552801c885a34c3d8b69fcdb639a91003e70b31c7b87d1d9069b1"
+            },
+            {
+              "date": "2026-11-05",
+              "content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a"
+            }
+          ],
+          "index_hash": "0e25fd9dbd45c558290d0b2a210cc6d1b187096f481ca456682e1fe99ff12b0e"
+        }
+      }
+    },
+    {
+      "name": "label-write-receipt-immediate",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/operations/00000000-0000-4000-8000-000000000108",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "found": true,
+          "id": "00000000-0000-4000-8000-000000000020",
+          "version": 3,
+          "deleted_at": null,
+          "change_seq": 57,
+          "content_hash": "cc55bce973ff3cd29fbe4249a73f9396fe5b845907b4bf5cb1abbd69d382f365",
+          "labels_version": 3,
+          "labels": [
+            "合成标签B"
+          ]
+        }
+      }
+    },
+    {
+      "name": "life-later-label-update",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 3,
+          "save_id": "00000000-0000-4000-8000-000000000109",
+          "labels": [
+            "生活",
+            "合成标签B"
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 4,
+          "change_seq": 58,
+          "created_at": "2026-11-04T08:00:28.000Z",
+          "updated_at": "2026-11-04T08:00:52.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "生活"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "1aa05b60926ca28a19c46779dba25ca9e661135b1c005dc03412d34de8654135"
+        }
+      }
+    },
+    {
+      "name": "label-write-receipt-later-current-labels",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/operations/00000000-0000-4000-8000-000000000108",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "found": true,
+          "id": "00000000-0000-4000-8000-000000000020",
+          "version": 3,
+          "deleted_at": null,
+          "change_seq": 57,
+          "content_hash": "cc55bce973ff3cd29fbe4249a73f9396fe5b845907b4bf5cb1abbd69d382f365",
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "生活"
+          ]
+        }
+      }
+    },
+    {
+      "name": "label-write-replay-after-later-edit-conflicts",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000020",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "category": "life",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 2,
+          "save_id": "00000000-0000-4000-8000-000000000108",
+          "labels": [
+            "合成标签B"
+          ]
+        }
+      },
+      "status": 409,
+      "handler_error": {
+        "code": "VERSION_CONFLICT",
+        "message": "该条记录已有更新，请先核对保存收据"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "work-before-old-client-update",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "合成正文\n保留  空格",
+          "version": 1,
+          "change_seq": 51,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:00:29.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "10babe4f0fecc72324fe94f1349b8fd3855a8a94fbef6ecbebad82d3ceb97906"
+        }
+      }
+    },
+    {
+      "name": "old-client-no-label-fields-update",
+      "request": {
+        "method": "PUT",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {},
+        "body": {
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 1,
+          "save_id": "00000000-0000-4000-8000-000000000110"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 2,
+          "change_seq": 59,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:00:56.000Z",
+          "deleted_at": null,
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "ec3a406d0f04b2d5d49163426830ecb232847b0abe944f51174da18870056b9e"
+        }
+      }
+    },
+    {
+      "name": "work-after-old-client-v3-labels-preserved",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 2,
+          "change_seq": 59,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:00:56.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "ec3a406d0f04b2d5d49163426830ecb232847b0abe944f51174da18870056b9e"
+        }
+      }
+    },
+    {
+      "name": "note-v3-date-page",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/dates?category=work&page_size=1",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "dates": [
+            "2026-11-04"
+          ],
+          "has_more": false,
+          "next_before": null
+        }
+      }
+    },
+    {
+      "name": "note-v3-date-invalid-page",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/dates?page_size=0",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 400,
+      "handler_error": {
+        "code": "VALIDATION_ERROR",
+        "message": "日期列表每页最多100项"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "note-v3-month",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/month?month=2026-11",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "format": "haoduoyu-note-month-v1",
+          "month": "2026-11",
+          "complete": true,
+          "labels_version": 3,
+          "days": [
+            {
+              "date": "2026-11-04",
+              "items": [
+                {
+                  "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+                  "source": "note_entry",
+                  "category": "life",
+                  "labels": [
+                    "合成标签B",
+                    "生活"
+                  ],
+                  "text": "合成正文\n保留  空格",
+                  "created_at": "2026-11-04T08:00:28.000Z",
+                  "updated_at": "2026-11-04T08:00:52.000Z"
+                },
+                {
+                  "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+                  "source": "note_entry",
+                  "category": "work",
+                  "labels": [
+                    "合成标签B",
+                    "工作"
+                  ],
+                  "text": "旧版客户端仅改正文",
+                  "created_at": "2026-11-04T08:00:29.000Z",
+                  "updated_at": "2026-11-04T08:00:56.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "note-work-delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "version": 2,
+          "save_id": "00000000-0000-4000-8000-000000000111"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 3,
+          "change_seq": 60,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:01:01.000Z",
+          "deleted_at": "2026-11-04T08:01:01.000Z",
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": true,
+          "can_edit": true,
+          "content_hash": "6c690a110fe18c41c6657c43a869e71991c44e013641a365f10c94925daebb1f"
+        }
+      }
+    },
+    {
+      "name": "note-work-deleted-detail",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 3,
+          "change_seq": 60,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:01:01.000Z",
+          "deleted_at": "2026-11-04T08:01:01.000Z",
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": true,
+          "can_edit": true,
+          "content_hash": "6c690a110fe18c41c6657c43a869e71991c44e013641a365f10c94925daebb1f"
+        }
+      }
+    },
+    {
+      "name": "note-work-restore",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/00000000-0000-4000-8000-000000000021/restore",
+        "headers": {
+          "X-Note-Labels-Version": "3"
+        },
+        "body": {
+          "version": 3,
+          "save_id": "00000000-0000-4000-8000-000000000112"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "category": "work",
+          "date": "2026-11-04",
+          "text": "旧版客户端仅改正文",
+          "version": 4,
+          "change_seq": 61,
+          "created_at": "2026-11-04T08:00:29.000Z",
+          "updated_at": "2026-11-04T08:01:03.000Z",
+          "deleted_at": null,
+          "labels_version": 3,
+          "labels": [
+            "合成标签B",
+            "工作"
+          ],
+          "deleted": false,
+          "can_edit": true,
+          "content_hash": "1dc01604a057175449b2990edd400edb2ea8140565e6a159c59eb0fccb0f4de8"
+        }
+      }
+    },
+    {
+      "name": "registry-restore-builtin",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "restore",
+          "name": "工作",
+          "save_id": "00000000-0000-4000-8000-000000000113"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "工作",
+          "archived_at": null,
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-delete-builtin-hides",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "action": "delete",
+          "name": "工作",
+          "save_id": "00000000-0000-4000-8000-000000000114"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "工作",
+          "deleted": true,
+          "mode": "builtin-hidden",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-final",
+      "request": {
+        "method": "GET",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "labels": [
+            {
+              "name": "合成标签B",
+              "created_at": "2026-11-04T08:00:28.000Z"
+            },
+            {
+              "name": "café",
+              "created_at": "2026-11-04T08:00:34.000Z"
+            }
+          ],
+          "archived_labels": [
+            {
+              "name": "工作",
+              "archived_at": "2026-11-04T08:01:05.000Z"
+            }
+          ],
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-max-32-unicode-codepoints",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "name": "🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟",
+          "save_id": "00000000-0000-4000-8000-000000000115"
+        }
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "name": "🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟",
+          "created_at": "2026-11-04T08:01:07.000Z",
+          "labels_version": 3
+        }
+      }
+    },
+    {
+      "name": "registry-reject-33-codepoints",
+      "request": {
+        "method": "POST",
+        "path": "/note-entries/labels",
+        "headers": {
+          "X-Note-Labels-Version": "3",
+          "X-Note-Labels-Archive": "1"
+        },
+        "body": {
+          "name": "🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟",
+          "save_id": "00000000-0000-4000-8000-000000000116"
+        }
+      },
+      "status": 400,
+      "handler_error": {
+        "code": "VALIDATION_ERROR",
+        "message": "标签须为 1–32 字，且不能与生活或工作重名"
+      },
+      "worker_error_envelope_executed": false
+    },
+    {
+      "name": "final-index-v2",
+      "request": {
+        "method": "GET",
+        "path": "/workbench-snapshot/index?version=2",
+        "headers": {}
+      },
+      "status": 200,
+      "response": {
+        "data": {
+          "snapshot_format": "haoduoyu-workbench-snapshot-v2",
+          "projection": "current",
+          "complete": true,
+          "scope_id": "163332075507950d9c31c7d244160b183bec9fc64d41376a8a6a0fa8835d257d",
+          "timezone": "Asia/Shanghai",
+          "generated_at": "2026-11-04T08:01:09.000Z",
+          "manifest_hash": "49673d8005bcb81564d5e14c7402beb6217882e11c57db44e45c7e5fe4dcc965",
+          "global_content_hash": "748e1ae05f6997f47028357f9f9294d9c501d686ce68e3827dc5571cecb9175b",
+          "entities": [
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000020",
+              "entity_type": "life_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:52.000Z",
+              "deleted_at": null,
+              "content_hash": "63b1d532df3307e3e01969c61c095ba40cc92220166f85830b94dbc391f83e85"
+            },
+            {
+              "entity_id": "note-entry:00000000-0000-4000-8000-000000000021",
+              "entity_type": "work_note",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:01:03.000Z",
+              "deleted_at": null,
+              "content_hash": "efb6953ffdb81331b919f3f939583db500640578bf0a764fdf8c79d149d76d9f"
+            },
+            {
+              "entity_id": "note-label:%E5%90%88%E6%88%90%E6%A0%87%E7%AD%BEB",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:28.000Z",
+              "deleted_at": null,
+              "content_hash": "9d46671226eabb22c40adeead1fd8e94c0ed06d40140bf944c5dc3db75b1c20d"
+            },
+            {
+              "entity_id": "note-label:%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F%F0%9F%90%9F",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:01:07.000Z",
+              "deleted_at": null,
+              "content_hash": "3f876941571048b3f648416016ab08abe0408923cd47c37c98cf22ac16147993"
+            },
+            {
+              "entity_id": "note-label:caf%C3%A9",
+              "entity_type": "note_label",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:34.000Z",
+              "deleted_at": null,
+              "content_hash": "a2b271f58a2dc220f28c31a208d438d6626988ccd563af85810cfc87f7771bbe"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "todo",
+              "date": "2026-11-05",
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": null,
+              "content_hash": "6eb1dc9218a9617a777d0d7f5155f5a8cb51f07a14018db13b2596fdbee6652a"
+            },
+            {
+              "entity_id": "todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "todo",
+              "date": "2026-11-04",
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": null,
+              "content_hash": "f451ebe8fd83697fbd220a7a54f7a939d4681c5fbbb4d2356775c390f1dd7e14"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000010",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:18.000Z",
+              "deleted_at": "2026-11-04T08:00:18.000Z",
+              "content_hash": "aeaa87f76a2db329999169c510fc9f70a15cecacf9fece9384721dd68b7401f6"
+            },
+            {
+              "entity_id": "unscheduled_todo:00000000-0000-4000-8000-000000000011",
+              "entity_type": "unscheduled_todo",
+              "date": null,
+              "updated_at": "2026-11-04T08:00:25.000Z",
+              "deleted_at": "2026-11-04T08:00:25.000Z",
+              "content_hash": "6d6280dfe9270742f1b083380a339ef73391f53ffad6fd6c097fc997f08bb335"
+            }
+          ],
+          "dates": [
+            {
+              "date": "2026-11-04",
+              "content_hash": "1c346bee04e5b638b095f4558115516927b49a849a01afaad545714d9e5df3a0"
+            },
+            {
+              "date": "2026-11-05",
+              "content_hash": "1368a0abe96b932fc2a131a94ab826aecc2eb2811744355d56fc762b17d23f8a"
+            }
+          ],
+          "index_hash": "49673d8005bcb81564d5e14c7402beb6217882e11c57db44e45c7e5fe4dcc965"
+        }
+      }
+    }
+  ]
+}

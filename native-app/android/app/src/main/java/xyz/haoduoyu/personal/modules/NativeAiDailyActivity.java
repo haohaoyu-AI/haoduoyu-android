@@ -1,0 +1,265 @@
+package xyz.haoduoyu.personal.modules;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import org.json.JSONObject;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import xyz.haoduoyu.personal.NativeModuleCatalog;
+import xyz.haoduoyu.personal.NativePageShell;
+import xyz.haoduoyu.personal.NativeNavigation;
+import xyz.haoduoyu.personal.WorkbenchTheme;
+import xyz.haoduoyu.personal.offline.ApiClient;
+
+/** Native AI 日报, with the historical reminder and report layout. No automatic HTTP or generation. */
+public final class NativeAiDailyActivity extends Activity implements NativePageShell.Callbacks {
+    private NativePageShell shell;
+    private NativeReportCalendar calendar;
+    private LinearLayout body;
+    private TextView status;
+    private Button remindersTab, reportsTab, offlineButton, importReminders, importReports;
+    private Dialog sheet;
+    private String selectedDate, visibleMonth, selectedTab="reminders", sheetKind="";
+    private LocalRemindersStore reminders;
+    private LocalAiReportsStore reports;
+    private LocalRemindersStore.Entry reminderDay;
+    private LocalAiReportsStore.Entry reportCollection;
+    private String reminderError="", reportError="";
+    private boolean ready, resumed;
+    private volatile boolean alive;
+    private volatile long generation;
+    private long retryAt;
+    private Future<?> pending;
+    private final ExecutorService localReader=Executors.newSingleThreadExecutor();
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final Runnable unlock=this::updateImportButtons;
+    private ModuleCache.Entry offlineCandidate;
+    private String offlineKind="", offlineDay="";
+    private boolean offlineViewed;
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);alive=true;selectedDate=AIReportsReader.today();
+        if(saved!=null&&!opensToday(getIntent())){
+            String day=saved.getString("aiDaily.date",selectedDate);if(validCalendarDay(day))selectedDate=day;
+            String tab=saved.getString("aiDaily.tab","reminders");if("reports".equals(tab))selectedTab=tab;
+        }
+        visibleMonth=selectedDate.substring(0,7);
+        if(saved!=null&&!opensToday(getIntent())){
+            String month=saved.getString("aiDaily.month",visibleMonth);if(validCalendarDay(month+"-01"))visibleMonth=month;
+            retryAt=saved.getLong("aiDaily.retryAt",0);
+        }
+        consumeToday();reminders=new LocalRemindersStore(this);reports=new LocalAiReportsStore(this);
+        shell=new NativePageShell(this,"ai-reports",this);shell.setHeading("AI 日报");setContentView(shell.host);buildPage();paintCalendar();loadLocal();
+        if(saved!=null&&"settings".equals(saved.getString("aiDaily.sheet")))showSettings();
+    }
+    private void buildPage(){
+        LinearLayout tabs=row();tabs.setPadding(dp(4),dp(4),dp(4),dp(4));tabs.setBackground(WorkbenchTheme.surface(this,0x61ffffff,16,true));
+        remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("AI汇报",()->selectTab("reports"));
+        tabs.addView(remindersTab,new LinearLayout.LayoutParams(0,dp(44),1));LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(0,dp(44),1);second.leftMargin=dp(4);tabs.addView(reportsTab,second);
+        shell.content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
+        calendar=new NativeReportCalendar(this,"ai_day_",this::moveMonth,this::selectDate);
+        calendar.setContentDescription("AI 日报月日历");
+        LinearLayout.LayoutParams calendarSpace=new LinearLayout.LayoutParams(-1,-2);
+        calendarSpace.topMargin=dp(16);
+        shell.content.addView(calendar,calendarSpace);
+        status=text("正在读取本机记录…",13,WorkbenchTheme.MUTED);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-1,-2);statusSpace.topMargin=dp(16);shell.content.addView(status,statusSpace);
+        offlineButton=action("查看上次离线副本",this::showOfflineChoice);offlineButton.setVisibility(View.GONE);shell.content.addView(offlineButton,new LinearLayout.LayoutParams(-1,dp(44)));
+        body=column();body.setTag("ai_daily_body");body.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);shell.content.addView(body,new LinearLayout.LayoutParams(-1,-2));paintTabs();
+    }
+    private void paintTabs(){
+        for(Button button:new Button[]{remindersTab,reportsTab}){boolean active=(button==remindersTab)=="reminders".equals(selectedTab);button.setSelected(active);button.setTextColor(active?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED);}
+    }
+    private void selectTab(String tab){if(!"reminders".equals(tab)&&!"reports".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
+    private void paintCalendar(){
+        calendar.display(YearMonth.parse(visibleMonth),selectedDate,Collections.emptySet());
+    }
+    private void moveMonth(int amount){
+        try{String next=YearMonth.parse(visibleMonth).plusMonths(amount).toString();if(validCalendarDay(next+"-01")){visibleMonth=next;paintCalendar();}}catch(java.time.DateTimeException ignored){}
+    }
+    private void selectDate(String day){if(!validCalendarDay(day))return;selectedDate=day;visibleMonth=day.substring(0,7);paintCalendar();loadLocal();}
+    private void loadLocal(){
+        cancelPending();long target=++generation;String day=selectedDate;ready=false;body.removeAllViews();clearOffline();setStatus("正在读取本机记录…");
+        pending=localReader.submit(()->{
+            LocalRemindersStore.Entry localReminders=null;LocalAiReportsStore.Entry localReports=null;String remindersFailure="",reportsFailure="";
+            try{localReminders=reminders.readDay(day);}catch(Exception invalid){remindersFailure="本机提醒副本无法读取；原资料保留";}
+            try{localReports=reports.read();}catch(Exception invalid){reportsFailure="本机 AI 汇报副本无法读取；原资料保留";}
+            LocalRemindersStore.Entry reminderResult=localReminders;LocalAiReportsStore.Entry reportsResult=localReports;String re=remindersFailure,ae=reportsFailure;
+            ui.post(()->{if(!current(target,day))return;pending=null;reminderDay=reminderResult;reportCollection=reportsResult;reminderError=re;reportError=ae;ready=true;paintPanel();updateImportButtons();});
+        });
+    }
+    private void paintPanel(){
+        body.removeAllViews();
+        try{
+            if("reminders".equals(selectedTab)){
+                if(!reminderError.isEmpty()){setStatus(reminderError);return;}
+                setStatus(reminderDay==null?"":"本机保存的提醒 · "+stamp(reminderDay.importedAt)+" 导入");
+                if(reminderDay==null){body.addView(empty("本机暂无工作提醒"));addWebsiteRead("reminders");return;}
+                paintReminders(reminderDay.data,true);
+            }else{
+                if(!reportError.isEmpty()){setStatus(reportError);return;}
+                String provenance=reportCollection==null?"":"本机保存的汇报 · "+stamp(reportCollection.importedAt)+" 导入";
+                if(reportCollection!=null){int unknown=AiDailyPresentation.unknownDates(reportCollection.data);if(unknown>0)provenance+="\n另有 "+unknown+" 条工作日期未知的汇报，原文保留。";}
+                setStatus(provenance);
+                if(reportCollection==null){body.addView(empty("本机暂无汇报"));addWebsiteRead("reports");return;}
+                paintReports(reportCollection.data,true);
+            }
+        }catch(Exception invalid){body.removeAllViews();setStatus("本机内容格式无法验证；原资料保留");}
+    }
+    private void addWebsiteRead(String kind){
+        Button read=action("从网页版读取"+("reports".equals(kind)?"已有汇报":"当天提醒"),()->importOnline(kind));
+        read.setTag("ai_daily_read_"+kind);read.setContentDescription("从网页版只读读取，不上传本机记录");
+        body.addView(read,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView hint=text("只读取已有数据，完整核验后存入本机；不会上传或生成内容。",12,WorkbenchTheme.MUTED);
+        body.addView(hint,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void paintReminders(ModuleData data,boolean local)throws Exception{
+        List<ReminderPresentation.Card> cards=ReminderPresentation.cards(data,selectedDate);
+        if(cards.isEmpty()){body.addView(empty(local?"本机暂无工作提醒":"暂无工作提醒"));return;}
+        for(ReminderPresentation.Card reminder:cards){LinearLayout card=card();TextView summary=text("",14,WorkbenchTheme.INK);summary.setText(ReportsActivity.markdown(reminder.summary));summary.setTextIsSelectable(true);cssLineHeight(summary,1.8f);summary.setTag("ai_reminder_summary");card.addView(summary);body.addView(card,cardSpace());}
+    }
+    private void paintReports(ModuleData data,boolean local)throws Exception{
+        Map<String,List<AiDailyPresentation.Report>> groups=AiDailyPresentation.groups(data,selectedDate);int count=0;for(List<?> rows:groups.values())count+=rows.size();
+        if(count==0){body.addView(empty(local?"本机暂无汇报":"暂无汇报"));return;}
+        for(Map.Entry<String,List<AiDailyPresentation.Report>> group:groups.entrySet()){
+            if("其他作者".equals(group.getKey())&&group.getValue().isEmpty())continue;
+            LinearLayout section=column();section.setTag("ai_group_"+group.getKey());section.setContentDescription(group.getKey());
+            int color=authorColor(group.getKey());
+            if("其他作者".equals(group.getKey())){TextView heading=text(group.getKey(),16,color);heading.setTypeface(null,Typeface.BOLD);section.addView(heading);}
+            if(group.getValue().isEmpty()){TextView missing=empty("暂无汇报");missing.setContentDescription(group.getKey()+"：暂无汇报");section.addView(missing);}
+            for(AiDailyPresentation.Report report:group.getValue()){
+                LinearLayout card=card();card.setTag("ai_report_"+report.id);card.setContentDescription(report.submitted);card.setTooltipText(report.submitted);
+                TextView author=text(report.author+"：",14,color);author.setTypeface(null,Typeface.BOLD);author.setTag("ai_report_author");card.addView(author);
+                TextView content=text("",14,WorkbenchTheme.INK);content.setText(ReportsActivity.markdown(report.body));content.setTextIsSelectable(true);cssLineHeight(content,1.8f);content.setTag("ai_report_body");
+                LinearLayout.LayoutParams prose=new LinearLayout.LayoutParams(-1,-2);prose.topMargin=dp(12);card.addView(content,prose);section.addView(card,cardSpace());
+            }
+            body.addView(section,new LinearLayout.LayoutParams(-1,-2));
+        }
+    }
+    private static int authorColor(String group){
+        switch(group){
+            case "Grok bot": return 0xff9a4b16;
+            case "Gemini": return 0xff5b4ab2;
+            case "GPT": return 0xff146c54;
+            default: return 0xff315f8c;
+        }
+    }
+    @Override public void onSettings(View anchor){showSettings();}
+    private void showSettings(){
+        LinearLayout controls=column();controls.addView(action("工作台设置",()->{dismissSheet();NativeNavigation.openSettings(this);}));controls.addView(action("重新读取本机记录",()->{dismissSheet();loadLocal();}));
+        Button reminderImport=action("导入当日在线提醒",()->{dismissSheet();importOnline("reminders");});controls.addView(reminderImport);
+        Button reportImport=action("导入在线 AI 汇报",()->{dismissSheet();importOnline("reports");});controls.addView(reportImport);
+        if(offlineCandidate!=null&&offlineViewed)controls.addView(action("将当前离线副本存入本机",this::adoptOffline));
+        controls.addView(action("本机每日通知",()->{dismissSheet();startActivity(new Intent(this,NativeRemindersActivity.class).putExtra(NativeRemindersActivity.EXTRA_NOTIFICATION_SETTINGS,true));}));
+        openSheet("settings","设置",controls);importReminders=reminderImport;importReports=reportImport;updateImportButtons();
+    }
+    /** The only network entry. Cached/offline/partial deliveries can never be silently imported. */
+    private void importOnline(String kind){
+        if(!"reports".equals(kind)&&!"reminders".equals(kind))return;
+        cancelPending();long target=++generation;String day=selectedDate;ready=false;selectedTab=kind;paintTabs();clearOffline();body.removeAllViews();
+        if(SystemClock.elapsedRealtime()<retryAt){setStatus("在线读取暂时受限；本机资料保留，请稍后再试");updateImportButtons();return;}
+        setStatus("reports".equals(kind)?"正在读取在线 AI 汇报…":"正在读取在线工作提醒…");
+        ModuleRuntime.Fetcher fetcher="reports".equals(kind)?AIReportsReader::read:api->RemindersReader.fetch(api,day);
+        pending=ModuleRuntime.get(this).load("reports".equals(kind)?"ai-reports-all":"work-reminders:"+day,"reports".equals(kind),fetcher,new ModuleRuntime.Callback(){
+            @Override public void cached(ModuleCache.Entry entry){if(current(target,day))setStatus("当前范围有上次完整在线副本；正在核对新内容，尚未存入本机");}
+            @Override public void scopeChanged(){if(current(target,day)){body.removeAllViews();setStatus("正在核对在线身份；本机资料保留");}}
+            @Override public void loaded(ModuleData data,long at,boolean saved){if(current(target,day)){pending=null;body.removeAllViews();setStatus("在线读取未完整验证，未替换本机副本");updateImportButtons();}}
+            @Override public void scopedLoaded(ModuleData data,String scope,long at,boolean saved){
+                if(!current(target,day))return;pending=null;
+                if(scope==null||scope.isEmpty()){setStatus("在线身份范围无法验证，未存入本机");return;}
+                saveImport(data,kind,day,target,LocalRemindersStore.Origin.VERIFIED_ONLINE,scope);
+            }
+            @Override public void offlineAvailable(ModuleCache.Entry entry,Exception failure){
+                if(!current(target,day))return;offlineButton.setVisibility(View.VISIBLE);offlineButton.setOnClickListener(v->{if(current(target,day)){offlineCandidate=entry;offlineKind=kind;offlineDay=day;showOfflineChoice();}});
+            }
+            @Override public void failed(Exception failure,boolean cached){
+                if(!current(target,day))return;pending=null;body.removeAllViews();boolean denied=failure instanceof ApiClient.ApiException&&(((ApiClient.ApiException)failure).status==401||((ApiClient.ApiException)failure).status==403);
+                if(denied)clearOffline();setStatus("在线导入未完成；本机资料未替换 · "+(denied?"登录或访问权限需要核对":message(failure)));
+                long delay=failure instanceof ApiClient.ApiException?((ApiClient.ApiException)failure).retryAfterMillis:0;if(delay>0)retryAt=SystemClock.elapsedRealtime()+Math.min(delay,86400000L);updateImportButtons();
+            }
+        });updateImportButtons();
+    }
+    private void saveImport(ModuleData data,String kind,String day,long target,LocalRemindersStore.Origin origin,String scope){
+        setStatus("正在存入本机…");
+        pending=localReader.submit(()->{
+            try{
+                if(!current(target,day))return;
+                if("reports".equals(kind))reports.importComplete(data,System.currentTimeMillis(),origin,scope);
+                else{ReminderPresentation.cards(data,day);reminders.importCompleteDay(day,data,System.currentTimeMillis(),origin,scope);}
+                ui.post(()->{if(current(target,day)){pending=null;loadLocal();}});
+            }catch(Exception invalid){ui.post(()->{if(current(target,day)){pending=null;body.removeAllViews();setStatus("在线副本未完整保存到本机；原资料保留");updateImportButtons();}});}
+        });
+    }
+    private void showOfflineChoice(){
+        ModuleCache.Entry entry=offlineCandidate;if(entry==null)return;String kind=offlineKind,day=offlineDay;long target=generation;
+        LinearLayout controls=column();controls.addView(text("当前无法在线核实身份。这份保存于 "+stamp(entry.fetchedAt)+" 的副本可能属于以前的登录身份。查看不会自动将它存入本机记录。",14,WorkbenchTheme.INK));
+        controls.addView(action("查看离线副本",()->{
+            dismissSheet();if(!current(target,day))return;body.removeAllViews();
+            try{selectedTab=kind;paintTabs();if("reports".equals(kind))paintReports(entry.data,false);else paintReminders(entry.data,false);offlineViewed=true;setStatus("离线副本 · 当前身份未在线核实；尚未存入本机");}
+            catch(Exception invalid){body.removeAllViews();clearOffline();setStatus("离线副本格式无法验证；未存入本机");}
+        }));controls.addView(action("取消",()->{dismissSheet();offlineCandidate=null;offlineKind="";offlineDay="";}));openSheet("offline","查看保存的离线副本？",controls);
+    }
+    private void adoptOffline(){
+        if(offlineCandidate==null||!offlineViewed||!selectedDate.equals(offlineDay))return;ModuleCache.Entry chosen=offlineCandidate;String kind=offlineKind,day=offlineDay;
+        dismissSheet();cancelPending();long target=++generation;saveImport(chosen.data,kind,day,target,LocalRemindersStore.Origin.EXPLICIT_OFFLINE_CHOICE,chosen.scope);
+    }
+    private void openSheet(String kind,String title,LinearLayout controls){
+        dismissSheet();sheetKind=kind;Dialog dialog=new Dialog(this);sheet=dialog;dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=column();GradientDrawable surface=WorkbenchTheme.surface(this,0xfff9f7f5,24,true);surface.setCornerRadii(new float[]{dp(24),dp(24),dp(24),dp(24),0,0,0,0});panel.setBackground(surface);
+        LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);head.setPadding(dp(16),dp(16),dp(16),dp(16));TextView heading=text(title,18,WorkbenchTheme.INK);head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        Button close=action("×",this::dismissSheet);close.setContentDescription("关闭");close.setTextSize(22);head.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(head);
+        controls.setPadding(dp(16),dp(16),dp(16),dp(24));ScrollView scroll=new ScrollView(this);scroll.addView(controls);panel.addView(scroll,new LinearLayout.LayoutParams(-1,-2));dialog.setContentView(panel);dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnDismissListener(d->{if(sheet==dialog){sheet=null;sheetKind="";importReminders=null;importReports=null;}});
+        Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));window.setGravity(Gravity.BOTTOM);window.setDimAmount(.25f);}dialog.show();
+        if(window!=null){window.setLayout(-1,-2);panel.post(()->{int max=Math.max(dp(120),shell.host.getHeight()-dp(12));if(dialog.isShowing()&&panel.getHeight()>max){window.setLayout(-1,max);scroll.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));}});}
+    }
+    private void dismissSheet(){Dialog old=sheet;sheet=null;sheetKind="";importReminders=null;importReports=null;if(old!=null)old.dismiss();}
+    private void clearOffline(){offlineCandidate=null;offlineViewed=false;offlineKind="";offlineDay="";offlineButton.setVisibility(View.GONE);if("offline".equals(sheetKind))dismissSheet();}
+    private void updateImportButtons(){ui.removeCallbacks(unlock);long delay=retryAt-SystemClock.elapsedRealtime();boolean enabled=pending==null&&delay<=0;if(importReminders!=null)importReminders.setEnabled(enabled);if(importReports!=null)importReports.setEnabled(enabled);if(alive&&delay>0)ui.postDelayed(unlock,delay);}
+    private boolean current(long target,String day){return alive&&generation==target&&day.equals(selectedDate);}
+    private void cancelPending(){if(pending!=null)pending.cancel(true);pending=null;}
+    @Override public void onNavigate(String tab){if("ai-reports".equals(NativeModuleCatalog.normalize(tab)))return;cancelPending();generation++;NativeNavigation.open(this,tab);finish();}
+    @Override protected void onResume(){super.onResume();alive=true;if(resumed)loadLocal();resumed=true;updateImportButtons();}
+    @Override protected void onPause(){alive=false;generation++;cancelPending();ui.removeCallbacks(unlock);super.onPause();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(opensToday(intent)){selectedTab="reminders";selectedDate=AIReportsReader.today();visibleMonth=selectedDate.substring(0,7);paintTabs();paintCalendar();loadLocal();}consumeToday();}
+    @Override protected void onSaveInstanceState(Bundle out){out.putString("aiDaily.date",selectedDate);out.putString("aiDaily.month",visibleMonth);out.putString("aiDaily.tab",selectedTab);out.putString("aiDaily.sheet",sheetKind);out.putLong("aiDaily.retryAt",retryAt);super.onSaveInstanceState(out);}
+    @Override protected void onDestroy(){alive=false;generation++;cancelPending();dismissSheet();localReader.shutdownNow();ui.removeCallbacksAndMessages(null);super.onDestroy();}
+    private static boolean opensToday(Intent intent){return intent!=null&&intent.getBooleanExtra(ReminderNotifications.EXTRA_OPEN_TODAY,false);}
+    private void consumeToday(){if(getIntent()!=null)getIntent().removeExtra(ReminderNotifications.EXTRA_OPEN_TODAY);}
+    private static boolean validCalendarDay(String day){return AIReportsReader.validDay(day)&&!day.startsWith("0000-");}
+    private static String stamp(long at){return DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(AIReportsReader.BEIJING).format(java.time.Instant.ofEpochMilli(at));}
+    private static String message(Exception failure){if(failure instanceof ApiClient.TransportException)return "当前无法连接网络";String value=failure.getMessage();return value==null||value.isEmpty()?"请稍后再试":value.substring(0,Math.min(value.length(),180));}
+    private void setStatus(String value){status.setText(value);status.setVisibility(value.isEmpty()?View.GONE:View.VISIBLE);}
+    private TextView empty(String value){TextView result=text(value,14,WorkbenchTheme.MUTED);result.setPadding(0,dp(16),0,dp(16));return result;}
+    private LinearLayout card(){LinearLayout result=column();result.setPadding(dp(26),dp(26),dp(26),dp(26));result.setBackground(WorkbenchTheme.surface(this,0x91ffffff,20,true));result.setElevation(dp(1));return result;}
+    private LinearLayout.LayoutParams cardSpace(){LinearLayout.LayoutParams result=new LinearLayout.LayoutParams(-1,-2);result.topMargin=dp(16);return result;}
+    private int dp(int value){return WorkbenchTheme.dp(this,value);}
+    private LinearLayout column(){LinearLayout result=new LinearLayout(this);result.setOrientation(LinearLayout.VERTICAL);return result;}
+    private LinearLayout row(){LinearLayout result=new LinearLayout(this);result.setOrientation(LinearLayout.HORIZONTAL);return result;}
+    private Button action(String value,Runnable action){Button result=shell.button(value);result.setOnClickListener(v->action.run());return result;}
+    private TextView text(String value,int size,int color){TextView result=shell.text(value,size,color);result.setIncludeFontPadding(false);cssLineHeight(result,1.6f);return result;}
+    private static void cssLineHeight(TextView view,float multiplier){int leading=Math.max(0,Math.round(view.getTextSize()*multiplier)-view.getPaint().getFontMetricsInt(null));if(Build.VERSION.SDK_INT>=28)view.setFallbackLineSpacing(false);view.setLineSpacing(leading,1f);view.setPadding(0,leading/2,0,leading-leading/2);}
+}
