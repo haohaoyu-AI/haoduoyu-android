@@ -42,14 +42,14 @@ public final class NativeDiaryTitleActivity extends Activity {
     static Executor worker = Executors.newSingleThreadExecutor();
     // Only unsaved edits or an unconfirmed request live here. All access is on the main thread.
     static final Map<String, Bundle> drafts = new HashMap<>();
+    private static String activeOwner;
     private EditText field;
     private Button save, reload;
     private TextView message;
     private String date, owner, base = "", input = "", saveId, attempted;
     private long version, attemptedVersion;
     private int generation;
-    private boolean loaded, busy, painting;
-    private Bundle restored;
+    private boolean loaded, busy, painting, reconfirm;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -59,7 +59,6 @@ public final class NativeDiaryTitleActivity extends Activity {
             if (!day.toString().equals(date) || date.length() != 10 || day.isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
                 throw new IllegalArgumentException();
         } catch (RuntimeException invalid) { finish(); return; }
-        restored = state == null ? null : state.getBundle("draft");
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setBackground(WorkbenchTheme.backdrop());
@@ -78,6 +77,7 @@ public final class NativeDiaryTitleActivity extends Activity {
         field = new EditText(this);
         field.setContentDescription("日记小标题"); field.setHint("写四五个字，可留空");
         field.setSingleLine(true); field.setSaveEnabled(false); field.setTextSize(18); body.addView(field);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
         message = new TextView(this);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         message.setTextColor(WorkbenchTheme.MUTED); body.addView(message);
@@ -111,28 +111,22 @@ public final class NativeDiaryTitleActivity extends Activity {
         if (field != null) render("");
         super.onStop();
     }
-    @Override protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        if (owner != null && drafts.containsKey(key())) out.putBundle("draft", new Bundle(drafts.get(key())));
-        else if (restored != null) out.putBundle("draft", restored);
-    }
-
     private String key() { return owner + "\n" + date; }
     private void remember() {
-        if (owner == null) return;
+        if (owner == null || !owner.equals(activeOwner)) return;
         if (input.equals(base) && saveId == null) { drafts.remove(key()); return; }
         Bundle draft = new Bundle();
         draft.putString("owner", owner); draft.putString("date", date);
         draft.putString("base", base); draft.putString("input", input); draft.putLong("version", version);
         draft.putString("saveId", saveId); draft.putString("attempted", attempted);
+        draft.putBoolean("reconfirm", reconfirm);
         draft.putLong("attemptedVersion", attemptedVersion); drafts.put(key(), draft);
     }
 
     private void bind(String verified) {
+        if (!verified.equals(activeOwner)) drafts.clear();
+        activeOwner = verified;
         owner = verified;
-        if (restored != null && owner.equals(restored.getString("owner")) && date.equals(restored.getString("date"))
-                && !drafts.containsKey(key())) drafts.put(key(), restored);
-        restored = null;
         Bundle draft = drafts.get(key());
         base = draft == null ? "" : draft.getString("base", "");
         input = draft == null ? "" : draft.getString("input", "");
@@ -140,6 +134,7 @@ public final class NativeDiaryTitleActivity extends Activity {
         saveId = draft == null ? null : draft.getString("saveId");
         attempted = draft == null ? null : draft.getString("attempted");
         attemptedVersion = draft == null ? 0 : draft.getLong("attemptedVersion");
+        reconfirm = draft != null && draft.getBoolean("reconfirm");
     }
 
     private void begin(boolean writing) {
@@ -166,8 +161,9 @@ public final class NativeDiaryTitleActivity extends Activity {
                     if (!writing || !verified.equals(expectedOwner) || expectedVersion != version || desired.equals(base)) {
                         busy = false;
                         if (writing && !verified.equals(expectedOwner)) render("网站身份已变化，请重新核对");
-                        else if (conflict || writing && expectedVersion != version && !desired.equals(base))
-                            render("另一处已更新，输入已保留，请核对后再保存");
+                        else if (conflict || writing && expectedVersion != version && !desired.equals(base)) render("");
+                        else if (saveId != null && !attempted.equals(clean(input)))
+                            render("网站仍未确认上次保存，可稍后重新读取");
                         else render(writing ? "已保存" : "");
                         return;
                     }
@@ -202,7 +198,8 @@ public final class NativeDiaryTitleActivity extends Activity {
             busy = false;
             int status = failure instanceof ApiClient.ApiException ? ((ApiClient.ApiException) failure).status : 0;
             if (status == 401 || status == 403) {
-                remember(); loaded = false; owner = null; render("当前网站身份无权读写这一天的小标题");
+                drafts.clear(); activeOwner = null;
+                loaded = false; owner = null; render("当前网站身份无权读写这一天的小标题");
             } else if (sent && status == 409) {
                 saveId = null; attempted = null; remember();
                 begin(false);
@@ -217,10 +214,12 @@ public final class NativeDiaryTitleActivity extends Activity {
     private boolean adopt(JSONObject current) {
         String title = current.optString("title");
         long latest = current.optLong("version");
-        boolean dirty = !base.equals(input);
+        // After an uncertain save, typing the original title back is still a deliberate edit.
+        boolean dirty = !base.equals(input) || saveId != null && !attempted.equals(clean(input));
         boolean confirmed = saveId != null && latest > attemptedVersion && title.equals(attempted);
         boolean conflict = dirty && latest != version && !title.equals(clean(input));
         if (!dirty || confirmed && title.equals(clean(input))) input = title;
+        reconfirm = !title.equals(clean(input)) && (conflict || reconfirm);
         if (latest != attemptedVersion) { saveId = null; attempted = null; }
         base = title; version = latest; remember();
         return conflict;
@@ -253,8 +252,9 @@ public final class NativeDiaryTitleActivity extends Activity {
             painting = true; field.setText(shown); field.setSelection(shown.length()); painting = false;
         }
         field.setEnabled(loaded && !busy);
-        save.setEnabled(loaded && !busy && !base.equals(clean(input)));
+        save.setEnabled(loaded && !busy && (!base.equals(clean(input)) || saveId != null));
         reload.setEnabled(!busy);
-        message.setText(status);
+        String change = "另一处已更新，输入已保留，请核对后再保存。网站当前小标题为「" + (base.isEmpty() ? "空" : base) + "」。";
+        message.setText(loaded && reconfirm ? (status.isEmpty() ? change : status + "\n" + change) : status);
     }
 }

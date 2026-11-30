@@ -30,7 +30,7 @@ import static org.junit.Assert.*;
 public final class NativeDiaryTitleActivityTest {
     private final String day = "2025-11-28";
     private String owner = "a";
-    private boolean deny, loseResult, rejectConflict;
+    private boolean deny, loseResult, loseReceiptAfterWrite, rejectConflict;
     private final Map<String, JSONObject> rows = new HashMap<>();
     private final List<String> ids = new ArrayList<>();
     private NativeDiaryTitleActivity.Factory previousFactory;
@@ -61,6 +61,10 @@ public final class NativeDiaryTitleActivityTest {
                     if (loseResult) { loseResult = false; throw new IOException("simulated network"); }
                     current = row(date, save.getString("title"), current.getLong("version") + 1);
                     rows.put(key, current);
+                    if (loseReceiptAfterWrite) {
+                        loseReceiptAfterWrite = false;
+                        throw new IOException("simulated lost receipt after commit");
+                    }
                 }
                 return current;
             }
@@ -118,13 +122,26 @@ public final class NativeDiaryTitleActivityTest {
     @Test public void conflictRequiresFreshUserSaveAndDraftsBelongToDateAndOwner() throws Exception {
         open(day); field().setText("我的标题"); rejectConflict = true; save();
         assertEquals("我的标题", field().getText().toString());
-        assertNotNull(view(TextView.class, "另一处已更新，输入已保留，请核对后再保存"));
+        assertNotNull(view(TextView.class, "另一处已更新，输入已保留，请核对后再保存。网站当前小标题为「别处的标题」。"));
         open("2025-11-27"); assertEquals("", field().getText().toString());
         open(day); assertEquals("我的标题", field().getText().toString());
         owner = "b"; save();
         assertEquals(1, ids.size()); assertEquals("", field().getText().toString());
-        owner = "a"; open(day); save();
+        owner = "a"; open(day);
+        assertEquals("别处的标题", field().getText().toString());
+        field().setText("我的标题"); save();
         assertEquals("我的标题", rows.get("a" + day).getString("title"));
+    }
+    @Test public void revertingToOriginalAfterLostReceiptKeepsInputAndRequiresConfirmation() throws Exception {
+        rows.put("a" + day, row(day, "原题", 8));
+        open(day); field().setText("初次更改"); loseReceiptAfterWrite = true; save();
+        field().setText("原题"); save();
+        assertEquals("原题", field().getText().toString());
+        assertEquals(1, ids.size());
+        assertNotNull(view(TextView.class, "另一处已更新，输入已保留，请核对后再保存。网站当前小标题为「初次更改」。"));
+        open(day); assertEquals("原题", field().getText().toString());
+        save(); assertEquals("原题", rows.get("a" + day).getString("title"));
+        assertNotEquals(ids.get(0), ids.get(1));
     }
     @Test public void deniedReadAndInvalidTextCannotWrite() {
         deny = true; open(day); assertFalse(field().isEnabled());
