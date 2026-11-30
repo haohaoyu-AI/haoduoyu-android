@@ -48,8 +48,9 @@ classpath dependencies have been prepared, pass `-Offline` for the test run.
 For a single Test task, `-TestFilter 'package.Class.method'` restricts execution
 to that exact regression method without changing its assertion or test body.
 The script uses workspace-local Java/Gradle, caches, and home. Native test JVMs
-use the explicitly authorized, task-owned `C:\Users\Thinkpad\AppData\Local\Temp\h4t2`
-directory, checked against a workspace owner marker. Robolectric appends the real
+use a short directory under the Windows temporary directory. Its name includes
+a hash of the checkout path, and an owner marker identifies the checkout.
+Robolectric appends the real
 class/method names to this root; using the deeper workspace path produced a
 282-character database path that Java could write but Windows native SQLite
 could not open. The original test names and `SQLiteMode.NATIVE` are retained.
