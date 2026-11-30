@@ -35,28 +35,45 @@ public final class ReviewMetrics {
             "ctr", "avg_read_seconds", "completion_rate"};
     private ReviewMetrics() {}
 
-    /** Exact visible browser overview; range is 24h, this or last, and now is an explicit instant. */
+    /** Counts publication cohorts by Shanghai date and drafts by their recorded save time. */
     public static JSONObject overview(JSONObject data, String account, String range, String nowIso)
             throws JSONException {
         Long now = instant(nowIso);
         if (now == null) throw new IllegalArgumentException("now must be an explicit ISO timestamp");
         if (range == null) range = "24h";
-        if (!"24h".equals(range) && !"this".equals(range) && !"last".equals(range))
-            throw new IllegalArgumentException("range must be 24h, this or last");
-        String today = day(nowIso);
-        LocalDate monday = LocalDate.parse(today).minusDays(LocalDate.parse(today).getDayOfWeek().getValue() - 1);
-        String start = ("last".equals(range) ? monday.minusDays(7) : monday).toString();
-        String end = "last".equals(range) ? monday.minusDays(1).toString() : today;
+        LocalDate today = LocalDate.parse(day(nowIso));
+        LocalDate monday = today.minusDays(today.getDayOfWeek().getValue() - 1);
+        String start, end = today.toString();
+        switch (range) {
+            case "24h": case "this": start = monday.toString(); break;
+            case "last": start = monday.minusDays(7).toString(); end = monday.minusDays(1).toString(); break;
+            case "30d": start = today.minusDays(29).toString(); break;
+            default: throw new IllegalArgumentException("Unknown review time range");
+        }
         List<JSONObject> rows = new ArrayList<>();
+        int pendingCount = 0, unmatchedCount = 0;
         for (JSONObject row : objects(enrichArticles(data, account))) {
-            String publishedDay = day(string(row.opt("published_at")));
-            Long published = instant(string(row.opt("published_at")));
+            if ("unmatched".equals(row.optString("publish_status"))) {
+                unmatchedCount++;
+                continue;
+            }
+            boolean pending = "pending".equals(row.optString("publish_status"));
+            String when = string(row.opt("published_at"));
+            if (pending) {
+                when = string(row.opt("draft_saved_at"));
+                if (when.isEmpty()) when = string(row.opt("created_at"));
+            }
+            String publishedDay = day(when);
+            Long published = instant(when);
             boolean include = "24h".equals(range)
                     ? published != null && published >= now - 86400000L && published <= now
                     : !publishedDay.isEmpty() && publishedDay.compareTo(start) >= 0
                         && publishedDay.compareTo(end) <= 0
                         && ("last".equals(range) || published == null || published <= now);
-            if (include) rows.add(row);
+            if (include) {
+                if (pending) pendingCount++;
+                else rows.add(row);
+            }
         }
         int hits = 0, middle = 0, flops = 0, observed = 0;
         for (JSONObject row : rows) {
@@ -72,6 +89,7 @@ public final class ReviewMetrics {
         MetricSample completion = sample(rows, "completion_24h", false, 100);
         MetricSample judged = sample(rows, "judged", false, Double.POSITIVE_INFINITY);
         return new JSONObject().put("count", rows.size()).put("observedCount", observed)
+                .put("pendingCount", pendingCount).put("unmatchedCount", unmatchedCount)
                 .put("hits", nullable(unknown ? null : hits)).put("middle", nullable(unknown ? null : middle))
                 .put("flops", nullable(unknown ? null : flops)).put("readsMedian", nullable(median(reads.values)))
                 .put("ctrMedian", nullable(median(ctr.values))).put("avgReadSeconds", nullable(average(seconds.values)))
@@ -101,7 +119,8 @@ public final class ReviewMetrics {
             if (!cohorts.containsKey(key)) {
                 List<JSONObject> members = new ArrayList<>();
                 for (JSONObject other : rows)
-                    if (key.equals(string(other.opt("account"))) && finiteNumber(other.opt("reads_24h")) != null)
+                    if (key.equals(string(other.opt("account"))) && finiteNumber(other.opt("reads_24h")) != null
+                            && !"pending".equals(other.optString("publish_status")) && !"unmatched".equals(other.optString("publish_status")))
                         members.add(other);
                 Collections.sort(members, RECENT);
                 cohorts.put(key, new ArrayList<>(members.subList(0, Math.min(30, members.size()))));

@@ -73,9 +73,36 @@ public final class ReviewMetricsTest {
     @Test public void visibleOverviewMatchesActualBrowserGoldenForAllThreeRanges() throws Exception {
         JSONObject fixture = contract(), data = fixtureData(fixture);
         JSONObject expected = fixture.getJSONObject("browser_computed_golden").getJSONObject("overview");
-        for (String range : new String[]{"24h", "this", "last"})
-            equalJson(expected.getJSONObject(range), ReviewMetrics.overview(data, ACCOUNT, range, NOW));
+        for (String range : new String[]{"24h", "this", "last"}) {
+            JSONObject golden = expected.getJSONObject(range);
+            // These historical fixtures contain only published articles.
+            golden.put("pendingCount", 0).put("unmatchedCount", 0);
+            equalJson(golden, ReviewMetrics.overview(data, ACCOUNT, range, NOW));
+        }
         assertFalse(ReviewMetrics.overview(data, ACCOUNT, "this", NOW).has("hit_rate"));
+    }
+
+    @Test public void rollingThirtyDaysSeparatesPublishedPendingAndUnmatched() throws Exception {
+        JSONArray articles = new JSONArray()
+                .put(article("start", "2026-10-05T16:00:00Z"))
+                .put(article("before", "2026-10-05T15:59:59Z"))
+                .put(article("today", NOW))
+                .put(article("future", "2026-11-04T08:00:01Z"))
+                .put(article("draft", "").put("publish_status", "pending").put("created_at", NOW))
+                .put(article("old-draft", NOW).put("publish_status", "pending").put("created_at", NOW)
+                        .put("draft_saved_at", "2026-09-01"))
+                .put(article("unknown", "2024-01-01").put("publish_status", "unmatched"));
+        JSONArray snapshots = new JSONArray().put(snapshot("s1", "today", 24, 100, 1))
+                .put(snapshot("s2", "draft", 24, 10000, 30)).put(snapshot("s3", "unknown", 24, 99, 2));
+        JSONObject fixture = data(articles, snapshots);
+        JSONObject result = ReviewMetrics.overview(fixture, ACCOUNT, "30d", NOW);
+        assertEquals(2, result.getInt("count"));
+        assertEquals(1, result.getInt("pendingCount"));
+        assertEquals(1, result.getInt("unmatchedCount"));
+        assertEquals(100, result.getInt("readsMedian"));
+        JSONObject basis = find(ReviewMetrics.enrichArticles(fixture, ACCOUNT), "today").getJSONObject("verdict_basis");
+        assertEquals(1, basis.getInt("sample_count"));
+        assertEquals("today", basis.getJSONArray("sample_ids").getString(0));
     }
 
     @Test public void articleEnrichmentObservationAndFormattingMatchActualBrowserGolden() throws Exception {

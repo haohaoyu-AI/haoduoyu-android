@@ -64,7 +64,7 @@ public final class NativeContentReviewActivityTest {
         NativeContentReviewActivity.remoteLoader=(owner,key,fetcher,callback)->ModuleRuntime.get(owner).load(key,true,fetcher,callback);
         fixture=ContentReviewLocalStoreTest.dataset();new ContentReviewLocalStore(RuntimeEnvironment.getApplication()).save("V字",fixture,12,"user_import");
         priorProxy=ProxySelector.getDefault();ProxySelector.setDefault(new ProxySelector(){public List<Proxy> select(URI uri){throw new AssertionError("No production network: "+uri.getHost());}public void connectFailed(URI uri,SocketAddress target,IOException error){}});
-        ModuleRuntime.factory=authenticated->{identityCalls.incrementAndGet();assertTrue(authenticated);return new ModuleRuntime.Session(new ModuleApi(){public JSONArray array(String path){throw new AssertionError("Review uses object GET pages only");}public JSONObject object(String path)throws Exception{paths.add(path);CountDownLatch wait=gate.get();if(wait!=null&&!wait.await(10,TimeUnit.SECONDS))throw new IOException("Synthetic timeout");if(readFailure.get()!=null)throw readFailure.get();for(String resource:ReviewReader.RESOURCES)if(path.startsWith("/api/v1/review/"+resource+"?"))return ReviewReaderTest.goldenPage(resource);throw new AssertionError(path);}},"synthetic-current-review-owner");};
+        ModuleRuntime.factory=authenticated->{identityCalls.incrementAndGet();assertTrue(authenticated);return new ModuleRuntime.Session(new ModuleApi(){public JSONArray array(String path){throw new AssertionError("Review uses object GET pages only");}public JSONObject object(String path)throws Exception{paths.add(path);CountDownLatch wait=gate.get();if(wait!=null&&!wait.await(10,TimeUnit.SECONDS))throw new IOException("Synthetic timeout");if(readFailure.get()!=null)throw readFailure.get();if(path.startsWith("/api/v1/review/ai/tags?"))return new JSONObject().put("account","V字").put("dimensions",new JSONArray()).put("tags",new JSONObject());if(path.startsWith("/api/v1/review/prompts/current?"))return new JSONObject().put("items",new JSONArray()).put("has_more",false).put("read_revision",42);for(String resource:ReviewReader.RESOURCES)if(path.startsWith("/api/v1/review/"+resource+"?"))return ReviewReaderTest.goldenPage(resource);throw new AssertionError(path);}},"synthetic-current-review-owner");};
     }
     @After public void cleanup(){CountDownLatch wait=gate.get();if(wait!=null)wait.countDown();if(controller!=null)controller.pause().stop().destroy();ModuleRuntime.resetForTests();NativeContentReviewActivity.clock=()->java.time.Instant.now().toString();NativeContentReviewActivity.remoteLoader=(owner,key,fetcher,callback)->ModuleRuntime.get(owner).load(key,true,fetcher,callback);ProxySelector.setDefault(priorProxy);}
 
@@ -82,15 +82,15 @@ public final class NativeContentReviewActivityTest {
         JSONObject expected=ReviewMetrics.overview(fixture.payload,"V字","last",NativeContentReviewActivity.clock.now());
         assertTrue(NativeContentReviewRenderTest.text(byTag("review_stat_0")).contains(expected.optInt("count")+" 篇"));assertTrue(paths.isEmpty());
     }
-    @Test public void articleListStartsCollapsedAndTimeVerdictFiltersAreLocal()throws Exception {
-        launch(null);loaded();byTag("review_expand_articles").performClick();measure();ListView list=(ListView)byTag("review_article_list");assertEquals(4,list.getAdapter().getCount());
+    @Test public void articleFiltersAreLocalAfterSelectingArticleDetails()throws Exception {
+        launch(null);loaded();byTag("review_secondary_articles").performClick();measure();ListView list=(ListView)byTag("review_article_list");assertEquals(4,list.getAdapter().getCount());
         ((Spinner)byTag("review_verdict_filter")).setSelection(1);idle();measure();list=(ListView)byTag("review_article_list");assertEquals(1,list.getAdapter().getCount());
         ((Spinner)byTag("review_article_range")).setSelection(2);idle();assertEquals("all",field("articleRange"));assertEquals(0,identityCalls.get());
     }
     @Test public void metricColumnsPersistWithCompactCardsAfterRecreation() throws Exception {
         launch(null);
         loaded();
-        byTag("review_expand_articles").performClick();
+        byTag("review_secondary_articles").performClick();
         button("显示指标").performClick();
         ((CheckBox) byTag("review_column_ctr")).setChecked(true);
         idle();
@@ -108,7 +108,7 @@ public final class NativeContentReviewActivityTest {
         launch(null);
         loaded();
         assertNull(byTag("review_fullscreen"));
-        byTag("review_expand_articles").performClick();
+        byTag("review_secondary_articles").performClick();
         byTag("review_fullscreen").performClick();
         button("显示指标").performClick();
         ((CheckBox) byTag("review_column_ctr")).setChecked(true);
@@ -133,7 +133,7 @@ public final class NativeContentReviewActivityTest {
         assertEquals(0, identityCalls.get());
     }
     @Test public void fullscreenBackThenCollapseRetainsFiltersAndCurrentBottomNav()throws Exception {
-        launch(null);loaded();byTag("review_expand_articles").performClick();byTag("review_fullscreen").performClick();measure();assertTrue(shell().isFullscreen());assertNotNull(byTag("review_article_list"));
+        launch(null);loaded();byTag("review_secondary_articles").performClick();byTag("review_fullscreen").performClick();measure();assertTrue(shell().isFullscreen());assertNotNull(byTag("review_article_list"));
         controller.get().onBackPressed();assertFalse(shell().isFullscreen());assertNotNull(byTag("review_article_list"));button("收起文章列表 ↑").performClick();assertNull(byTag("review_article_list"));assertTrue(byTag("native_tab_review").isSelected());
     }
     @Test public void articleDetailUsesLatestRecordedTrafficNot24hAggregateAndNeedsNoGet()throws Exception {
@@ -142,14 +142,41 @@ public final class NativeContentReviewActivityTest {
         controller.get().onBackPressed();assertNull(byTag("review_sheet"));assertNotNull(byTag("review_article_list"));assertTrue(byTag("native_tab_review").isSelected());
     }
     @Test public void imitationLinkReturnsToMatchingBenchmarkAndRulesShowRecordedContent()throws Exception {
-        launch(null);loaded();openObserved();button("SYNTHETIC reference article").performClick();assertNull(byTag("review_sheet"));assertTrue(byTag("review_secondary_benchmarks").isSelected());assertNotNull(byTag("review_benchmark_"+ReviewReaderTest.id(7)));
-        byTag("review_secondary_review").performClick();assertTrue(text().contains("SYNTHETIC handbook"));assertTrue(text().contains("SYNTHETIC current content."));assertNotNull(byTag("review_rules_title"));assertEquals(0,identityCalls.get());
+        launch(null);loaded();openObserved();button("SYNTHETIC reference article").performClick();assertNull(byTag("review_sheet"));assertTrue(byTag("review_secondary_library").isSelected());assertNotNull(byTag("review_benchmark_"+ReviewReaderTest.id(7)));
+        byTag("review_secondary_rules").performClick();assertTrue(text().contains("SYNTHETIC handbook"));assertTrue(text().contains("SYNTHETIC current content."));assertNotNull(byTag("review_rules_title"));assertEquals(0,identityCalls.get());
     }
+    @Test public void benchmarkLibraryPagesAllSamplesAndArticleDetailJumpsToMatchingPage() throws Exception {
+        JSONObject payload = ContentReviewLocalStoreTest.dataset().payload;
+        JSONArray references = payload.getJSONArray("benchmarkArticles");
+        JSONObject first = references.getJSONObject(0);
+        for (int i = 0; i < 20; i++) {
+            references.put(new JSONObject(first.toString()).put("id", ReviewReaderTest.id(1000 + i))
+                    .put("published_at", "2026-11-05T00:00:00Z").put("title", "样本 " + i));
+        }
+        new ContentReviewLocalStore(RuntimeEnvironment.getApplication())
+                .save("V字", ModuleData.complete(payload), 1793779200000L, "user_import");
+        launch(null);
+        loaded();
+        byTag("review_secondary_library").performClick();
+        assertTrue(text().contains("共 21 篇 · 1 / 2 页"));
+        assertNull(byTag("review_benchmark_" + ReviewReaderTest.id(7)));
+        byTag("review_benchmark_next").performClick();
+        assertTrue(text().contains("共 21 篇 · 2 / 2 页"));
+        assertNotNull(byTag("review_benchmark_" + ReviewReaderTest.id(7)));
+        byTag("review_benchmark_previous").performClick();
+        assertNull(byTag("review_benchmark_" + ReviewReaderTest.id(7)));
+
+        openObserved();
+        button("SYNTHETIC reference article").performClick();
+        assertTrue(text().contains("共 21 篇 · 2 / 2 页"));
+        assertNotNull(byTag("review_benchmark_" + ReviewReaderTest.id(7)));
+    }
+
     @Test public void detailAndExpandedUiRecoverFromDeviceDataAcrossRecreation()throws Exception {
         launch(null);loaded();openObserved();Bundle saved=recreate();NativeContentReviewRenderTest.waitFor(()->byTag("review_sheet")!=null&&text().contains("1,800"));assertFalse(saved.toString().contains("SYNTHETIC"));assertEquals(0,identityCalls.get());controller.get().onBackPressed();assertNotNull(byTag("review_article_list"));
     }
     @Test public void explicitRemoteReadBindsSavedDatasetToFreshScopeOnly()throws Exception {
-        launch(null);loaded();byTag("review_remote_refresh").performClick();NativeContentReviewRenderTest.waitFor(()->text().contains("完整数据已保存至本机"));assertEquals(1,identityCalls.get());assertEquals(8,paths.size());
+        launch(null);loaded();byTag("review_remote_refresh").performClick();NativeContentReviewRenderTest.waitFor(()->text().contains("完整数据已保存至本机"));assertEquals(1,identityCalls.get());assertEquals(10,paths.size());
         ContentReviewLocalStore.Entry local=new ContentReviewLocalStore(controller.get()).read("V字");assertEquals("synthetic-current-review-owner",local.verifiedSourceScope);assertEquals("explicit_remote_read",local.source);
         controller.pause().resume();loaded();assertEquals(1,identityCalls.get());
     }
@@ -204,8 +231,8 @@ public final class NativeContentReviewActivityTest {
     }
 
     private void launch(Bundle saved){controller=Robolectric.buildActivity(NativeContentReviewActivity.class);controller.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar);if(saved==null)controller.create().start().resume().visible();else controller.create(saved).start().restoreInstanceState(saved).resume().visible();}
-    private void loaded()throws Exception{NativeContentReviewRenderTest.waitFor(()->byTag("review_stats")!=null&&text().contains("未联网更新"));measure();}
-    private void openObserved()throws Exception{if(byTag("review_article_list")==null)byTag("review_expand_articles").performClick();measure();ListView list=(ListView)byTag("review_article_list");for(int i=0;i<list.getAdapter().getCount();i++){JSONObject row=(JSONObject)list.getAdapter().getItem(i);if(ReviewReaderTest.id(1).equals(row.getString("id"))){list.performItemClick(list.getChildAt(i),i,list.getAdapter().getItemId(i));return;}}fail("Observed fixture article absent");}
+    private void loaded()throws Exception{NativeContentReviewRenderTest.waitFor(()->text().contains("本机复盘数据")&&text().contains("未联网更新"));measure();}
+    private void openObserved()throws Exception{if(byTag("review_article_list")==null)byTag("review_secondary_articles").performClick();measure();ListView list=(ListView)byTag("review_article_list");for(int i=0;i<list.getAdapter().getCount();i++){JSONObject row=(JSONObject)list.getAdapter().getItem(i);if(ReviewReaderTest.id(1).equals(row.getString("id"))){list.performItemClick(list.getChildAt(i),i,list.getAdapter().getItemId(i));return;}}fail("Observed fixture article absent");}
     private ShadowActivity.IntentForResult menuPick(int id)throws Exception{byDescription(root(),"内容复盘操作").performClick();PopupMenu menu=ShadowPopupMenu.getLatestPopupMenu();assertNotNull(menu);assertTrue(menu.getMenu().performIdentifierAction(id,0));AtomicReference<ShadowActivity.IntentForResult> chosen=new AtomicReference<>();NativeContentReviewRenderTest.waitFor(()->{if(chosen.get()==null)chosen.set(Shadows.shadowOf(controller.get()).getNextStartedActivityForResult());return chosen.get()!=null;});return chosen.get();}
     private Bundle recreate(){Bundle saved=new Bundle();controller.pause().saveInstanceState(saved).stop().destroy();controller=null;launch(saved);return saved;}
     private View root(){return controller.get().findViewById(android.R.id.content).findViewWithTag("content_review_host");}

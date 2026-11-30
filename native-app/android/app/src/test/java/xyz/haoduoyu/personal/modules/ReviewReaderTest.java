@@ -79,4 +79,25 @@ public final class ReviewReaderTest {
         char[] chars=new char[4*1024*1024+1];java.util.Arrays.fill(chars,'字');JSONObject giant=row(1).put("body_md",new String(chars));Fake api=new Fake((p,c)->page(p.contains("/notes?")?new JSONArray().put(giant):new JSONArray(),7,false));try{ReviewReader.read(api,ACCOUNT);fail();}catch(ReviewReader.ReadFailure expected){assertEquals("READ_BUDGET",expected.code);}
     }
     private static void expectFailure(Fake api)throws Exception{try{ReviewReader.read(api,ACCOUNT);fail("An incomplete, duplicated, or stale bundle must never be marked complete");}catch(IOException expected){}}
+
+    @Test public void benchmarkArticlesPreserveAll101RowsAndTheirParentAndUsageMetadata() throws Exception {
+        String parent = id(500);
+        Fake api = new Fake((path, call) -> {
+            if (path.contains("/benchmark-accounts?")) return page(new JSONArray().put(row(500)), 42, false);
+            if (!path.contains("/benchmark-articles?")) return page(new JSONArray(), 42, false);
+            boolean next = path.contains("offset=100");
+            JSONArray rows = next ? rows(101, 1) : rows(1, 100);
+            for (int index = 0; index < rows.length(); index++) {
+                rows.getJSONObject(index).put("benchmark_account_id", parent)
+                        .put("used_by_article_ids", next ? new JSONArray().put(id(201)) : new JSONArray());
+            }
+            return page(rows, 42, !next);
+        });
+        JSONArray stored = ReviewReader.read(api, ACCOUNT).payload.getJSONArray("benchmarkArticles");
+        assertEquals(101, stored.length());
+        assertEquals(id(100), stored.getJSONObject(99).getString("id"));
+        assertEquals(id(101), stored.getJSONObject(100).getString("id"));
+        assertEquals(id(201), stored.getJSONObject(100).getJSONArray("used_by_article_ids").getString(0));
+        assertTrue(api.paths.contains("/api/v1/review/benchmark-articles?account=V%E5%AD%97&offset=100&read_revision=42"));
+    }
 }
