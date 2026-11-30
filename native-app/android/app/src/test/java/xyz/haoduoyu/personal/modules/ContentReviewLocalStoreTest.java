@@ -53,6 +53,27 @@ public final class ContentReviewLocalStoreTest {
         try{store.save("V字",dataset(),12,"explicit_remote_read");fail();}catch(IOException expected){}
         assertEquals("synthetic-verified-scope",store.save("V字",dataset(),12,"explicit_remote_read","synthetic-verified-scope").verifiedSourceScope);
     }
+    @Test @Config(sdk=35) public void updatedCopyAtomicallyReplacesOldV1AndKeepsBusinessFields() throws Exception {
+        ContentReviewLocalStore store = new ContentReviewLocalStore(RuntimeEnvironment.getApplication());
+        store.save("V字", dataset(), 10, "user_import");
+        File dir = new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "native-content-review-v1");
+        File original = dir.listFiles()[0];
+        File backup = new File(original.getPath() + ".bak");
+        Files.copy(original.toPath(), backup.toPath());
+        JSONObject updated = dataset().payload;
+        JSONObject article = updated.getJSONArray("articles").getJSONObject(0);
+        article.put("title", "船队的第二次航行");
+        JSONObject tags = new JSONObject().put(article.getString("id"), new JSONObject().put("标题套路", "悬念"));
+        updated.put(NativeReviewPatterns.DATA_KEY, new JSONObject().put("account", "V字").put("tags", tags)
+                .put("dimensions", new JSONArray().put("标题套路")));
+        updated.put("prompts", new JSONArray().put(new JSONObject().put("version", 2).put("content_md", "保留换行\n原文")));
+        store.save("V字", ModuleData.complete(updated), 20, "user_import");
+        ContentReviewLocalStore.Entry reread = new ContentReviewLocalStore(RuntimeEnvironment.getApplication()).read("V字");
+        assertEquals(20, reread.savedAt);
+        assertTrue(xyz.haoduoyu.personal.offline.JsonUtil.equal(updated, reread.data.payload));
+        assertFalse(backup.exists());
+        assertFalse(new File(original.getPath() + ".new").exists());
+    }
     @Test public void crossAccountOrOrphanSnapshotsAndDuplicateIdsAreRejected()throws Exception {
         JSONObject original=dataset().payload,p=new JSONObject(original.toString());p.getJSONArray("articles").getJSONObject(0).put("account","别的账号");reject(p);
         p=new JSONObject(original.toString());p.getJSONArray("snapshots").getJSONObject(0).put("article_id",ReviewReaderTest.id(999999));reject(p);

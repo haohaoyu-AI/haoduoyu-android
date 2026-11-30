@@ -11,6 +11,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
@@ -85,6 +87,7 @@ public final class ContentReviewLocalStore {
         synchronized (LOCK) {
             File file = file(selected, false); if (file == null) return null;
             if (!file.isFile() && !new File(file.getPath() + ".bak").isFile()) return null;
+            restoreLegacyBackup(file);
             JSONObject record;
             try (InputStream input = new AtomicFile(file).openRead()) { record = parse(input, MAX_FILE); }
             if (!FORMAT.equals(record.opt("format")) || !selected.equals(record.opt("account"))
@@ -122,17 +125,36 @@ public final class ContentReviewLocalStore {
                 occupied += child.length();
             }
             if (occupied > MAX_DIRECTORY - bytes.length) throw invalid("本机复盘空间已满，原资料保留");
-            AtomicFile atomic = new AtomicFile(file); FileOutputStream stream = null;
+            restoreLegacyBackup(file);
+            File pending = new File(file.getPath() + ".new");
             try {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException("复盘保存已取消");
-                stream = atomic.startWrite(); stream.write(bytes); stream.getFD().sync(); atomic.finishWrite(stream); stream = null;
+                try (FileOutputStream stream = new FileOutputStream(pending)) {
+                    stream.write(bytes); stream.getFD().sync();
+                }
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("复盘保存已取消");
+                // AtomicFile.finishWrite only logs a failed rename. Require a successful same-directory replacement.
+                replace(pending, file);
                 Entry result = read(selected);
                 if (result == null || result.savedAt != savedAt || !source.equals(result.source) || !verifiedScope.equals(result.verifiedSourceScope)
                         || !sha(result.data.payload.toString()).equals(sha(encoded)))
                     throw invalid("本机复盘保存结果未通过核验");
                 return result;
-            } catch (Exception failure) { if (stream != null) atomic.failWrite(stream); throw failure; }
+            } catch (Exception failure) {
+                try { Files.deleteIfExists(pending.toPath()); }
+                catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+                throw failure;
+            }
         }
+    }
+
+    private static void restoreLegacyBackup(File file) throws IOException {
+        File backup = new File(file.getPath() + ".bak");
+        if (backup.isFile()) replace(backup, file);
+    }
+
+    private static void replace(File from, File to) throws IOException {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     JSONObject backupSnapshot(ModuleBackupSnapshot.Budget budget) throws Exception {
