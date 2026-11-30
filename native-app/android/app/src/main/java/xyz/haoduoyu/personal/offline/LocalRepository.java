@@ -1196,6 +1196,11 @@ public final class LocalRepository {
         conflict.put("local", JsonUtil.copy(desired)).put("retained_operations", operationsFor(candidate, key))
                 .put("resolved", true).put("resolved_at", Instant.now().toString()).put("resolution", "server_with_local_archive");
         removeOperations(candidate, key);
+        JSONObject schedule = entry.optJSONObject("future_schedule_pending");
+        if (schedule != null) {
+            conflict.put("local_schedule", JsonUtil.copy(schedule));
+            entry.remove("future_schedule_pending");
+        }
         JSONObject remote = conflict.optJSONObject("remote");
         JSONObject transition = entry.optJSONObject("pending_transition");
         if (transition != null) {
@@ -1254,6 +1259,9 @@ public final class LocalRepository {
             resolveIn(candidate, opId);
             result[0] = createIn(candidate, source, desired.optString("category", null),
                     desired.isNull("date") ? null : desired.optString("date", null), content);
+            JSONObject schedule = conflict.optJSONObject("local_schedule");
+            if ("unscheduled_todo".equals(source) && schedule != null)
+                queueFutureSchedule(candidate, result[0], schedule.getString("period"), schedule.getString("recurrence"));
             conflict.put("resolution", "new_identity_with_local_archive").put("copy_entity_id", result[0]);
             if ("todo".equals(source) && completed(desired)) {
                 JSONObject entry = candidate.getJSONObject("entities").getJSONObject(result[0]);

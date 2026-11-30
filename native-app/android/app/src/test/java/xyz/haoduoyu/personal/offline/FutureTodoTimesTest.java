@@ -109,6 +109,29 @@ public final class FutureTodoTimesTest {
         assertEquals("schedule", repo.snapshot().getJSONArray("operations").getJSONObject(1).getString("action"));
     }
 
+    @Test public void conflictResolutionKeepsTheScheduleOnlyOnTheSelectedCopy() throws Exception {
+        LocalDate day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (boolean useCopy : new boolean[]{false, true}) {
+            LocalRepository repo = repository(new Memory(), day, new Fixture(1, "", day, false));
+            String key = "unscheduled_todo:" + id(1);
+            repo.setFutureRecurrence(key, 2, GROUP_TEXT, SCOPE, "week", day);
+            JSONObject remote = repo.confirmed(key).put("version", 3);
+            String operation = repo.nextOperation().getString("op_id");
+            repo.markConflict(operation, remote, "synthetic newer version");
+            assertTrue(group(repo, day).pending);
+            if (useCopy) {
+                String copy = repo.resolveWithCopy(operation);
+                assertEquals("week", FutureTodoSchedule.effective(repo.snapshot(), copy).getString("recurrence"));
+            } else {
+                repo.resolveUsingServer(operation);
+                assertNull(repo.nextOperation());
+            }
+            assertNull(FutureTodoSchedule.effective(repo.snapshot(), key));
+            assertEquals("week", repo.snapshot().getJSONArray("conflicts").getJSONObject(0)
+                    .getJSONObject("local_schedule").getString("recurrence"));
+        }
+    }
+
     private static FutureTodoTimes.Group group(LocalRepository repository, LocalDate day) {
         return FutureTodoTimes.groups(repository.snapshot(), day).get(WEEK_KEY);
     }

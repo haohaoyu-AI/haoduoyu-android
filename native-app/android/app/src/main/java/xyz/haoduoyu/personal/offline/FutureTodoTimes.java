@@ -117,6 +117,13 @@ public final class FutureTodoTimes {
         Map<String, List<JSONObject>> singles = new HashMap<>();
         JSONObject entities = state.optJSONObject("entities");
         if (entities == null) return groups;
+        java.util.Set<String> conflicts = new java.util.HashSet<>();
+        org.json.JSONArray operations = state.optJSONArray("operations");
+        for (int index = 0; operations != null && index < operations.length(); index++) {
+            JSONObject operation = operations.optJSONObject(index);
+            if (operation != null && "conflict".equals(operation.optString("status")))
+                conflicts.add(operation.optString("entity_id"));
+        }
         List<JSONObject> rows = new ArrayList<>();
         for (Iterator<String> keys = entities.keys(); keys.hasNext();) {
             JSONObject entry = entities.optJSONObject(keys.next());
@@ -127,7 +134,8 @@ public final class FutureTodoTimes {
             JSONObject schedule = FutureTodoSchedule.effective(state, row.optString("entity_id"));
             JSONObject view = JsonUtil.copy(row);
             try {
-                view.put("pending", pending).put("schedule_known", schedule != null);
+                boolean conflict = conflicts.contains(row.optString("entity_id"));
+                view.put("pending", pending || conflict).put("conflict", conflict).put("schedule_known", schedule != null);
                 if (schedule != null) view.put("period", schedule.optString("period"))
                         .put("recurrence", schedule.optString("recurrence"));
             } catch (org.json.JSONException invalid) {
@@ -156,7 +164,7 @@ public final class FutureTodoTimes {
             if (candidates == null) continue;
             for (JSONObject row : candidates) {
                 String period = row.optString("period");
-                if (!row.optBoolean("schedule_known")) {
+                if (!row.optBoolean("schedule_known") || row.optBoolean("conflict")) {
                     group.incomplete = true;
                 } else if (!row.optBoolean("pending") && row.optString("recurrence").isEmpty()
                         && completed(row) && fits(period, group.repeat)) {

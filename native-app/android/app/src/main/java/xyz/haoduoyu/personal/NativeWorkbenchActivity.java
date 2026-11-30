@@ -874,7 +874,8 @@ public final class NativeWorkbenchActivity extends Activity {
 
     private void repeatActions(FutureTodoTimes.Group group) {
         for (JSONObject copy : group.copies) if (copy.optBoolean("pending")) {
-            futureActions(copy);
+            if (copy.optBoolean("conflict")) showConflicts();
+            else futureActions(copy);
             return;
         }
         if (group.incomplete) {
@@ -1477,6 +1478,8 @@ public final class NativeWorkbenchActivity extends Activity {
         JSONObject transition=entry==null?null:entry.optJSONObject("pending_transition");boolean futureTransition=transition!=null&&payload!=null&&"unscheduled_todo".equals(payload.optString("source"));
         String message=reason+"\n\n本机最新内容\n"+readableRecord(payload)+"\n\n工作台内容\n"+(remote!=null&&deleted(remote)?"工作台已删除该记录":readableRecord(remote))+(oldDateNote?"\n\n工作台仅接收当天新增。选择复制为今天时，保留原日期记录，另复制一份到今天同步。":"\n\n选择采用工作台内容时，本机原文及原操作仍会保留为副本。");
         message+=conflictLabels(conflict,payload);
+        JSONObject schedule = entry == null ? null : entry.optJSONObject("future_schedule_pending");
+        if (schedule != null) message += "\n\n本机排期：" + futureScheduleSummary(schedule);
         if(futureTransition){JSONObject target=state.optJSONObject("entities").optJSONObject(transition.optString("target_key"));message+="\n\n本机目标日期："+transition.optString("date")+"\n"+readableRecord(target==null?null:target.optJSONObject("local"));JSONObject serverTarget=conflict==null?null:conflict.optJSONObject("transition_remote_target");if(serverTarget!=null)message+="\n\n工作台目标日期内容\n"+readableRecord(serverTarget);message+="\n\n处理将一并保留源记录、目标记录及目标后续本机操作的副本，不会把未知排期当作成功。";}
         TextView comparison=text(message,16,INK);comparison.setPadding(dp(20),dp(12),dp(20),dp(12));comparison.setTextIsSelectable(true);ScrollView holder=new ScrollView(this);holder.addView(comparison);new AlertDialog.Builder(this).setTitle("保留双方内容").setView(holder).setPositiveButton(oldDateNote?"复制为今天":futureTransition?"另建未来事项并留副本":"另存新记录",(dialog,which)->local(()->{if(oldDateNote)runtime.repository.copyNoteToToday(id);else runtime.repository.resolveWithCopy(id);})).setNeutralButton("留副本并采用工作台",(dialog,which)->local(()->runtime.repository.resolveUsingServer(id))).setNegativeButton("稍后处理",null).show();
     }
@@ -1498,6 +1501,8 @@ public final class NativeWorkbenchActivity extends Activity {
             JSONObject item=archive.optJSONObject(index);
             String body=item==null?"原副本仍保留在备份中":item.optString("reason","保留的原版本")+"\n\n本机内容\n"+readableRecord(item.optJSONObject("local"))+"\n\n工作台内容\n"+readableRecord(item.optJSONObject("remote"));
             if(item!=null)body+=conflictLabels(item,item.optJSONObject("local"));
+            if (item != null && item.optJSONObject("local_schedule") != null)
+                body += "\n\n保留的本机排期：" + futureScheduleSummary(item.optJSONObject("local_schedule"));
             if(item!=null&&item.optJSONObject("transition_target_local")!=null){body+="\n\n排期目标本机副本\n"+readableRecord(item.optJSONObject("transition_target_local"));JSONArray kept=item.optJSONArray("transition_target_operations");if(kept!=null)body+="\n后续本机操作已保留 "+kept.length()+" 项。";}
             final String retained=body;TextView value=text(retained,16,INK);value.setTextIsSelectable(true);value.setPadding(dp(20),dp(12),dp(20),dp(12));ScrollView holder=new ScrollView(this);holder.addView(value);
             new AlertDialog.Builder(this).setTitle("第 "+(index+1)+" 份 · 保留的原文").setView(holder)
