@@ -315,6 +315,29 @@ public final class AndroidApiTransportCsvTest {
         assertEquals(0, publicWrite.cookies.writes);
     }
 
+    @Test public void diaryTitleAllowsOnlyAnExactOwnerPutWithItsPinnedCsrf() throws Exception {
+        Harness h = new Harness();
+        String path = "/api/v1/diary-titles/2026-11-28";
+        JSONObject data = new JSONObject().put("title", "合成").put("version", 3).put("save_id", "synthetic");
+        h.add(200, ADMIN.getBytes(StandardCharsets.UTF_8));
+        assertEquals("owner:synthetic-admin", h.transport.diaryIdentity());
+        expectIo(() -> h.transport.send("POST", path, data));
+        expectIo(() -> h.transport.send("PUT", path + "/other", data));
+        expectIo(() -> h.transport.send("PUT", "/api/v1/note-entries/another", data));
+        h.add(200, "{\"data\":{}}".getBytes(StandardCharsets.UTF_8));
+        h.transport.send("PUT", path, data);
+        FakeHttpsConnection put = h.opened.get(1);
+        assertEquals("synthetic-csrf", put.getRequestProperty("X-CSRF-Token"));
+        assertNull(put.getRequestProperty("X-Public-Business"));
+        assertEquals(AndroidApiTransport.ORIGIN, put.getRequestProperty("Origin"));
+        assertEquals("synthetic-session=first", put.getRequestProperty("Cookie"));
+        assertFalse(put.getInstanceFollowRedirects());
+        h.add(403, "{}".getBytes(StandardCharsets.UTF_8));
+        h.transport.send("GET", path, null);
+        expectIo(() -> h.transport.send("PUT", path, data));
+        assertEquals(3, h.opened.size());
+    }
+
     @Test public void speechUsesFixedEndpointPinnedIdentityAndOnlyAudio() throws Exception {
         for (boolean admin : new boolean[]{false, true}) {
             Harness h = new Harness();

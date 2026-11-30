@@ -61,7 +61,9 @@ public final class AndroidApiTransport implements ApiClient.Transport {
         if (!path.startsWith("/api/v1/") || path.contains("\\") || path.contains("\r")
                 || path.contains("\n") || path.contains("/../")) throw new IOException("无效接口路径");
         boolean writing = !"GET".equals(method) && !"HEAD".equals(method);
-        if (writing && !publicBusiness) throw new IOException("尚未核实公开工作台，已保留本机操作");
+        boolean diaryOwnerWrite = !publicBusiness && readIdentityVerified && !csrf.isEmpty()
+                && "PUT".equals(method) && path.matches("/api/v1/diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}");
+        if (writing && !publicBusiness && !diaryOwnerWrite) throw new IOException("尚未核实公开工作台，已保留本机操作");
         HttpsURLConnection connection = connections.open(new URL(ORIGIN + path));
         try {
         connection.setInstanceFollowRedirects(false);
@@ -80,7 +82,7 @@ public final class AndroidApiTransport implements ApiClient.Transport {
         if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
         if (writing) {
             connection.setRequestProperty("Origin", ORIGIN);
-            connection.setRequestProperty("X-Public-Business", "1");
+            if (publicBusiness) connection.setRequestProperty("X-Public-Business", "1");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             if (!csrf.isEmpty()) connection.setRequestProperty("X-CSRF-Token", csrf);
             byte[] bytes = (body == null ? "{}" : body.toString()).getBytes(StandardCharsets.UTF_8);
@@ -125,9 +127,9 @@ public final class AndroidApiTransport implements ApiClient.Transport {
                 publicBusiness = status >= 200 && status < 300 && data != null
                         && Boolean.TRUE.equals(data.opt("publicBusiness"))
                         && "public-business".equals(data.optString("id"));
-                csrf = publicBusiness ? data.optString("csrfToken", "") : "";
                 readIdentityVerified = checkingIdentity && status == 200
                         && (ApiClient.isPublicBusiness(data) || isPinnedAdminIdentity(data));
+                csrf = readIdentityVerified ? data.optString("csrfToken", "") : "";
             }
             if (status == 401 || status == 403) { csrf = ""; publicBusiness = false; }
             return new ApiClient.Response(status, value, retryAfterMillis(connection));
@@ -246,6 +248,14 @@ public final class AndroidApiTransport implements ApiClient.Transport {
                 return ((String) text).trim();
             }
         } finally { connection.disconnect(); }
+    }
+
+    /** Identity for an explicit diary read or save on this pinned connection. */
+    public String diaryIdentity() throws Exception {
+        ApiClient client = new ApiClient(this);
+        JSONObject me = client.me();
+        if (!readIdentityVerified) throw new IOException("未能核实日记身份");
+        return publicBusiness ? "public:" + WorkbenchScope.readId(client) : "owner:" + me.getString("id");
     }
 
     private boolean isPinnedAdminIdentity(JSONObject data) {
