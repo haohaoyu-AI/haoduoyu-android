@@ -203,6 +203,51 @@ public final class AndroidApiTransport implements ApiClient.Transport {
         } finally { connection.disconnect(); }
     }
 
+    /**
+     * Transcribe only this user-selected recording, using the website's existing speech endpoint.
+     * Verify the same pinned session for this request. Never enqueue or replay audio.
+     */
+    public String transcribeSpeech(byte[] wav, java.util.function.BooleanSupplier cancelled) throws Exception {
+        if (wav == null || wav.length <= 44 || wav.length > 5 * 1024 * 1024)
+            throw new IOException("录音为空或过长");
+        if (cancelled.getAsBoolean()) throw new IOException("已取消");
+        JSONObject identity = new ApiClient(this).me();
+        if (!readIdentityVerified || (!publicBusiness && !isPinnedAdminIdentity(identity)))
+            throw new IOException("请先核实网站身份");
+        if (cancelled.getAsBoolean()) throw new IOException("已取消");
+        HttpsURLConnection connection = connections.open(new URL(ORIGIN + "/api/v1/speech/transcribe"));
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(40000);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Content-Type", "audio/wav");
+            connection.setRequestProperty("Origin", ORIGIN);
+            if (pinnedCookie != null && !pinnedCookie.isEmpty()) connection.setRequestProperty("Cookie", pinnedCookie);
+            if (publicBusiness) connection.setRequestProperty("X-Public-Business", "1");
+            else connection.setRequestProperty("X-CSRF-Token", identity.getString("csrfToken"));
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(wav.length);
+            if (cancelled.getAsBoolean()) throw new IOException("已取消");
+            try (OutputStream output = connection.getOutputStream()) { output.write(wav); }
+            int status = connection.getResponseCode();
+            if (status != 200) throw new ApiClient.ApiException(status, "HTTP_" + status,
+                    "识别失败（HTTP " + status + "）", retryAfterMillis(connection));
+            try (InputStream input = connection.getInputStream(); ByteArrayOutputStream result = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[2048];
+                for (int n; (n = input.read(buffer)) != -1;) {
+                    if (result.size() + n > 65536) throw new IOException("识别结果过长");
+                    result.write(buffer, 0, n);
+                }
+                Object text = new JSONObject(result.toString("UTF-8")).getJSONObject("data").opt("text");
+                if (!nonemptyString(text)) throw new IOException("没有听清内容");
+                return ((String) text).trim();
+            }
+        } finally { connection.disconnect(); }
+    }
+
     private boolean isPinnedAdminIdentity(JSONObject data) {
         // Only the session-backed auth/me shape qualifies. No API key is accepted.
         return data != null && pinnedCookie != null && !pinnedCookie.isEmpty()

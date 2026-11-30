@@ -96,6 +96,7 @@ public final class BuildConfig {
 }
 
 def coreDomainClasses = [
+    'xyz.haoduoyu.personal.SpeechDraftTest',
     'xyz.haoduoyu.personal.TodoRemarkPresentationTest',
     'xyz.haoduoyu.personal.offline.NativeNoteLabelsReadTest',
     'xyz.haoduoyu.personal.NativeNotesLabelsTest',

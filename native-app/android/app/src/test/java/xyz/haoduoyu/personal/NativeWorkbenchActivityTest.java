@@ -333,6 +333,27 @@ public final class NativeWorkbenchActivityTest {
         assertNoHorizontalOverflow(root);button(activity,"碎碎念").performClick();measureWorkbench(activity,320,740);assertNoHorizontalOverflow(root);assertEquals(0,webViews(root));
     }
 
+    @Test public void dailyDateStepsKeepSeparateDraftsAndDoNotShowInFuture() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成当天草稿");
+        field(activity, "previousDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("", editor.getText().toString());
+        editor.setText("合成前一天草稿");
+        field(activity, "nextDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("合成当天草稿", editor.getText().toString());
+        field(activity, "previousDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("合成前一天草稿", editor.getText().toString());
+        button(activity, "未来待办").performClick();
+        drain(runtime);
+        assertEquals(View.GONE, field(activity, "nextDay", Button.class).getVisibility());
+        assertEquals(View.GONE, field(activity, "todoVoice", Button.class).getVisibility());
+    }
+
     @Test public void repeatedStaleCompletionTapDisablesOnlyAffectedRowUntilDurableWrite() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         String[] keys=runtime.local.submit(()->new String[]{

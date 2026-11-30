@@ -74,7 +74,8 @@ public final class NativeWorkbenchActivity extends Activity {
     private DailyPanelFrame pageSurface;
     private NativeNotesPanel nativeNotes;
     private NativeTodoRemarkEditor todoRemarkEditor;
-    private Button settingsButton;
+    private Button settingsButton, previousDay, nextDay, todoVoice;
+    private NativeVoiceInput voiceInput;
     private xyz.haoduoyu.personal.offline.LocalFeatureRepository localFeatures;
     private final java.util.Set<String> pendingTemplateUses = new java.util.HashSet<>();
     private String localCompletedMode = "strike", quickChipSignature = "";
@@ -133,6 +134,7 @@ public final class NativeWorkbenchActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        voiceInput = new NativeVoiceInput(this);
         alive = true;
         restoredSettings = saved;
         pendingDraftExport = saved == null ? "" : saved.getString("draft_export_token", "");
@@ -270,7 +272,9 @@ public final class NativeWorkbenchActivity extends Activity {
         dateToolbar.setGravity(Gravity.CENTER_VERTICAL);
         dateButton=button(date);dateButton.setTextSize(14);dateButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);dateButton.setPadding(0,0,0,0);
         dateButton.setTypeface(null,Typeface.NORMAL);dateButton.setSingleLine(true);dateButton.setBackgroundColor(Color.TRANSPARENT);dateButton.setOnClickListener(v->chooseDate());
-        dateToolbar.addView(dateButton,new LinearLayout.LayoutParams(0,dp(44),1));
+        previousDay = dateStep(dateToolbar, "‹", "前一天", -1);
+        dateToolbar.addView(dateButton,new LinearLayout.LayoutParams(0,dp(48),1));
+        nextDay = dateStep(dateToolbar, "›", "后一天", 1);
         memoGroupButton=button("全部分组");memoGroupButton.setTextSize(13);memoGroupButton.setMaxLines(1);memoGroupButton.setEllipsize(TextUtils.TruncateAt.END);
         memoGroupButton.setVisibility(View.GONE);memoGroupButton.setOnClickListener(v->chooseMemoGroup());dateToolbar.addView(memoGroupButton,new LinearLayout.LayoutParams(dp(132),dp(48)));
         pageControls.addView(dateToolbar,new LinearLayout.LayoutParams(-1,-2));
@@ -293,6 +297,15 @@ public final class NativeWorkbenchActivity extends Activity {
         composer.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         composer.setContentDescription("本机输入，草稿自动保存；上传需要同步授权");
         composeBar.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
+        todoVoice = button("语音");
+        todoVoice.setPadding(0, 0, 0, 0);
+        todoVoice.setContentDescription("待办语音转文字");
+        todoVoice.setOnClickListener(v -> {
+            final String target = slot;
+            voiceInput.open(composer, true, () -> runtime != null && !saving && save.isEnabled()
+                    && "todo".equals(tab) && !futurePanel() && target.equals(slot));
+        });
+        dateToolbar.addView(todoVoice, new LinearLayout.LayoutParams(dp(50), dp(48)));
         save=button("添加");save.setTextSize(13);save.setTextColor(Color.WHITE);save.setBackground(WorkbenchTheme.surface(this,ACCENT,12,false));save.setOnClickListener(v->saveComposer());
         LinearLayout.LayoutParams saveLayout=new LinearLayout.LayoutParams(dp(66),dp(50));saveLayout.leftMargin=dp(8);composeBar.addView(save,saveLayout);pageControls.addView(composeBar,new LinearLayout.LayoutParams(-1,-2));
         quickChips=new LinearLayout(this);quickChips.setOrientation(LinearLayout.VERTICAL);
@@ -548,10 +561,33 @@ public final class NativeWorkbenchActivity extends Activity {
         final String selected=value;runtime.local.execute(()->{try{runtime.repository.setUiState("todo_panel",selected);}catch(Exception failure){error("待办视图尚未保存");}});
         int position=0;try{position=Integer.parseInt(runtime.repository.uiState(scrollKey(),"0"));}catch(NumberFormatException ignored){}final int y=position;list.post(()->list.setSelection(y));
     }
+    private Button dateStep(LinearLayout row, String label, String description, int days) {
+        Button step = button(label);
+        step.setTextSize(22);
+        step.setPadding(0, 0, 0, 0);
+        step.setContentDescription(description);
+        step.setOnClickListener(v -> {
+            if (dateButton.isEnabled() && "todo".equals(tab) && !futurePanel())
+                selectDay(LocalDate.parse(date).plusDays(days));
+        });
+        row.addView(step, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return step;
+    }
+
+    private void selectDay(LocalDate selected) {
+        String target = selected.toString();
+        if (runtime == null || saving || !validDate(target) || target.equals(date)) return;
+        persistPosition();
+        date = target;
+        restoreComposer();
+        render();
+        list.setSelection(0);
+    }
+
     private void chooseDate() {
         if (saving || runtime == null) return;
         LocalDate current = LocalDate.parse(date);
-        new DatePickerDialog(this, (picker, year, month, day) -> { persistPosition(); date = LocalDate.of(year, month + 1, day).toString(); restoreComposer(); render(); list.setSelection(0); }, current.getYear(), current.getMonthValue()-1, current.getDayOfMonth()).show();
+        new DatePickerDialog(this, (picker, year, month, day) -> selectDay(LocalDate.of(year, month + 1, day)), current.getYear(), current.getMonthValue()-1, current.getDayOfMonth()).show();
     }
 
     private JSONObject content(String key, Object value) throws Exception { return new JSONObject().put(key, value); }
@@ -669,6 +705,9 @@ public final class NativeWorkbenchActivity extends Activity {
         nativeNotes.pause();nativeNotes.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);
         boolean daily="todo".equals(tab)&&!futurePanel();
         todoPanels.setVisibility("todo".equals(tab)?View.VISIBLE:View.GONE);
+        previousDay.setVisibility(daily ? View.VISIBLE : View.GONE);
+        nextDay.setVisibility(daily ? View.VISIBLE : View.GONE);
+        todoVoice.setVisibility(daily ? View.VISIBLE : View.GONE);
         pageControls.setPadding(dp(daily?32:16),dp(daily?20:0),dp(daily?32:16),0);
         search.setVisibility(daily?View.GONE:View.VISIBLE);
         count.setVisibility(daily?View.GONE:View.VISIBLE);
@@ -1085,6 +1124,14 @@ public final class NativeWorkbenchActivity extends Activity {
         if(request==EXPORT_DRAFT_DOCUMENT)completeDraftExport(result,data);
         else if(request==EXPORT_DOCUMENT)completeBackupExport(result,data);
     }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == NativeVoiceInput.PERMISSION) {
+            error(grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ? "麦克风权限已开启，点语音即可开始" : "未获得麦克风权限，可以继续打字");
+        }
+    }
+
     private void completeBackupExport(int result,Intent data){
         final String token=pendingBackupExport;pendingBackupExport="";
         final java.io.File directory=backupExportDirectory();
@@ -1433,7 +1480,7 @@ public final class NativeWorkbenchActivity extends Activity {
     }
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){handleBack();}
     @Override protected void onResume(){super.onResume();displayExportResults();alive=true;resumed=true;if(runtime!=null){runtime.listen(refresh);render();runtime.requestSync();}}
-    @Override protected void onPause(){if(todoRemarkEditor!=null)todoRemarkEditor.pause();if(nativeNotes!=null)nativeNotes.pause();resumed=false;exportPreparationGeneration++;persistPosition();if(runtime!=null)runtime.unlisten(refresh);super.onPause();}
+    @Override protected void onPause(){if(voiceInput!=null)voiceInput.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.pause();if(nativeNotes!=null)nativeNotes.pause();resumed=false;exportPreparationGeneration++;persistPosition();if(runtime!=null)runtime.unlisten(refresh);super.onPause();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(saving||editorSaving||todoRemarkEditor!=null&&todoRemarkEditor.isSaving()){error("正在保存当前内容，请完成后再从历史日历定位");return;}persistPosition();setIntent(intent);navigationRequested=false;readNoteNavigation(intent);if(navigationRequested&&runtime!=null){if(activeEditor!=null)activeEditor.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dismiss();restoreComposer();search.setText("");render();runtime.requestSync();list.setSelection(0);openRequestedNativeSettings();}}
     @Override protected void onSaveInstanceState(Bundle out){if(settingsSheet!=null)settingsSheet.saveState(out);if(todoRemarkEditor!=null)todoRemarkEditor.saveState(out);out.putString("draft_export_token",pendingDraftExport);out.putString("backup_export_token",pendingBackupExport);if(composer!=null){out.putString("tab",tab);out.putString("date",date);out.putString("todo_panel",todoPanel);out.putString("note_label_filter",selectedNoteLabel);out.putString("note_compose_category",noteComposeCategory);out.putString("requested_note_source_id",requestedNoteSourceId);if(!saving&&!notesTab())out.putString("draft",composer.getText().toString());if(nativeNotes!=null)nativeNotes.saveState(out);out.putString("draft_slot",slot);out.putString("query",search.getText().toString());if(activeEditor!=null&&activeEditor.isShowing()&&!editorSaving)out.putString("editor_key",editingKey);out.putInt("scroll",list.getFirstVisiblePosition());}super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){

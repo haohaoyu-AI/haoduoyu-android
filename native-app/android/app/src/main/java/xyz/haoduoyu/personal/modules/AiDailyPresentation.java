@@ -25,7 +25,22 @@ public final class AiDailyPresentation {
             submitted=instant==null?"提交时间未知："+row.optString("created_at"):"提交于 "+DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm",Locale.ROOT).withZone(AIReportsReader.BEIJING).format(instant)+"（北京时间）";
         }
     }
+    private static final java.util.regex.Pattern ONE_PAGE = java.util.regex.Pattern.compile(
+            "^一页纸(?:$|[\\s\\p{Z}·|｜:：（(\\-])");
     private AiDailyPresentation(){}
+
+    static boolean isOnePager(String author) { return ONE_PAGE.matcher(author).find(); }
+
+    public static Report newestOnePager(ModuleData data) throws IOException {
+        JSONArray items = validateReports(data).optJSONArray("items");
+        JSONObject newest = null;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject row = items.optJSONObject(i);
+            if (isOnePager(row.optString("author")) && (newest == null
+                    || row.optString("created_at").compareTo(newest.optString("created_at")) > 0)) newest = row;
+        }
+        return newest == null ? null : new Report(newest);
+    }
     public static String group(String author) {
         String name=author==null?"":author.trim().toLowerCase(Locale.ROOT);
         if("grok bot".equals(name)||"grok bot-小小鱼".equals(name))return "Grok bot";
@@ -52,7 +67,7 @@ public final class AiDailyPresentation {
     public static Map<String,List<Report>> groups(ModuleData data,String selectedDate)throws IOException{
         JSONObject valid=validateReports(data);String workDate=reportDate(selectedDate);Map<String,List<Report>> groups=new LinkedHashMap<>();
         for(String name:GROUPS)groups.put(name,new ArrayList<>());
-        for(JSONObject row:AIReportsReader.sorted(valid.optJSONArray("items")))if(workDate.equals(AIReportsReader.workDate(row)))groups.get(group(row.optString("author"))).add(new Report(row));
+        for(JSONObject row:AIReportsReader.sorted(valid.optJSONArray("items")))if(!isOnePager(row.optString("author")) && workDate.equals(AIReportsReader.workDate(row)))groups.get(group(row.optString("author"))).add(new Report(row));
         return groups;
     }
     public static int unknownDates(ModuleData data)throws IOException{

@@ -64,6 +64,8 @@ final class NativeNotesPanel extends ScrollView {
     private final LinearLayout content, views, todayPane, labelsPane, labelRows, editorBox, editorBody, savedList, retained;
     private final NativeNotesHistoryPanel history;
     private final EditText newLabel;
+    private final NativeVoiceInput voiceInput;
+    private final Button voiceButton;
     private final Button editorLabels;
     private String selectedView = "today";
     final TextView pageStatus, empty;
@@ -100,7 +102,8 @@ final class NativeNotesPanel extends ScrollView {
     }
 
     NativeNotesPanel(Activity activity, Host host, Bundle saved) {
-        super(activity); this.activity = activity; this.host = host; restore = saved;
+        super(activity);
+        voiceInput = new NativeVoiceInput(activity); this.activity = activity; this.host = host; restore = saved;
         setFillViewport(false); setVerticalScrollBarEnabled(false); setClipToPadding(false);
         content = column(); content.setPadding(dp(16), 0, dp(16), dp(24)); addView(content, new ScrollView.LayoutParams(-1, -2));
         views = new LinearLayout(activity);
@@ -146,11 +149,20 @@ final class NativeNotesPanel extends ScrollView {
         LinearLayout.LayoutParams addLayout = new LinearLayout.LayoutParams(-1, -2); addLayout.topMargin = dp(16); addLayout.bottomMargin = dp(16); todayPane.addView(addToolbar, addLayout);
         editorBox = column(); editorBox.setPadding(dp(14), dp(14), dp(14), dp(14)); editorBox.setBackground(WorkbenchTheme.surface(activity, 0x7affffff, 20, true)); editorBox.setVisibility(GONE); editorBox.setContentDescription("当前编辑的碎碎念");
         LinearLayout editorHeading = new LinearLayout(activity); editorHeading.setGravity(Gravity.CENTER_VERTICAL); editorHeading.addView(label("正在编辑", 13, WorkbenchTheme.MUTED), new LinearLayout.LayoutParams(0, -2, 1));
+        voiceButton = button("语音", true);
+        voiceButton.setContentDescription("碎碎念语音转文字");
+        editorHeading.addView(voiceButton, new LinearLayout.LayoutParams(dp(64), dp(48)));
         collapse = button("收起", true); collapse.setOnClickListener(v -> requestCollapse()); editorHeading.addView(collapse, new LinearLayout.LayoutParams(dp(56), dp(44)));
         LinearLayout.LayoutParams editorHeadingLayout = new LinearLayout.LayoutParams(-1, -2); editorHeadingLayout.bottomMargin = dp(8); editorBox.addView(editorHeading, editorHeadingLayout);
         editorBody = column(); editorBox.addView(editorBody, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout timestamp = new LinearLayout(activity); timestamp.setGravity(Gravity.CENTER_VERTICAL); editorTime = label("", 13, WorkbenchTheme.MUTED); editorTime.setTypeface(null, Typeface.BOLD); timestamp.addView(editorTime, new LinearLayout.LayoutParams(0, -2, 1)); editorStatus = label("", 12, WorkbenchTheme.MUTED); timestamp.addView(editorStatus); LinearLayout.LayoutParams timestampLayout = new LinearLayout.LayoutParams(-1, -2); timestampLayout.bottomMargin = dp(8); editorBody.addView(timestamp, timestampLayout);
         editor = new NoteEditText(activity); editor.setTextColor(WorkbenchTheme.INK); editor.setHintTextColor(WorkbenchTheme.MUTED); editor.setTextSize(16); editor.setGravity(Gravity.TOP | Gravity.LEFT); editor.setHint("写下一点想说的话…"); editor.setContentDescription("碎碎念内容"); editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES); editor.setSingleLine(false); editor.setMinHeight(dp(96)); editor.setPadding(0, dp(8), 0, dp(8)); editor.setBackgroundColor(Color.TRANSPARENT); editor.setLineSpacing(dp(29)-editor.getLineHeight(),1f); editor.setHorizontallyScrolling(false); editor.setVerticalScrollBarEnabled(false); editorBody.addView(editor, new LinearLayout.LayoutParams(-1, -2));
+        voiceButton.setOnClickListener(v -> {
+            Session selected = active;
+            voiceInput.open(editor, false, () -> selected != null && selected == active
+                    && !selected.legacy && !selected.deleting && !selected.unknownCreate
+                    && blocked(selected).isEmpty() && editorBox.isShown());
+        });
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -160,7 +172,7 @@ final class NativeNotesPanel extends ScrollView {
             }
             public void afterTextChanged(Editable e) { }
         });
-        editor.setOnFocusChangeListener((v, focused) -> { if (!focused && !binding && !suppressBlur && active != null && isShown()) { Session selected = active; main.post(() -> { if (active == selected && !editor.hasFocus() && !suppressBlur) { selected.collapseRequested = true; maybeCollapse(selected); } }); } });
+        editor.setOnFocusChangeListener((v, focused) -> { if (!focused && !binding && !suppressBlur && !voiceInput.isOpen() && active != null && isShown()) { Session selected = active; main.post(() -> { if (active == selected && !editor.hasFocus() && !suppressBlur && !voiceInput.isOpen()) { selected.collapseRequested = true; maybeCollapse(selected); } }); } });
         editorMessage = label("", 13, WorkbenchTheme.MUTED); editorMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); editorMessage.setVisibility(GONE); editorBody.addView(editorMessage);
         LinearLayout actions = new LinearLayout(activity); delete = button("删除", true); delete.setOnClickListener(v -> { if (active != null && !active.legacy) showDeleteConfirmation(); }); actions.addView(delete, new LinearLayout.LayoutParams(dp(56), dp(44))); retry = button("重试保存", true); retry.setVisibility(GONE); retry.setOnClickListener(v -> { if (active != null) { active.error = ""; active.labelReadHold = false; save(active); } }); actions.addView(retry); LinearLayout.LayoutParams actionsLayout = new LinearLayout.LayoutParams(-1, -2); actionsLayout.topMargin = dp(8); editorBody.addView(actions, actionsLayout);
         confirmation = column(); confirmation.addView(label("删除这条记录？", 14, WorkbenchTheme.INK)); LinearLayout confirmButtons = new LinearLayout(activity); Button cancel = button("取消", false); cancel.setOnClickListener(v -> confirmation.setVisibility(GONE)); confirmButtons.addView(cancel); Button confirm = button("确认删除", false); confirm.setOnClickListener(v -> { confirmation.setVisibility(GONE); if (active != null) { active.deleteRequested = true; if (active.dirty) save(active); else remove(active); } }); confirmButtons.addView(confirm); confirmation.addView(confirmButtons); confirmation.setVisibility(GONE); editorBody.addView(confirmation);
@@ -445,6 +457,8 @@ final class NativeNotesPanel extends ScrollView {
         exportLegacy.setVisibility(active.legacy&&hasDraft(active.slot)?VISIBLE:GONE);
         String error = active.invalidLabels ? "标签草稿待核对，正文和原关联均保留。请从设置重新选择当前碎碎念标签。" : active.legacy ? "原有逐日记录，只读保留。保留草稿仅供查看与导出，不会自动上传。" : active.error;
         editorMessage.setText(error); editorMessage.setVisibility(error.isEmpty() ? GONE : VISIBLE); collapse.setEnabled(canCollapse(active)); delete.setVisibility(active.legacy ? GONE : VISIBLE); delete.setEnabled(!active.saving && !active.deleting && blocked.isEmpty());
+        voiceButton.setVisibility(active.legacy ? GONE : VISIBLE);
+        voiceButton.setEnabled(!active.deleting && blocked.isEmpty());
         editorLabels.setVisibility(active.legacy ? GONE : VISIBLE);
         editorLabels.setEnabled(!active.saving && !active.deleting);
         retry.setVisibility(!active.error.isEmpty() && blocked.isEmpty() && !active.legacy ? VISIBLE : GONE); retry.setEnabled(!active.saving && !active.invalidLabels&&!active.unknownCreate); resolution.setVisibility(blocked.isEmpty() ? GONE : VISIBLE); conflict.setVisibility("conflict".equals(blocked) ? VISIBLE : GONE);
@@ -638,7 +652,7 @@ final class NativeNotesPanel extends ScrollView {
     private void navigateDate(String value) { if (value.compareTo(today()) <= 0) host.navigate(category, value); }
     void persist() { if (active == null || runtime == null) return; active.selectionStart = Math.max(0, editor.getSelectionStart()); active.selectionEnd = Math.max(0, editor.getSelectionEnd()); if (active.dirty && !active.legacy && !active.unknownCreate && (!active.saving||active.revision!=active.savingRevision)) queueDraft(active); }
     void resume(){paused=false;}
-    void pause() { persist(); paused = true; cancelAutosave(); cancelLabelRead(); }
+    void pause() { voiceInput.dismiss(); persist(); paused = true; cancelAutosave(); cancelLabelRead(); }
     void dispose() { pause(); destroyed = true; main.removeCallbacksAndMessages(null); }
     void overlayDrafts(JSONObject snapshot)throws Exception{JSONObject drafts=snapshot.getJSONObject("drafts");for(Map.Entry<String,String> item:latestDrafts.entrySet())drafts.put(item.getKey(),item.getValue());}
     void saveState(Bundle out) {

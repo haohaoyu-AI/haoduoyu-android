@@ -315,6 +315,48 @@ public final class AndroidApiTransportCsvTest {
         assertEquals(0, publicWrite.cookies.writes);
     }
 
+    @Test public void speechUsesFixedEndpointPinnedIdentityAndOnlyAudio() throws Exception {
+        for (boolean admin : new boolean[]{false, true}) {
+            Harness h = new Harness();
+            h.add(200, (admin ? ADMIN : PUBLIC).getBytes(StandardCharsets.UTF_8));
+            h.add(200, "{\"data\":{\"text\":\" 合成文字 \"}}".getBytes(StandardCharsets.UTF_8));
+            byte[] wav = new byte[48];
+            assertEquals("合成文字", h.transport.transcribeSpeech(wav, () -> false));
+            FakeHttpsConnection post = h.opened.get(1);
+            assertEquals("POST", post.getRequestMethod());
+            assertEquals("/api/v1/speech/transcribe", post.getURL().getPath());
+            assertEquals("audio/wav", post.getRequestProperty("Content-Type"));
+            assertEquals(AndroidApiTransport.ORIGIN, post.getRequestProperty("Origin"));
+            assertEquals(admin ? null : "1", post.getRequestProperty("X-Public-Business"));
+            assertEquals(admin ? "synthetic-csrf" : null, post.getRequestProperty("X-CSRF-Token"));
+            assertFalse(post.getInstanceFollowRedirects());
+            assertArrayEquals(wav, post.written.toByteArray());
+        }
+    }
+
+    @Test public void speechStopsBeforeUploadOnCancelOrUnverifiedIdentity() throws Exception {
+        Harness h = new Harness();
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> true));
+        assertTrue(h.opened.isEmpty());
+        h.add(200, "{\"data\":{}}".getBytes(StandardCharsets.UTF_8));
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> false));
+        assertEquals(1, h.opened.size());
+        h.add(200, PUBLIC.getBytes(StandardCharsets.UTF_8));
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> h.opened.size() > 1));
+        assertEquals(2, h.opened.size());
+    }
+
+    @Test public void speechNeverFollowsRedirectsOrRetriesAfterFailedRecognition() throws Exception {
+        for (int status : new int[]{302, 403, 429, 503}) {
+            Harness h = new Harness();
+            h.add(200, PUBLIC.getBytes(StandardCharsets.UTF_8));
+            h.add(status, new byte[0]).header("Location", "https://example.invalid/");
+            expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> false));
+            assertEquals(2, h.opened.size());
+            assertTrue(h.opened.get(1).disconnected);
+        }
+    }
+
     private interface CheckedAction { void run() throws Exception; }
     private static void expectIo(CheckedAction action) throws Exception {
         try { action.run(); fail("Expected IOException"); } catch (IOException expected) { }
