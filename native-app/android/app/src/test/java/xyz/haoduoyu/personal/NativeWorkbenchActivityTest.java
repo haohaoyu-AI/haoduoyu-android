@@ -186,6 +186,46 @@ public final class NativeWorkbenchActivityTest {
         }
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
+    public void rendersRepeatedFutureTodosWithSyntheticData() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        java.time.LocalDate day = java.time.LocalDate.parse(beijingToday());
+        runtime.local.submit(() -> {
+            JSONArray rows = new JSONArray();
+            JSONObject schedule = new JSONObject();
+            for (int i = 0; i < 5; i++) {
+                String id = String.format(java.util.Locale.ROOT, "72000000-0000-4000-8000-%012d", i);
+                String key = "unscheduled_todo:" + id;
+                String task = i < 2 ? "练习英语口语" : "整理本月读书笔记";
+                rows.put(new JSONObject().put("entity_id", key).put("source_id", id)
+                        .put("source", "unscheduled_todo").put("entity_type", "unscheduled_todo")
+                        .put("completed", i == 4 ? 1 : 0).put("version", 2)
+                        .put("date", JSONObject.NULL).put("deleted_at", JSONObject.NULL)
+                        .put("created_at", day + "T00:00:00.000Z").put("text", task));
+                String repeat = i < 2 ? "week" : "month";
+                java.time.LocalDate target = i == 0 || i == 4 ? day : i == 1 ? day.plusWeeks(1) : day.plusMonths(1);
+                schedule.put(key, new JSONObject().put("version", 2).put("scope", "fixture-scope")
+                        .put("period", xyz.haoduoyu.personal.offline.FutureTodoTimes.period(repeat, target))
+                        .put("recurrence", i == 4 ? "" : repeat));
+            }
+            runtime.repository.applyRemote("fixture-owner", "fixture-scope", rows,
+                    new JSONObject().put("complete", true).put("scope_id", "fixture-scope")
+                            .put("snapshot_format", "haoduoyu-workbench-snapshot-v2"));
+            runtime.repository.mutateTodoFeatures(features -> features.put("future_schedule_details", schedule));
+            return null;
+        }).get(5, TimeUnit.SECONDS);
+        button(activity, "未来待办").performClick();
+        runtime.changed();
+        ListView list = field(activity, "list", ListView.class);
+        await("Repeating copies were not grouped", () -> recordAdapter(list).getCount() == 2);
+        measureWorkbench(activity, 360, 800);
+        String visible = viewText(workbenchRoot(activity));
+        assertTrue(visible.contains("每周 2 次 · 本周 1/2"));
+        assertTrue(visible.contains("每月 2 次 · 本月 3/2，多做了 1 次"));
+        assertNotNull(findAction(workbenchRoot(activity), "额外完成一次：整理本月读书笔记"));
+    }
+
     @Test public void startsWithoutWebViewAndPreservesEarlyInputAcrossNativeTabs() throws Exception {
         NativeWorkbenchActivity activity=launch(null);EditText composer=field(activity,"composer",EditText.class);
         assertEquals(0,webViews(activity.getWindow().getDecorView()));assertTrue(composer.isEnabled());

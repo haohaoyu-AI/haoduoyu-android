@@ -1,0 +1,180 @@
+package xyz.haoduoyu.personal.offline;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.Iterator;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** A read-only extension for fields missing from the verified workbench window. */
+public final class FutureTodoSchedule {
+    private static final String CACHE = "future_schedule_details";
+    private static final String SOURCE = "unscheduled_todo";
+    private static final String KEY_PREFIX = SOURCE + ":";
+    private static final String UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+    private static final int MAX_CACHED = 4000;
+
+    private FutureTodoSchedule() { }
+
+    public static JSONObject cached(JSONObject state, String key) {
+        JSONObject entities = state.optJSONObject("entities");
+        JSONObject entry = entities == null ? null : entities.optJSONObject(key);
+        if (entry != null && entry.has("pending_transition")) return null;
+        return confirmed(state, key, entry);
+    }
+
+    static JSONObject effective(JSONObject state, String key) {
+        JSONObject entities = state.optJSONObject("entities");
+        JSONObject entry = entities == null ? null : entities.optJSONObject(key);
+        if (entry == null) return null;
+        JSONObject intended = entry.optJSONObject("future_schedule_pending");
+        if (intended != null) return intended;
+        if (entry.isNull("server")) return new JSONObject();
+        return confirmed(state, key, entry);
+    }
+
+    static JSONObject confirmed(JSONObject state, String key, JSONObject entry) {
+        JSONObject record = entry == null ? null : entry.optJSONObject("server");
+        JSONObject cache = state.optJSONObject("todo_features_v1");
+        JSONObject rows = cache == null ? null : cache.optJSONObject(CACHE);
+        JSONObject value = rows == null ? null : rows.optJSONObject(key);
+        if (record == null || value == null || !record.isNull("deleted_at")
+                || value.optLong("version", -1) != record.optLong("version", -2)
+                || !value.optString("scope").equals(state.optString("scope_id"))) return null;
+        return value;
+    }
+
+    public static JSONObject refresh(LocalRepository repository, ApiClient api, String key) throws Exception {
+        JSONObject workspace = repository.workspace();
+        String scope = workspace.optString("scope_id");
+        JSONObject baseline = repository.confirmed(key);
+        if (!"public".equals(workspace.optString("mode")) || !ApiClient.ORIGIN.equals(workspace.optString("origin"))
+                || !scope.matches("[a-f0-9]{64}") || !validBaseline(key, baseline))
+            throw new IOException("待办尚未与工作台核对");
+        String sourceId = baseline.getString("source_id");
+        if (!ApiClient.isPublicBusiness(api.me()) || !scope.equals(WorkbenchScope.readId(api)))
+            throw new IOException("工作台范围已变化，未读取排期");
+        JSONObject raw = api.object("GET", ApiClient.PREFIX + "/unscheduled-todos/" + sourceId, null);
+        JSONObject detail = verifiedDetail(baseline, raw).put("scope", scope);
+        if (!scope.equals(WorkbenchScope.readId(api))) throw new IOException("工作台范围已变化，未保存排期");
+        synchronized (repository) {
+            if (!scope.equals(repository.workspace().optString("scope_id"))
+                    || !JsonUtil.equal(baseline, repository.confirmed(key)))
+                throw new IOException("待办版本已变化，未保存旧排期");
+            repository.mutateTodoFeatures(features -> save(features, key, detail));
+        }
+        return detail;
+    }
+
+    public static String missingDetails(JSONObject state) {
+        StringBuilder keys = new StringBuilder(state.optString("scope_id"));
+        JSONObject entities = state.optJSONObject("entities");
+        if (entities == null) return "";
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (Iterator<String> it = entities.keys(); it.hasNext();) {
+            String key = it.next();
+            JSONObject entry = entities.optJSONObject(key);
+            JSONObject row = entry == null ? null : entry.optJSONObject("server");
+            if (validBaseline(key, row) && effective(state, key) == null)
+                missing.add(key + ":" + row.optLong("version"));
+        }
+        if (missing.isEmpty()) return "";
+        java.util.Collections.sort(missing);
+        for (String item : missing) keys.append('|').append(item);
+        return keys.toString();
+    }
+
+    /** A scoped list hydrates only rows whose UUID, version and content match the verified snapshot. */
+    public static void refreshAll(LocalRepository repository, ApiClient api) throws Exception {
+        JSONObject workspace = repository.workspace();
+        String scope = workspace.optString("scope_id");
+        if (!"public".equals(workspace.optString("mode")) || !ApiClient.ORIGIN.equals(workspace.optString("origin"))
+                || !scope.matches("[a-f0-9]{64}") || !ApiClient.isPublicBusiness(api.me())
+                || !scope.equals(WorkbenchScope.readId(api)))
+            throw new IOException("工作台范围未核对，保留现有排期");
+        JSONArray raw = api.object("GET", ApiClient.PREFIX + "/unscheduled-todos", null).getJSONArray("items");
+        if (raw.length() > MAX_CACHED) throw new IOException("未来待办超出读取上限");
+        JSONObject rows = new JSONObject(), seen = new JSONObject();
+        for (int index = 0; index < raw.length(); index++) {
+            JSONObject item = raw.getJSONObject(index);
+            String id = item.getString("id");
+            if (!id.matches(UUID) || seen.has(id)) throw new IOException("未来待办标识不一致");
+            seen.put(id, true);
+            rows.put(KEY_PREFIX + id, item);
+        }
+        if (!scope.equals(WorkbenchScope.readId(api))) throw new IOException("工作台范围已变化，保留现有排期");
+        synchronized (repository) {
+            if (!scope.equals(repository.workspace().optString("scope_id")))
+                throw new IOException("工作台范围已变化，保留现有排期");
+            JSONObject confirmed = new JSONObject();
+            for (Iterator<String> it = rows.keys(); it.hasNext();) {
+                String key = it.next();
+                JSONObject baseline = repository.confirmed(key);
+                if (!validBaseline(key, baseline)) continue;
+                try {
+                    confirmed.put(key, verifiedDetail(baseline, rows.getJSONObject(key)).put("scope", scope));
+                } catch (IOException invalid) {
+                    // A concurrently edited row remains unknown until a later canonical refresh.
+                }
+            }
+            repository.mutateTodoFeatures(features -> {
+                for (Iterator<String> it = confirmed.keys(); it.hasNext();) {
+                    String key = it.next();
+                    save(features, key, confirmed.getJSONObject(key));
+                }
+            });
+        }
+    }
+
+    static void save(JSONObject features, String key, JSONObject detail) throws Exception {
+        JSONObject rows = features.optJSONObject(CACHE);
+        if (rows == null) rows = new JSONObject();
+        rows.remove(key);
+        if (rows.length() >= MAX_CACHED) {
+            Iterator<String> keys = rows.keys();
+            if (keys.hasNext()) rows.remove(keys.next());
+        }
+        rows.put(key, detail);
+        features.put(CACHE, rows);
+    }
+
+    private static boolean validBaseline(String key, JSONObject row) {
+        return row != null && SOURCE.equals(row.optString("source")) && row.isNull("deleted_at")
+                && row.optString("source_id").matches(UUID)
+                && key.equals(KEY_PREFIX + row.optString("source_id")) && key.equals(row.optString("entity_id"));
+    }
+
+    static JSONObject verifiedDetail(JSONObject baseline, JSONObject raw) throws Exception {
+        Object rawVersion = raw.opt("version");
+        if (!baseline.getString("source_id").equals(raw.optString("id"))
+                || !(rawVersion instanceof Number)
+                || ((Number) rawVersion).doubleValue() != baseline.getLong("version")
+                || !raw.has("deleted_at") || !raw.isNull("deleted_at")
+                || !baseline.getString("text").equals(raw.optString("text"))
+                || !(raw.opt("completed") instanceof Boolean || raw.opt("completed") instanceof Number)
+                || FutureTodoTimes.completed(baseline) != FutureTodoTimes.completed(raw))
+            throw new IOException("网页版待办已变化，请同步后再读取排期");
+        String period = optional(raw, "period", 8);
+        String recurrence = optional(raw, "recurrence", 5);
+        String due = optional(raw, "due_date", 10);
+        if (!period.isEmpty() && !FutureTodoTimes.validPeriod(period)
+                || !recurrence.isEmpty() && !FutureTodoTimes.fits(period, recurrence))
+            throw new IOException("网页版排期格式无法核对");
+        if (!due.isEmpty()) try {
+            if (!due.matches("(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}") || !due.equals(LocalDate.parse(due).toString()))
+                throw new IllegalArgumentException("日期格式无效");
+        } catch (RuntimeException invalid) {
+            throw new IOException("网页版截止日格式无法核对");
+        }
+        return new JSONObject().put("version", baseline.getLong("version")).put("period", period)
+                .put("recurrence", recurrence).put("due_date", due).put("note", optional(raw, "note", 4000));
+    }
+
+    private static String optional(JSONObject raw, String key, int maxLength) throws IOException {
+        if (raw.isNull(key)) return "";
+        Object value = raw.opt(key);
+        if (!(value instanceof String) || ((String) value).length() > maxLength)
+            throw new IOException("网页版排期字段格式无法核对");
+        return (String) value;
+    }
+}

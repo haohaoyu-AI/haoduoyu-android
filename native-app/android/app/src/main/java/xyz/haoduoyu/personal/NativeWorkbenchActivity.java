@@ -58,6 +58,8 @@ import java.util.TreeSet;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import xyz.haoduoyu.personal.offline.DraftExportFile;
+import xyz.haoduoyu.personal.offline.FutureTodoSchedule;
+import xyz.haoduoyu.personal.offline.FutureTodoTimes;
 import xyz.haoduoyu.personal.offline.OfflineRuntime;
 
 /** Native, local-first high-frequency workspace. The original WebView remains a separate entry. */
@@ -98,6 +100,10 @@ public final class NativeWorkbenchActivity extends Activity {
     private volatile String selectedGroup="";
     private String tab = "todo", date = today(), slot = "";
     private String todoPanel = "daily";
+    private String attemptedFutureDetails = "";
+    private boolean refreshingFutureDetails;
+    private final Map<String, FutureTodoTimes.Group> repeatRows = new HashMap<>();
+    private LinearLayout repeatNudges;
     private boolean settingText, saving, alive;
     private int renderGeneration;
     private final Map<String,String> latestDrafts = new HashMap<>();
@@ -268,10 +274,14 @@ public final class NativeWorkbenchActivity extends Activity {
         todoFeaturesButton = addTodoTab("常用", "features", this::showLocalTemplates);
         todoFeaturesButton.setContentDescription("管理常用");
         pageControls.addView(todoPanels, new LinearLayout.LayoutParams(-1, -2));
+        repeatNudges = new LinearLayout(this);
+        repeatNudges.setOrientation(LinearLayout.VERTICAL);
+        repeatNudges.setVisibility(View.GONE);
+        pageControls.addView(repeatNudges);
         LinearLayout dateToolbar = new LinearLayout(this);
         dateToolbar.setGravity(Gravity.CENTER_VERTICAL);
         dateButton=button(date);dateButton.setTextSize(14);dateButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);dateButton.setPadding(0,0,0,0);
-        dateButton.setTypeface(null,Typeface.NORMAL);dateButton.setSingleLine(true);dateButton.setBackgroundColor(Color.TRANSPARENT);dateButton.setOnClickListener(v->chooseDate());
+        dateButton.setTypeface(null,Typeface.NORMAL);dateButton.setSingleLine(true);dateButton.setBackgroundColor(Color.TRANSPARENT);dateButton.setOnClickListener(v -> { if (futurePanel()) refreshFutureDetails(true); else chooseDate(); });
         previousDay = dateStep(dateToolbar, "‹", "前一天", -1);
         dateToolbar.addView(dateButton,new LinearLayout.LayoutParams(0,dp(48),1));
         nextDay = dateStep(dateToolbar, "›", "后一天", 1);
@@ -614,6 +624,7 @@ public final class NativeWorkbenchActivity extends Activity {
         final String targetTab = tab, targetDate = date, targetSlot = slot;
         final String targetCategory=notesTab()?composeCategory():"";
         final boolean targetFuture=futurePanel();
+        final FutureTodoTimes.Counted repeat = targetFuture ? FutureTodoTimes.read(value.trim()) : null;
         final JSONArray chosenLabels=notesTab()?copyLabels(composerLabels):null;
         saving = true; save.setText("保存中");save.setEnabled(false); composer.setEnabled(false);
         runtime.local.execute(() -> {
@@ -625,7 +636,8 @@ public final class NativeWorkbenchActivity extends Activity {
                 else if ("memo".equals(targetTab)) {
                     source = "memo_note"; body.put("title", titleFor(value)).put("body", value).put("position", 0).put("group_id", activeMemoGroup());
                 } else { source = "note_entry"; body.put("text", value);if(chosenLabels!=null)body.put("labels",chosenLabels); }
-                runtime.repository.createFromDraft(source, targetFuture?null:targetCategory, targetFuture||"memo".equals(targetTab) ? null : targetDate, body, targetSlot);
+                if (repeat != null) runtime.repository.createCountedFutureTodos(repeat.text, repeat.repeat, repeat.times, targetSlot);
+                else runtime.repository.createFromDraft(source, targetFuture?null:targetCategory, targetFuture||"memo".equals(targetTab) ? null : targetDate, body, targetSlot);
                 main.post(() -> { if (alive) { latestDrafts.put(targetSlot,"");if(chosenLabels!=null){latestDrafts.remove(targetSlot+":labels");composerLabels=null;composerLabelsInvalid=false;updateComposerLabelButton();}setComposer(""); error("已存本机"); render(); runtime.requestSync(); } });
             } catch (Exception failure) { error("未完成保存：" + safeMessage(failure)); }
             finally { main.post(() -> { saving = false; if (alive) { save.setText("todo".equals(tab)?"添加":"保存");save.setEnabled(true); composer.setEnabled(true); } }); }
@@ -733,8 +745,17 @@ public final class NativeWorkbenchActivity extends Activity {
         composer.setHint(futurePanel()?"还没确定日期的事…":"todo".equals(tab) ? "今天想完成什么？" : "memo".equals(tab) ? "写一条长期备忘…" : "此刻想记下什么？");
         heading.setVisibility(View.VISIBLE);
         heading.setText(futurePanel()?"未来待办":"todo".equals(tab) ? "每日待办" : "memo".equals(tab) ? "长期备忘录" : "notes".equals(tab)?"碎碎念":"life".equals(tab) ? "生活碎碎念" : "工作碎碎念");
-        todoHelp.setVisibility(futurePanel()?View.VISIBLE:View.GONE);todoHelp.setText("未指定日期的清单。勾选后完成并移入今天；长按可安排日期。排期结果会在同步后核实。");
-        dateButton.setText(daily?(today().equals(date)?"今天 · ":"")+date:today().equals(date)?"今天 ▾":date+" ▾"); dateButton.setVisibility(futurePanel()||"memo".equals(tab) ? View.GONE : View.VISIBLE);
+        todoHelp.setVisibility(futurePanel() ? View.VISIBLE : View.GONE);
+        todoHelp.setText("输入「每周两次总结数据」或「每月三次练习」可创建重复待办。");
+        dateButton.setText(futurePanel() ? (refreshingFutureDetails ? "正在核对排期…" : "核对网站排期")
+                : daily ? (today().equals(date) ? "今天 · " : "") + date : today().equals(date) ? "今天 ▾" : date + " ▾");
+        dateButton.setEnabled(!futurePanel() || !refreshingFutureDetails);
+        dateButton.setVisibility("memo".equals(tab) ? View.GONE : View.VISIBLE);
+        LocalDate beijing = LocalDate.parse(today());
+        Map<String, FutureTodoTimes.Group> groups = "todo".equals(tab)
+                ? FutureTodoTimes.groups(state, beijing) : java.util.Collections.emptyMap();
+        if ("todo".equals(tab) && (futurePanel() || today().equals(date))) refreshFutureDetails(false);
+        renderRepeatNudges(daily && today().equals(date), groups, beijing);
         memoGroupButton.setVisibility("memo".equals(tab)?View.VISIBLE:View.GONE);
         JSONObject allEntities=state.optJSONObject("entities");JSONObject group=allEntities==null?null:allEntities.optJSONObject("memo-group:"+selectedGroup);
         if(!selectedGroup.isEmpty()&&(group==null||group.optJSONObject("local")==null||deleted(group.optJSONObject("local")))){selectedGroup="";group=null;runtime.local.execute(()->{try{runtime.repository.setUiState("memo_group","");}catch(Exception failure){error("分组选择尚未保存");}});}
@@ -761,6 +782,21 @@ public final class NativeWorkbenchActivity extends Activity {
             }
         }
         visible.sort(Comparator.comparing((JSONObject row) -> row.optString("created_at")).thenComparing(row -> row.optString("entity_id")));
+        repeatRows.clear();
+        if (futurePanel()) {
+            java.util.Set<String> folded = new java.util.HashSet<>();
+            for (FutureTodoTimes.Group repeatGroup : groups.values()) {
+                String lead = repeatGroup.lead().optString("entity_id");
+                repeatRows.put(lead, repeatGroup);
+                for (JSONObject copy : repeatGroup.copies) {
+                    String key = copy.optString("entity_id");
+                    if (!lead.equals(key)) folded.add(key);
+                }
+                for (JSONObject extra : repeatGroup.extras) folded.add(extra.optString("entity_id"));
+            }
+            visible.removeIf(row -> folded.contains(row.optString("entity_id")));
+            futureActive = visible.size() - futurePending;
+        }
         // The 3.0.1 list keeps its existing item order when a checkbox changes.
         count.setText(futurePanel()?futureActive+" 项未来待办 · "+futurePending+" 项排期待确认":"todo".equals(tab)?(visible.size()-completed)+" 项未完成 · "+(completed+hiddenCompleted)+" 项已完成"+(hideCompleted?"（已隐藏）":""):notesTab()&&!today().equals(date)?visible.size()+" 条记录 · 新增保留原日期，跨日上传需另行选择":visible.size()+" 条记录 · 本机可离线查看和编辑");
         if(notesTab())count.append("\n当前日期 · "+("notes".equals(tab)?"全部分类":"life".equals(tab)?"生活分类":"工作分类")+(selectedNoteLabel.isEmpty()?"":" · 标签筛选中")+(unknownLabels==0?"":" · "+unknownLabels+" 条标签待核实")+(requestedNoteSourceId.isEmpty()?"":" · 已定位历史日期，按已核版本打开"));
@@ -773,9 +809,100 @@ public final class NativeWorkbenchActivity extends Activity {
         if(activeLabelRefresh!=null)activeLabelRefresh.run();
     }
 
+    private void refreshFutureDetails(boolean explicit) {
+        if (runtime == null || refreshingFutureDetails || displayedState == null) return;
+        String missing = FutureTodoSchedule.missingDetails(displayedState);
+        if (!explicit && (missing.isEmpty() || missing.equals(attemptedFutureDetails))) return;
+        if (!"public".equals(runtime.repository.workspace().optString("mode"))) {
+            if (explicit) runtime.requestWebsiteRead();
+            return;
+        }
+        String retry = runtime.repository.uiState("server_retry_until", "0");
+        try {
+            if (Long.parseLong(retry) > System.currentTimeMillis()) {
+                if (explicit) error("服务端要求稍后重试，原排期已保留");
+                return;
+            }
+        } catch (NumberFormatException ignored) { }
+        attemptedFutureDetails = missing;
+        refreshingFutureDetails = true;
+        if (futurePanel()) {
+            dateButton.setText("正在核对排期…");
+            dateButton.setEnabled(false);
+        }
+        runtime.runOwnedNetworkTask(client -> FutureTodoSchedule.refreshAll(runtime.repository, client), () -> {
+            refreshingFutureDetails = false;
+            if (!alive) return;
+            if (explicit && !FutureTodoSchedule.missingDetails(runtime.repository.snapshot()).isEmpty())
+                error("有待办版本尚未同步，请更新网站数据后再核对排期");
+            render();
+        }, failure -> {
+            refreshingFutureDetails = false;
+            if (!alive) return;
+            if (explicit) error("排期暂未核对：" + safeMessage(failure));
+            render();
+        });
+    }
+
+    private String nudgeSignature = "";
+
+    private void renderRepeatNudges(boolean todayPanel, Map<String, FutureTodoTimes.Group> groups, LocalDate day) {
+        List<FutureTodoTimes.Group> nudges = new ArrayList<>();
+        StringBuilder signature = new StringBuilder();
+        if (todayPanel) for (FutureTodoTimes.Group group : groups.values()) {
+            if (!group.nudge(day)) continue;
+            nudges.add(group);
+            signature.append(group.key).append(group.signature());
+        }
+        String next = signature.toString();
+        if (next.equals(nudgeSignature)) return;
+        nudgeSignature = next;
+        repeatNudges.removeAllViews();
+        repeatNudges.setVisibility(nudges.isEmpty() ? View.GONE : View.VISIBLE);
+        for (FutureTodoTimes.Group group : nudges) {
+            Button reminder = button(group.text + " · " + group.span() + "还差 " + group.open.size() + " 次");
+            reminder.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            reminder.setOnClickListener(view -> countRepeat(group, day));
+            repeatNudges.addView(reminder, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private void countRepeat(FutureTodoTimes.Group group, LocalDate day) {
+        String signature = group.signature();
+        local(() -> runtime.repository.countFutureTodo(group.key, signature, day));
+    }
+
+    private void repeatActions(FutureTodoTimes.Group group) {
+        for (JSONObject copy : group.copies) if (copy.optBoolean("pending")) {
+            futureActions(copy);
+            return;
+        }
+        if (group.incomplete) {
+            refreshFutureDetails(true);
+            return;
+        }
+        JSONObject lead = group.lead();
+        String[] labels = {group.interval() + "做几次", "排期详情", "复制内容"};
+        new AlertDialog.Builder(this).setTitle(group.text).setItems(labels, (dialog, index) -> {
+            if (index == 0) {
+                String[] times = new String[FutureTodoTimes.MAX_TIMES];
+                for (int n = 0; n < times.length; n++) times[n] = (n + 1) + " 次";
+                LocalDate shownDay = LocalDate.parse(today());
+                String signature = group.signature();
+                int initial = group.copies.size() <= times.length ? group.copies.size() - 1 : -1;
+                new AlertDialog.Builder(this).setTitle(group.interval() + "做几次")
+                        .setSingleChoiceItems(times, initial, (choose, selected) -> {
+                            choose.dismiss();
+                            local(() -> runtime.repository.resizeFutureTodo(group.key, signature, shownDay, selected + 1));
+                        }).setNegativeButton("取消", null).show();
+            } else if (index == 1) showFutureSchedule(lead);
+            else copy(group.text);
+        }).setNegativeButton("关闭", null).show();
+    }
+
     private final class RecordAdapter extends BaseAdapter {
         private List<JSONObject> data=new ArrayList<>();private JSONObject state;private String signature="";
-        void submit(List<JSONObject> records,JSONObject snapshot){StringBuilder stamp=new StringBuilder(tab).append(todoPanel).append(date).append(selectedGroup).append(selectedNoteLabel).append(search.getText());for(JSONObject row:records){stamp.append('|').append(row.optString("entity_id")).append(':').append(row.optString("updated_at")).append(':').append(row.optLong("version")).append(':').append(row.optBoolean("completed",row.optInt("completed")==1)).append(':').append(row.optString("title").hashCode()).append(':').append(row.optString("text").hashCode()).append(':').append(row.optString("body").hashCode());JSONObject entry=snapshot.optJSONObject("entities").optJSONObject(row.optString("entity_id"));if(entry!=null)stamp.append(entry.optBoolean("dirty")).append(entry.optBoolean("local_only_retained")).append(transitionLabel(entry,snapshot)).append(entry.optString("transition_source"));stamp.append(labelsFor(row.optString("entity_id")));if("todo".equals(row.optString("source")))stamp.append("\u0000").append(TodoRemarkPresentation.display(snapshot,row.optString("entity_id"),row.optString("date")));}String next=stamp.toString();state=snapshot;if(next.equals(signature))return;signature=next;data=records;notifyDataSetChanged();}
+        void submit(List<JSONObject> records,JSONObject snapshot){StringBuilder stamp=new StringBuilder(tab).append(todoPanel).append(date).append(selectedGroup).append(selectedNoteLabel).append(search.getText());for(JSONObject row:records){FutureTodoTimes.Group group=repeatRows.get(row.optString("entity_id"));if(group!=null)stamp.append(group.signature());else if("unscheduled_todo".equals(row.optString("source")))stamp.append(FutureTodoSchedule.cached(snapshot,row.optString("entity_id")));stamp.append('|').append(row.optString("entity_id")).append(':').append(row.optString("updated_at")).append(':').append(row.optLong("version")).append(':').append(row.optBoolean("completed",row.optInt("completed")==1)).append(':').append(row.optString("title").hashCode()).append(':').append(row.optString("text").hashCode()).append(':').append(row.optString("body").hashCode());JSONObject entry=snapshot.optJSONObject("entities").optJSONObject(row.optString("entity_id"));if(entry!=null)stamp.append(entry.optBoolean("dirty")).append(entry.optBoolean("local_only_retained")).append(transitionLabel(entry,snapshot)).append(entry.optString("transition_source"));stamp.append(labelsFor(row.optString("entity_id")));if("todo".equals(row.optString("source")))stamp.append("\u0000").append(TodoRemarkPresentation.display(snapshot,row.optString("entity_id"),row.optString("date")));}String next=stamp.toString();state=snapshot;if(next.equals(signature))return;signature=next;data=records;notifyDataSetChanged();}
         public int getCount(){return data.size();}public JSONObject getItem(int position){return data.get(position);}public long getItemId(int position){return position;}
         public View getView(int position,View recycled,ViewGroup parent){View row=rowView(getItem(position),state,recycled);if("todo".equals(tab)&&!futurePanel()&&position==data.size()-1)row.setBackgroundColor(Color.TRANSPARENT);return row;}
     }
@@ -789,6 +916,7 @@ public final class NativeWorkbenchActivity extends Activity {
             LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);holder.title=text("",16,INK);holder.title.setTypeface(null,Typeface.BOLD);holder.title.setMaxLines(2);holder.title.setEllipsize(TextUtils.TruncateAt.END);body.addView(holder.title);holder.value=text("",16,INK);holder.value.setMaxLines(5);holder.value.setEllipsize(TextUtils.TruncateAt.END);holder.value.setLineSpacing(dp(3),1);body.addView(holder.value);holder.remark=text("",13,MUTED);holder.remark.setPadding(0,dp(6),0,0);holder.remark.setLineSpacing(dp(3),1);body.addView(holder.remark);holder.labels=text("",12,ACCENT);holder.labels.setPadding(0,dp(6),0,0);holder.labels.setMaxLines(2);holder.labels.setEllipsize(TextUtils.TruncateAt.END);body.addView(holder.labels);holder.detail=text("",12,MUTED);holder.detail.setPadding(0,dp(7),0,0);body.addView(holder.detail);holder.card.addView(body,new LinearLayout.LayoutParams(0,-2,1));holder.actions=button("⋯");holder.actions.setTextSize(24);holder.actions.setBackgroundColor(Color.TRANSPARENT);holder.card.addView(holder.actions,new LinearLayout.LayoutParams(dp(48),dp(48)));holder.card.setTag(holder);recycled=holder.card;
         }else holder=(RowHolder)recycled.getTag();
         boolean future="unscheduled_todo".equals(source);
+        FutureTodoTimes.Group group = repeatRows.get(key);
         JSONObject entry = state.optJSONObject("entities").optJSONObject(key);
         boolean pendingFuture=future&&entry!=null&&entry.optJSONObject("pending_transition")!=null;
         LinearLayout card=holder.card;
@@ -798,25 +926,46 @@ public final class NativeWorkbenchActivity extends Activity {
         if ("todo".equals(source)||future) {
             boolean complete = row.optBoolean("completed", row.optInt("completed") == 1);
             Button circle=holder.circle;circle.setText("");
-            circle.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22a44e38),WorkbenchTheme.checkbox(this,complete),null));
-            circle.setEnabled(!pendingFuture&&!pendingRecordWrites.contains(key));circle.setAlpha(pendingFuture||pendingRecordWrites.contains(key)?0.45f:1f);
-            circle.setContentDescription((future?"完成并移入今天：":complete ? "标记未完成：" : "标记完成：") + row.optString("text"));
-            circle.setOnClickListener(v -> {if(future)submitFutureTransition(row,today(),true);else setTodoCompletion(key,!complete);});
+            boolean disabled = pendingFuture || pendingRecordWrites.contains(key) || group != null && (group.pending || group.incomplete);
+            if (group != null && group.open.isEmpty()) {
+                circle.setText("＋");
+                circle.setTextSize(20);
+                circle.setBackgroundColor(Color.TRANSPARENT);
+                circle.setContentDescription("额外完成一次：" + group.text);
+            } else {
+                circle.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22a44e38),WorkbenchTheme.checkbox(this,complete),null));
+                circle.setContentDescription((group != null ? "完成一次：" : future ? "完成并移入今天：" : complete ? "标记未完成：" : "标记完成：") + row.optString("text"));
+            }
+            circle.setEnabled(!disabled);
+            circle.setAlpha(disabled ? 0.45f : 1f);
+            LocalDate shownDay = LocalDate.parse(today());
+            circle.setOnClickListener(v -> {
+                if (group != null) countRepeat(group, shownDay);
+                else if (future) submitFutureTransition(row,today(),true);
+                else setTodoCompletion(key,!complete);
+            });
         }
-        String value = row.optString("text", row.optString("body", row.optString("summary", row.optString("title"))));
+        String value = group == null ? row.optString("text", row.optString("body", row.optString("summary", row.optString("title")))) : group.text;
         holder.title.setVisibility("memo_note".equals(source)?View.VISIBLE:View.GONE);holder.title.setText(row.optString("title"));
         TextView valueView=holder.value;valueView.setTextSize(dailyRow?15:16);valueView.setMaxLines(dailyRow?Integer.MAX_VALUE:5);valueView.setIncludeFontPadding(!dailyRow);valueView.setLineSpacing(dp(dailyRow?7:3),1);valueView.setText(value);valueView.setTextColor(INK);valueView.setPaintFlags(valueView.getPaintFlags()&~Paint.STRIKE_THRU_TEXT_FLAG);
-        if (("todo".equals(source)||future) && row.optBoolean("completed",row.optInt("completed")==1)) { valueView.setTextColor(MUTED); valueView.setPaintFlags(valueView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG); }
+        if (group == null && ("todo".equals(source)||future) && row.optBoolean("completed",row.optInt("completed")==1)) { valueView.setTextColor(MUTED); valueView.setPaintFlags(valueView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG); }
         String remark=dailyRow?TodoRemarkPresentation.display(state,key,row.optString("date")):"";
         holder.remark.setText(remark);holder.remark.setVisibility(remark.isEmpty()?View.GONE:View.VISIBLE);
         String detail = pendingFuture?transitionLabel(entry,state):entry!=null&&!entry.optString("transition_source").isEmpty()?"由未来待办安排 · 同步结果待确认":entry!=null&&entry.optBoolean("local_only_retained")?"仅本机 · 原日期保留":entry != null && entry.optBoolean("dirty") ? "已存本机 · 待同步" : "legacy_daily_note".equals(source) ? "历史记录" : "已与工作台同步";
-        if(future&&!pendingFuture)detail+=" · 未指定日期";
+        if (group != null) {
+            detail = group.interval() + " " + group.copies.size() + " 次 · " + group.label();
+            if (group.pending) detail += " · 排期待确认";
+            else if (group.incomplete) detail += " · 排期待核对";
+        } else if(future&&!pendingFuture){
+            JSONObject schedule=xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(state,key);
+            detail+=" · "+(schedule==null?"排期待读取":futureScheduleSummary(schedule));
+        }
         if("note_entry".equals(source)||"legacy_daily_note".equals(source))detail+=" · "+("work".equals(row.optString("category"))?"工作":"生活");
-        holder.detail.setVisibility(dailyRow&&!entry.optBoolean("local_only_retained")&&entry.optString("transition_source").isEmpty()?View.GONE:View.VISIBLE);holder.detail.setText(detail);holder.actions.setContentDescription("记录操作："+value);holder.actions.setOnClickListener(v->rowActions(row));
+        holder.detail.setVisibility(dailyRow&&!entry.optBoolean("local_only_retained")&&entry.optString("transition_source").isEmpty()?View.GONE:View.VISIBLE);holder.detail.setText(detail);holder.actions.setContentDescription("记录操作："+value);holder.actions.setOnClickListener(v -> { if (group != null) repeatActions(group); else rowActions(row); });
         holder.labels.setVisibility("note_entry".equals(source)||"legacy_daily_note".equals(source)?View.VISIBLE:View.GONE);
         if("note_entry".equals(source)||"legacy_daily_note".equals(source)){JSONObject info=labelsFor(key);JSONArray values=info.optJSONArray("labels");SpannableStringBuilder chips=new SpannableStringBuilder();if(!info.optBoolean("known"))chips.append("标签待核实");else if(values==null||values.length()==0)chips.append("无标签");else{for(int i=0;i<Math.min(3,values.length());i++){if(i>0)chips.append("  ");int start=chips.length();chips.append(" ").append(values.optString(i)).append(" ");chips.setSpan(new BackgroundColorSpan(WorkbenchTheme.ACCENT_MUTED),start,chips.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}if(values.length()>3)chips.append(" +").append(String.valueOf(values.length()-3));}if(info.optBoolean("stale"))chips.append(" · 待刷新");holder.labels.setText(chips);holder.labels.setContentDescription(info.optBoolean("known")?"标签："+labelText(values):"标签待核实，未清除原关联");}
-        card.setOnClickListener(v -> { if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
-        card.setOnLongClickListener(v -> { rowActions(row); return true; });return card;
+        card.setOnClickListener(v -> { if (group != null) repeatActions(group); else if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
+        card.setOnLongClickListener(v -> { if (group != null) repeatActions(group); else rowActions(row); return true; });return card;
     }
 
     private static String localRemarkText(JSONObject state,String key,String date) {
@@ -876,7 +1025,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private void futureActions(JSONObject row){
         JSONObject state=runtime.repository.snapshot(),entry=state.optJSONObject("entities").optJSONObject(row.optString("entity_id"));
         JSONObject transition=entry==null?null:entry.optJSONObject("pending_transition");
-        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
+        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站","排期详情"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
         new AlertDialog.Builder(this).setTitle(transition==null?"未来待办操作":transitionLabel(entry,state)).setItems(actions,(dialog,index)->{
             if(transition!=null){
                 if(index==0){String targetDate=transition.optString("date");if(validDate(targetDate)){persistPosition();todoPanel="daily";date=targetDate;restoreComposer();search.setText("");render();list.setSelection(0);}}
@@ -884,9 +1033,61 @@ public final class NativeWorkbenchActivity extends Activity {
                 else if(index==2)showConflicts();else copy(row.optString("text"));
             }else if(index==0)chooseFutureDate(row);
             else if(index==1)submitFutureTransition(row,today(),true);
+            else if(index==4)showFutureSchedule(row);
             else if(index==2)copy(row.optString("text"));
             else new AlertDialog.Builder(this).setTitle("移到回收站？").setMessage("未来待办会先在本机保留为软删除，可在回收站恢复；已有同步操作不会被静默丢弃。").setPositiveButton("移到回收站",(selected,which)->local(()->runtime.repository.remove(row.getString("entity_id")))).setNegativeButton("取消",null).show();
         }).show();
+    }
+
+    private static String futureScheduleSummary(JSONObject schedule) {
+        List<String> values = new ArrayList<>();
+        String period = schedule.optString("period"), repeat = schedule.optString("recurrence"), due = schedule.optString("due_date");
+        if (!period.isEmpty()) values.add(period);
+        if ("week".equals(repeat)) values.add("每周重复");
+        else if ("month".equals(repeat)) values.add("每月重复");
+        if (!due.isEmpty()) values.add("截止 " + due);
+        return values.isEmpty() ? "未设排期" : TextUtils.join(" · ", values);
+    }
+
+    private static String futureScheduleDetail(JSONObject schedule) {
+        if (schedule == null) return "可读取网页版的时间段、重复规则和截止日。";
+        String summary = futureScheduleSummary(schedule);
+        String note = schedule.optString("note");
+        return note.isEmpty() ? summary : summary + "\n\n" + note;
+    }
+
+    private void showFutureSchedule(JSONObject row) {
+        String key = row.optString("entity_id");
+        JSONObject cached = xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(runtime.repository.snapshot(), key);
+        boolean confirmed = runtime.repository.confirmed(key) != null;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("排期详情")
+                .setMessage(confirmed ? futureScheduleDetail(cached) : "此事项待同步，可先安排具体日期。")
+                .setNegativeButton("关闭", null);
+        if (confirmed) builder.setPositiveButton("从网页版读取", null);
+        AlertDialog dialog = builder.create();
+        if (confirmed) dialog.setOnShowListener(ignored -> {
+            Button refreshSchedule = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            refreshSchedule.setOnClickListener(view -> {
+                refreshSchedule.setEnabled(false);
+                startupAndLogin.execute(() -> {
+                    try {
+                        JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.refresh(runtime.repository, runtime.api, key);
+                        main.post(() -> {
+                            if (!alive) return;
+                            if (dialog.isShowing()) { dialog.setMessage(futureScheduleDetail(detail)); refreshSchedule.setEnabled(true); }
+                            render();
+                        });
+                    } catch (Exception failure) {
+                        main.post(() -> {
+                            if (!alive || !dialog.isShowing()) return;
+                            dialog.setMessage(futureScheduleDetail(cached) + "\n\n" + safeMessage(failure));
+                            refreshSchedule.setEnabled(true);
+                        });
+                    }
+                });
+            });
+        });
+        dialog.show();
     }
     private static boolean validDate(String value){try{return value!=null&&value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")&&value.equals(LocalDate.parse(value).toString());}catch(Exception invalid){return false;}}
     private void chooseFutureDate(JSONObject row){
