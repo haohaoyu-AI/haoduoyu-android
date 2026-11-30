@@ -21,6 +21,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.SQLiteMode;
 import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
@@ -38,6 +39,7 @@ import xyz.haoduoyu.personal.offline.OfflineRuntime;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 35, qualifiers = "w360dp-h800dp-port-mdpi")
 public final class NativeIdeasRenderTest {
