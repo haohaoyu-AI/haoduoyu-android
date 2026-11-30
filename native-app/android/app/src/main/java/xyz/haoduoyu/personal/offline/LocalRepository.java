@@ -197,7 +197,7 @@ public final class LocalRepository {
     }
 
     /** Unknown native commit outcomes block later writes until one of the two exact states is read. */
-    private void reconcileNativeCommitOutcome() throws Exception {
+    synchronized void reconcileNativeCommitOutcome() throws Exception {
         if (uncertainNativeCommitCandidate == null) return;
         JSONObject durable = store.read();
         if (durable == null || !JsonUtil.equal(durable, state)
@@ -213,12 +213,26 @@ public final class LocalRepository {
                                                             NativeFeatureTodoChange mutation) throws Exception {
         if (mutation == null) throw new IllegalArgumentException("Native todo association required");
         final String[] key = new String[1];
-        change(candidate -> {
-            JSONObject features = nativeFeaturesIn(candidate);
-            key[0] = createIn(candidate, "todo", null, date, new JSONObject().put("text", text));
-            mutation.apply(features, key[0]);
-            candidate.put("native_local_features_v1", JsonUtil.copy(features));
-        });
+        JSONObject[] submitted = new JSONObject[1];
+        try {
+            change(candidate -> {
+                JSONObject features = nativeFeaturesIn(candidate);
+                String source = date == null ? "unscheduled_todo" : "todo";
+                key[0] = createIn(candidate, source, null, date, new JSONObject().put("text", text));
+                mutation.apply(features, key[0]);
+                candidate.put("native_local_features_v1", JsonUtil.copy(features));
+            }, submitted);
+        } catch (Exception failure) {
+            if (submitted[0] == null) throw failure;
+            uncertainNativeCommitCandidate = submitted[0];
+            try {
+                reconcileNativeCommitOutcome();
+                if (!JsonUtil.equal(state, submitted[0])) throw failure;
+            } catch (Exception unreadable) {
+                if (unreadable != failure) failure.addSuppressed(unreadable);
+                throw failure;
+            }
+        }
         return key[0];
     }
 
