@@ -82,6 +82,29 @@ public final class NativeContentReviewActivityTest {
         JSONObject expected=ReviewMetrics.overview(fixture.payload,"V字","last",NativeContentReviewActivity.clock.now());
         assertTrue(NativeContentReviewRenderTest.text(byTag("review_stat_0")).contains(expected.optInt("count")+" 篇"));assertTrue(paths.isEmpty());
     }
+    @Test public void cockpitSwitchesFromRankedArticlesToThirtyDayTrendsAndRestoresThePeriod() throws Exception {
+        launch(null);
+        loaded();
+        assertNotNull(byTag("review_chart_QUADRANT"));
+        assertTrue(NativeContentReviewRenderTest.text(byTag("review_stat_0")).contains("较上周"));
+        ListView ranking = (ListView) byTag("review_trend_ranking");
+        assertNotNull(ranking);
+        ranking.getAdapter().getView(0, null, ranking).performClick();
+        assertNotNull(byTag("review_traffic_card"));
+        controller.get().onBackPressed();
+        ((Spinner) byTag("review_week")).setSelection(2);
+        idle();
+        assertNull(byTag("review_chart_QUADRANT"));
+        assertNotNull(byTag("review_chart_READS"));
+        assertNotNull(byTag("review_chart_CTR"));
+        assertTrue(NativeContentReviewRenderTest.text(byTag("review_stat_0")).contains("较前30天"));
+        recreate();
+        loaded();
+        assertEquals("30d", field("range"));
+        assertNotNull(byTag("review_chart_CTR"));
+        assertTrue(paths.isEmpty());
+    }
+
     @Test public void articleFiltersAreLocalAfterSelectingArticleDetails()throws Exception {
         launch(null);loaded();byTag("review_secondary_articles").performClick();measure();ListView list=(ListView)byTag("review_article_list");assertEquals(4,list.getAdapter().getCount());
         ((Spinner)byTag("review_verdict_filter")).setSelection(1);idle();measure();list=(ListView)byTag("review_article_list");assertEquals(1,list.getAdapter().getCount());

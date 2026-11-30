@@ -38,6 +38,11 @@ public final class ReviewMetrics {
     /** Counts publication cohorts by Shanghai date and drafts by their recorded save time. */
     public static JSONObject overview(JSONObject data, String account, String range, String nowIso)
             throws JSONException {
+        return overview(enrichArticles(data, account), range, nowIso, false);
+    }
+
+    static JSONObject overview(JSONArray enriched, String range, String nowIso, boolean compare)
+            throws JSONException {
         Long now = instant(nowIso);
         if (now == null) throw new IllegalArgumentException("now must be an explicit ISO timestamp");
         if (range == null) range = "24h";
@@ -52,7 +57,10 @@ public final class ReviewMetrics {
         }
         List<JSONObject> rows = new ArrayList<>();
         int pendingCount = 0, unmatchedCount = 0;
-        for (JSONObject row : objects(enrichArticles(data, account))) {
+        List<JSONObject> previous = new ArrayList<>();
+        LocalDate from = LocalDate.parse(start);
+        String priorStart = from.minusDays("30d".equals(range) ? 30 : 7).toString();
+        for (JSONObject row : objects(enriched)) {
             if ("unmatched".equals(row.optString("publish_status"))) {
                 unmatchedCount++;
                 continue;
@@ -64,6 +72,8 @@ public final class ReviewMetrics {
                 if (when.isEmpty()) when = string(row.opt("created_at"));
             }
             String publishedDay = day(when);
+            if (compare && !pending && publishedDay.compareTo(priorStart) >= 0 && publishedDay.compareTo(start) < 0)
+                previous.add(row);
             Long published = instant(when);
             boolean include = "24h".equals(range)
                     ? published != null && published >= now - 86400000L && published <= now
@@ -75,6 +85,24 @@ public final class ReviewMetrics {
                 else rows.add(row);
             }
         }
+        JSONObject current = summarize(rows).put("pendingCount", pendingCount).put("unmatchedCount", unmatchedCount);
+        if (compare) current.put("previous", summarize(previous)).put("start", start).put("end", end)
+                .put("comparisonLabel", "30d".equals(range) ? "较前30天" : "last".equals(range) ? "较上上周" : "较上周");
+        return current;
+    }
+
+    static String change(Object current, Object previous) {
+        Double value = finiteNumber(current), before = finiteNumber(previous);
+        if (value == null || before == null) return "—";
+        if (value.doubleValue() == before.doubleValue()) return "持平";
+        if (before == 0) return "—";
+        double pct = (value - before) / Math.abs(before) * 100;
+        if (!Double.isFinite(pct)) return "—";
+        long rounded = Math.round(pct);
+        return rounded == 0 ? "持平" : (rounded > 0 ? "+" : "") + rounded + "%";
+    }
+
+    private static JSONObject summarize(List<JSONObject> rows) throws JSONException {
         int hits = 0, middle = 0, flops = 0, observed = 0;
         for (JSONObject row : rows) {
             if ("爆".equals(row.optString("verdict"))) hits++;
@@ -89,7 +117,6 @@ public final class ReviewMetrics {
         MetricSample completion = sample(rows, "completion_24h", false, 100);
         MetricSample judged = sample(rows, "judged", false, Double.POSITIVE_INFINITY);
         return new JSONObject().put("count", rows.size()).put("observedCount", observed)
-                .put("pendingCount", pendingCount).put("unmatchedCount", unmatchedCount)
                 .put("hits", nullable(unknown ? null : hits)).put("middle", nullable(unknown ? null : middle))
                 .put("flops", nullable(unknown ? null : flops)).put("readsMedian", nullable(median(reads.values)))
                 .put("ctrMedian", nullable(median(ctr.values))).put("avgReadSeconds", nullable(average(seconds.values)))
@@ -258,7 +285,7 @@ public final class ReviewMetrics {
         } catch (NumberFormatException error) { return null; }
     }
 
-    private static Long instant(String value) {
+    static Long instant(String value) {
         if (value == null) return null;
         Matcher match = INSTANT.matcher(value);
         if (!match.matches()) return null;
@@ -336,7 +363,7 @@ public final class ReviewMetrics {
         // JS toFixed operates on the actual binary value: (2.55).toFixed(1) is "2.5".
         return new java.math.BigDecimal(number).setScale(digits, java.math.RoundingMode.HALF_UP).toPlainString();
     }
-    private static Double median(List<Double> values) {
+    static Double median(List<Double> values) {
         if (values.isEmpty()) return null;
         List<Double> sorted = new ArrayList<>(values); Collections.sort(sorted);
         int middle = sorted.size() / 2;

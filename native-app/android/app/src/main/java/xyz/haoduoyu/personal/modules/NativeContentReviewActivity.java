@@ -287,16 +287,93 @@ public final class NativeContentReviewActivity extends Activity {
         time.addView(period,new LinearLayout.LayoutParams(-1,dp(44))); controls.addView(time,new LinearLayout.LayoutParams(0,-2,1));
         refresh=button("刷新", () -> readRemote()); refresh.setTag("review_remote_refresh"); refresh.setContentDescription("手动从网站读取复盘数据"); refresh.setEnabled(!loading&&android.os.SystemClock.elapsedRealtime()>=retryAt);
         controls.addView(refresh,new LinearLayout.LayoutParams(dp(72),dp(44))); LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.bottomMargin=dp(16);body.addView(controls,cp);
-        JSONObject stats = ReviewMetrics.overview(data,account,range,clock.now()); boolean immature = !"last".equals(range) && stats.optInt("observedCount") == 0;
+        String now = clock.now();
+        JSONObject stats = ReviewMetrics.overview(enriched, range, now, true);
+        boolean immature = !"last".equals(range) && stats.optInt("observedCount") == 0;
         String[] labels={"发文数","爆 / 中 / 扑","阅读中位数","CTR 中位数","平均阅读时长","平均阅读完成率"};
         String[] values={format(stats.opt("count"),"")+" 篇",format(stats.opt("hits"),"")+" / "+format(stats.opt("middle"),"")+" / "+format(stats.opt("flops"),""),format(stats.opt("readsMedian"),""),format(stats.opt("ctrMedian"),"ctr"),ReviewMetrics.reviewDuration(stats.opt("avgReadSeconds")),format(stats.opt("completion"),"completion_rate")};
         LinearLayout grid=column();grid.setTag("review_stats");
-        for(int i=0;i<6;i+=2){LinearLayout row=new LinearLayout(this);for(int j=i;j<i+2;j++){LinearLayout stat=card(16);stat.setTag("review_stat_"+j);stat.addView(text(labels[j],12,WorkbenchTheme.MUTED));TextView value=heading(j>=2&&immature?"数据未满24h":values[j],j>=2&&immature?16:j==1?20:26);value.setPadding(0,dp(12),0,dp(8));stat.addView(value);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-1,1);if(j%2==0)p.rightMargin=dp(12);row.addView(stat,p);}LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);grid.addView(row,p);}LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);body.addView(grid,p);
+        String[] keys = {"count", "hits", "readsMedian", "ctrMedian", "avgReadSeconds", "completion"};
+        JSONObject previous = stats.getJSONObject("previous");
+        for (int i = 0; i < labels.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            for (int j = i; j < i + 2; j++) {
+                LinearLayout stat = card(16);
+                stat.setTag("review_stat_" + j);
+                stat.addView(text(labels[j], 12, WorkbenchTheme.MUTED));
+                boolean waiting = j >= 2 && immature;
+                TextView value = heading(waiting ? "数据未满24h" : values[j], waiting ? 16 : j == 1 ? 20 : 26);
+                value.setPadding(0, dp(12), 0, dp(8));
+                stat.addView(value);
+                String delta = ReviewMetrics.change(stats.opt(keys[j]), previous.opt(keys[j]));
+                stat.addView(text(stats.getString("comparisonLabel") + (j == 1 ? " 爆 " : " ") + delta, 12, WorkbenchTheme.MUTED));
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -1, 1);
+                if (j % 2 == 0) cell.rightMargin = dp(12);
+                row.addView(stat, cell);
+            }
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+            layout.bottomMargin = dp(12);
+            grid.addView(row, layout);
+        }
+        addCard(grid, 12);
         String published = "待发布 " + stats.getInt("pendingCount") + "　已发布 " + stats.getInt("count");
         if (stats.getInt("unmatchedCount") > 0) published += "　未能对上 " + stats.getInt("unmatchedCount");
         TextView publication = text(published, 14, WorkbenchTheme.INK);
         publication.setTag("review_publication_summary");
         body.addView(publication);
+        ReviewTrends trends = new ReviewTrends(enriched, data.optJSONArray("snapshots"), LocalDate.parse(stats.getString("start")),
+                LocalDate.parse(stats.getString("end")), now);
+        renderTrends(trends);
+    }
+
+    private void renderTrends(ReviewTrends series) {
+        LinearLayout panel = card(16);
+        panel.setTag("review_trends");
+        if ("30d".equals(range)) {
+            panel.addView(text("圆点为每篇文章的观测值，空心点为暂定。折线为过去 7 天的中位数，少于 3 篇时断开。", 12, WorkbenchTheme.MUTED));
+            addChart(panel, series, NativeReviewChart.Mode.READS, "阅读走势");
+            if (series.hit != null) panel.addView(text("爆款线 " + format(series.hit, ""), 12, WorkbenchTheme.MUTED));
+            addChart(panel, series, NativeReviewChart.Mode.CTR, "点击率走势");
+        } else {
+            addChart(panel, series, NativeReviewChart.Mode.QUADRANT, "本期每篇文章卡在哪");
+            String guide = "横轴为点击率，纵轴为阅读量。";
+            if (series.hit != null) guide += " 爆款线 " + format(series.hit, "") + "。";
+            if (series.ctrGuide != null) guide += (series.priorGuide ? " 上期" : " 本期") + "点击率中位 " + format(series.ctrGuide, "ctr") + "。";
+            panel.addView(text(guide, 12, WorkbenchTheme.MUTED));
+            panel.addView(heading("本期文章排行", 17));
+            List<ReviewTrends.Point> ranked = new ArrayList<>(series.points);
+            ranked.sort(Comparator.comparing((ReviewTrends.Point p) -> p.reads, Comparator.nullsLast(Comparator.reverseOrder())));
+            if (ranked.isEmpty()) panel.addView(text("当前范围没有已发布文章。", 14, WorkbenchTheme.MUTED));
+            else {
+                ListView list = new ListView(this);
+                list.setTag("review_trend_ranking");
+                list.setNestedScrollingEnabled(true);
+                list.setAdapter(new BaseAdapter() {
+                    public int getCount() { return ranked.size(); }
+                    public Object getItem(int index) { return ranked.get(index); }
+                    public long getItemId(int index) { return index; }
+                    public View getView(int index, View recycled, ViewGroup parent) {
+                        ReviewTrends.Point p = ranked.get(index);
+                        Button entry = button((index + 1) + ". " + fallback(p.title, "未命名文章") + "\n"
+                                + p.date + "　阅读 " + format(p.reads, "") + "　点击率 " + format(p.ctr, "ctr")
+                                + (p.provisional ? "　暂定" : ""), () -> openArticle(p.id));
+                        entry.setAllCaps(false);
+                        entry.setSingleLine(false);
+                        entry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                        return entry;
+                    }
+                });
+                panel.addView(list, new LinearLayout.LayoutParams(-1, dp(Math.min(264, ranked.size() * 72))));
+            }
+        }
+        addCard(panel, 16);
+    }
+
+    private void addChart(LinearLayout panel, ReviewTrends series, NativeReviewChart.Mode mode, String heading) {
+        panel.addView(heading(heading, 17));
+        NativeReviewChart chart = new NativeReviewChart(this, series, mode, this::openArticle);
+        chart.setTag("review_chart_" + mode.name());
+        panel.addView(chart, new LinearLayout.LayoutParams(-1, dp(162)));
     }
     private void renderArticles() throws Exception {
         articlePanel = card(12);
@@ -506,10 +583,21 @@ public final class NativeContentReviewActivity extends Activity {
         for(JSONObject row:objects(enriched)){String day=ReviewMetrics.day(row.optString("published_at"));if(!start.isEmpty()&&(day.isEmpty()||day.compareTo(start)<0||day.compareTo(today)>0))continue;if(!verdict.isEmpty()&&!verdict.equals(row.optString("verdict")))continue;result.add(row);}result.sort(Comparator.comparing((JSONObject row)->ReviewMetrics.day(row.optString("published_at"))).reversed().thenComparing(row->row.optString("published_at"),Comparator.reverseOrder()).thenComparing(row->row.optString("id")));return result;
     }
     private final class ArticleAdapter extends BaseAdapter {
-        final List<JSONObject> rows;ArticleAdapter(List<JSONObject> rows){this.rows=rows;}public int getCount(){return rows.size();}public Object getItem(int position){return rows.get(position);}public long getItemId(int position){return position;}
-        public View getView(int position,View recycled,ViewGroup parent){JSONObject row=rows.get(position);try{JSONObject observation=ReviewMetrics.observation(row,data.optJSONArray("snapshots"),clock.now());return compactArticle(row,observation);}catch(Exception invalid){return text("该文章指标无法核对",14,WorkbenchTheme.MUTED);}}
+        final List<JSONObject> rows;
+        final NativeArticleFunnel funnel;
+        ArticleAdapter(List<JSONObject> rows) throws org.json.JSONException {
+            this.rows = rows;
+            funnel = new NativeArticleFunnel(rows, data.optJSONArray("snapshots"), clock.now());
+        }
+        public int getCount() { return rows.size(); }
+        public JSONObject getItem(int position) { return rows.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View recycled, ViewGroup parent) {
+            JSONObject row = getItem(position);
+            return compactArticle(row, funnel.observation(row), funnel.diagnosis(row));
+        }
     }
-    private View compactArticle(JSONObject row, JSONObject observation) {
+    private View compactArticle(JSONObject row, JSONObject observation, String diagnosis) {
         String id = row.optString("id");
         LinearLayout item = card(12);
         item.setTag("review_article_" + id);
@@ -526,14 +614,21 @@ public final class NativeContentReviewActivity extends Activity {
         item.addView(title, new LinearLayout.LayoutParams(-1, -2));
         addArticlePatterns(item, row, true);
         sampleLabel(item, row);
+        item.addView(articleMetric("卡在哪", diagnosis, "", WorkbenchTheme.INK));
         List<View> cells = new ArrayList<>();
         String age = observation.isNull("hours") ? "" : "发布后 "
                 + ReviewMetrics.observationHours(observation.opt("hours")) + " 小时";
         for (int i = 0; i < METRICS.length; i++) {
             if (!columns.contains(METRICS[i])) continue;
             String metric = METRICS[i];
-            cells.add(articleMetric(NAMES[i], ReviewMetrics.formatListMetric(observation, metric),
-                    "reads".equals(metric) ? age : "", WorkbenchTheme.INK));
+            JSONObject source = NativeArticleFunnel.metricObservation(observation, metric);
+            String value = ReviewMetrics.formatListMetric(source, metric);
+            String detail = "reads".equals(metric) ? age : "";
+            if (source != observation && !"—".equals(value)) {
+                String hours = ReviewMetrics.observationHours(source.opt("hours"));
+                detail = hours.isEmpty() ? "最近一次采集" : "最近采集 · 发布后 " + hours + " 小时";
+            }
+            cells.add(articleMetric(NAMES[i], value, detail, WorkbenchTheme.INK));
         }
         String kind = observation.optString("kind");
         String judgement = "longtail".equals(kind) ? "长尾" : articleVerdict(row);
