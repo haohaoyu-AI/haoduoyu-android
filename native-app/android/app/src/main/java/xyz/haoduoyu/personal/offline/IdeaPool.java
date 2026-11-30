@@ -18,6 +18,7 @@ public final class IdeaPool {
     public static final String LABEL = "想法池";
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final String LINKS = "idea_todos_v1";
+    private static final String NOTE_CONVERSIONS = "note_todo_receipts_v1";
     private static final int MAX_LINKS = 20, MAX_PUBLIC_IDEAS = 500;
     private static final Pattern STATUS = Pattern.compile("(?m)^\\h*状态[：:]\\h*(.*?)\\h*$");
     private static final Pattern PRIORITY = Pattern.compile("(?m)^\\h*优先级[：:]\\h*(.*?)\\h*$");
@@ -177,6 +178,18 @@ public final class IdeaPool {
             core.reconcileNativeCommitOutcome();
             JSONObject snapshot = core.snapshot();
             JSONObject state = core.nativeFeaturesState(), links = state.optJSONObject(LINKS);
+            if (noteKey == null) {
+                JSONObject receipts = state.optJSONObject(NOTE_CONVERSIONS);
+                if (receipts != null && receipts.has(actionId)) return receipts.getString(actionId);
+                return core.createTodoWithNativeFeatures(date, title, (features, todoKey) -> {
+                    JSONObject records = features.optJSONObject(NOTE_CONVERSIONS);
+                    if (records == null) {
+                        records = new JSONObject();
+                        features.put(NOTE_CONVERSIONS, records);
+                    }
+                    records.put(actionId, todoKey);
+                });
+            }
             JSONArray existing = links == null ? null : links.optJSONArray(noteKey);
             for (int i = 0; existing != null && i < existing.length(); i++) {
                 JSONObject link = existing.getJSONObject(i);

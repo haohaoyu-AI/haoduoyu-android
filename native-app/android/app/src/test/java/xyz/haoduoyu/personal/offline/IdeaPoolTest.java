@@ -116,6 +116,18 @@ public final class IdeaPoolTest {
         assertEquals(1, new IdeaPool(reopened).localItems(reopened.snapshot()).get(0).todos.size());
     }
 
+    @Test public void ordinaryNoteConversionCanRetryAfterAnUnconfirmedLocalWrite() throws Exception {
+        MemoryStore store = new MemoryStore();
+        LocalRepository repository = new LocalRepository(store);
+        IdeaPool ideas = new IdeaPool(repository);
+        store.failAfter = true;
+        assertThrows(IOException.class, () -> ideas.convert(null, "读笔记", null, FIRST));
+        String confirmed = ideas.convert(null, "读笔记", null, FIRST);
+        LocalRepository reopened = new LocalRepository(store);
+        assertEquals(confirmed, new IdeaPool(reopened).convert(null, "读笔记", null, FIRST));
+        assertEquals(1, reopened.snapshot().getJSONArray("operations").length());
+    }
+
     @Test public void publicIdeasRequirePublicActorStableScopeAndRedaction() throws Exception {
         List<String> routes = new ArrayList<>();
         ApiClient client = publicClient(routes, SCOPE, true, new JSONArray());

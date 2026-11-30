@@ -387,9 +387,7 @@ final class NativeIdeasPanel extends LinearLayout {
             String date = day == null ? null : day.toString();
             runtime.local.execute(() -> {
                 try {
-                    if (ideaKey == null) runtime.repository.create(date == null ? "unscheduled_todo" : "todo", null, date,
-                            new JSONObject().put("text", value));
-                    else new IdeaPool(runtime.repository).convert(ideaKey, value, date, token);
+                    new IdeaPool(runtime.repository).convert(ideaKey, value, date, token);
                     runtime.changed();
                     runtime.requestSync();
                     activity.runOnUiThread(() -> {
