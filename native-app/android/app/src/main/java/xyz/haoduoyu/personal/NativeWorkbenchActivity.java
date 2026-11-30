@@ -882,8 +882,11 @@ public final class NativeWorkbenchActivity extends Activity {
             return;
         }
         JSONObject lead = group.lead();
-        String[] labels = {group.interval() + "做几次", "排期详情", "复制内容"};
-        new AlertDialog.Builder(this).setTitle(group.text).setItems(labels, (dialog, index) -> {
+        List<String> labels = new ArrayList<>();
+        java.util.Collections.addAll(labels, group.interval() + "做几次", "排期详情", "复制内容");
+        if (!group.open.isEmpty()) labels.add("移至指定日期");
+        if (group.copies.size() == 1) labels.add("设置重复规则");
+        new AlertDialog.Builder(this).setTitle(group.text).setItems(labels.toArray(new String[0]), (dialog, index) -> {
             if (index == 0) {
                 String[] times = new String[FutureTodoTimes.MAX_TIMES];
                 for (int n = 0; n < times.length; n++) times[n] = (n + 1) + " 次";
@@ -896,7 +899,9 @@ public final class NativeWorkbenchActivity extends Activity {
                             local(() -> runtime.repository.resizeFutureTodo(group.key, signature, shownDay, selected + 1));
                         }).setNegativeButton("取消", null).show();
             } else if (index == 1) showFutureSchedule(lead);
-            else copy(group.text);
+            else if (index == 2) copy(group.text);
+            else if ("移至指定日期".equals(labels.get(index))) chooseFutureDate(lead);
+            else chooseFutureRecurrence(lead);
         }).setNegativeButton("关闭", null).show();
     }
 
@@ -1025,7 +1030,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private void futureActions(JSONObject row){
         JSONObject state=runtime.repository.snapshot(),entry=state.optJSONObject("entities").optJSONObject(row.optString("entity_id"));
         JSONObject transition=entry==null?null:entry.optJSONObject("pending_transition");
-        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站","排期详情"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
+        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站","排期详情","设置重复规则"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
         new AlertDialog.Builder(this).setTitle(transition==null?"未来待办操作":transitionLabel(entry,state)).setItems(actions,(dialog,index)->{
             if(transition!=null){
                 if(index==0){String targetDate=transition.optString("date");if(validDate(targetDate)){persistPosition();todoPanel="daily";date=targetDate;restoreComposer();search.setText("");render();list.setSelection(0);}}
@@ -1034,9 +1039,21 @@ public final class NativeWorkbenchActivity extends Activity {
             }else if(index==0)chooseFutureDate(row);
             else if(index==1)submitFutureTransition(row,today(),true);
             else if(index==4)showFutureSchedule(row);
+            else if(index==5)chooseFutureRecurrence(row);
             else if(index==2)copy(row.optString("text"));
             else new AlertDialog.Builder(this).setTitle("移到回收站？").setMessage("未来待办会先在本机保留为软删除，可在回收站恢复；已有同步操作不会被静默丢弃。").setPositiveButton("移到回收站",(selected,which)->local(()->runtime.repository.remove(row.getString("entity_id")))).setNegativeButton("取消",null).show();
         }).show();
+    }
+
+    private void chooseFutureRecurrence(JSONObject row) {
+        LocalDate day = LocalDate.parse(today());
+        String scope = runtime.repository.snapshot().optString("scope_id");
+        String[] values = {"week", "month", ""};
+        new AlertDialog.Builder(this).setTitle("设置重复规则")
+                .setItems(new String[]{"每周重复", "每月重复", "不重复"}, (dialog, which) ->
+                        local(() -> runtime.repository.setFutureRecurrence(row.getString("entity_id"),
+                                row.optLong("version"), row.optString("text"), scope, values[which], day)))
+                .setNegativeButton("取消", null).show();
     }
 
     private static String futureScheduleSummary(JSONObject schedule) {

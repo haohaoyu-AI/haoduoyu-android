@@ -657,11 +657,35 @@ public final class LocalRepository {
 
     private static String createScheduledFuture(JSONObject candidate, String text, String period, String repeat) throws Exception {
         String key = createIn(candidate, "unscheduled_todo", null, null, new JSONObject().put("text", text));
+        queueFutureSchedule(candidate, key, period, repeat);
+        return key;
+    }
+
+    public synchronized void setFutureRecurrence(String key, long shownVersion, String shownText,
+            String shownScope, String repeat, java.time.LocalDate day) throws Exception {
+        if (!isOneOf(repeat, "week", "month", "") || !beijingToday().equals(day))
+            throw new IllegalArgumentException("请重新打开待办并选择重复规则");
+        change(candidate -> {
+            JSONObject entry = editableEntry(candidate, key), row = entry.getJSONObject("local");
+            JSONObject schedule = FutureTodoSchedule.effective(candidate, key);
+            if (!"unscheduled_todo".equals(row.optString("source")) || !shownScope.equals(candidate.optString("scope_id"))
+                    || row.optLong("version") != shownVersion || !shownText.equals(row.optString("text"))
+                    || entry.has("future_schedule_pending") || entry.has("pending_transition"))
+                throw new IllegalStateException("此项或排期已变化，请重新打开待办");
+            if (schedule == null) throw new IllegalStateException("请先核对网站排期");
+            String oldPeriod = schedule.optString("period");
+            String period = repeat.isEmpty() || FutureTodoTimes.fits(oldPeriod, repeat)
+                    ? oldPeriod : FutureTodoTimes.period(repeat, day);
+            if (repeat.equals(schedule.optString("recurrence")) && period.equals(oldPeriod)) return;
+            queueFutureSchedule(candidate, key, period, repeat);
+        });
+    }
+
+    private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
         JSONObject entry = candidate.getJSONObject("entities").getJSONObject(key);
-        entry.put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
+        entry.put("dirty", true).put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
         JSONObject payload = JsonUtil.copy(entry.getJSONObject("local")).put("period", period).put("recurrence", repeat);
         enqueue(candidate, payload, "schedule");
-        return key;
     }
 
     /** One tap either completes the oldest open copy or commits both halves of an extra completion. */
