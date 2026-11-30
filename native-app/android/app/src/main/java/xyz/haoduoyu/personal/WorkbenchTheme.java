@@ -60,6 +60,7 @@ public final class WorkbenchTheme {
         @Override public void draw(Canvas c){Rect b=getBounds();c.save();c.translate(b.left,b.top);c.scale(b.width()/24f,b.height()/24f);
             if("todo".equals(name)){c.drawRoundRect(4,3,20,21,3,3,paint);c.drawLine(7,11,10,14,paint);c.drawLine(10,14,17,7,paint);}
             else if("notes".equals(name)){Path p=new Path();p.moveTo(4,20);p.lineTo(5,14);p.lineTo(16,3);p.cubicTo(19,0,24,5,21,8);p.lineTo(10,19);p.close();c.drawPath(p,paint);c.drawLine(15,4,20,9,paint);}
+            else if("ideas".equals(name)){Path bulb=new Path();bulb.moveTo(9,17);bulb.cubicTo(9,14,5,13,5,9);bulb.cubicTo(5,0,19,0,19,9);bulb.cubicTo(19,13,15,14,15,17);bulb.close();c.drawPath(bulb,paint);c.drawLine(10,20,14,20,paint);}
             else if("memo".equals(name)||"media".equals(name)||"reports".equals(name)){c.drawRoundRect(5,2,19,22,2,2,paint);c.drawLine(9,7,15,7,paint);c.drawLine(9,11,15,11,paint);c.drawLine(9,15,15,15,paint);c.drawLine(9,18,12,18,paint);}
             else if("reminders".equals(name)){c.drawRoundRect(3,5,21,21,2,2,paint);c.drawLine(7,2,7,8,paint);c.drawLine(17,2,17,8,paint);c.drawLine(3,11,21,11,paint);c.drawLine(7,15,10,15,paint);c.drawLine(14,15,17,15,paint);}
             else if("settings".equals(name)){Path p=new Path();for(int i=0;i<24;i++){double angle=(i*15-90)*Math.PI/180;float radius=i%3==1?9f:10.5f;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)p.moveTo(x,y);else p.lineTo(x,y);}p.close();c.drawPath(p,paint);c.drawCircle(12,12,4,paint);}

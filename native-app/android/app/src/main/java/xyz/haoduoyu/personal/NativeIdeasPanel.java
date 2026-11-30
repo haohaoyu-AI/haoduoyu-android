@@ -87,6 +87,8 @@ final class NativeIdeasPanel extends LinearLayout {
         if (shown && !readPublic) paint();
     }
 
+    void useShellHeading() { header.setVisibility(GONE); }
+
     void setPageShown(boolean shown) {
         this.shown = shown;
         setVisibility(shown ? VISIBLE : GONE);

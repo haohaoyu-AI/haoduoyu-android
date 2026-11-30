@@ -4,9 +4,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** Current web modules, deliberately independent of the historical visual theme.
- * Verified public shell 9ee30aaf... on 2026-11-09. Hidden modules keep their data.
- */
+/** Mobile module order from the public web shell at ac1f77c. */
 public final class NativeModuleCatalog {
     public static final class Entry {
         public final String id, label, title, icon;
@@ -15,11 +13,11 @@ public final class NativeModuleCatalog {
         }
     }
     private static final List<Entry> MOBILE = Collections.unmodifiableList(Arrays.asList(
-        new Entry("todo", "待办", "每日待办", "todo"),
+        new Entry("review", "内容复盘", "内容复盘", "review"),
+        new Entry("todo", "每日待办", "每日待办", "todo"),
         new Entry("notes", "碎碎念", "碎碎念", "notes"),
-        new Entry("review", "复盘", "内容复盘", "review"),
-        new Entry("ai-reports", "AI 日报", "AI 日报", "reminders"),
-        new Entry("ai-diagnosis", "AI诊断", "AI诊断", "review")
+        new Entry("ideas", "想法池", "想法池", "ideas"),
+        new Entry("ai-reports", "AI 日报", "AI 日报", "reminders")
     ));
     private NativeModuleCatalog() {}
     public static List<Entry> mobile() { return MOBILE; }
@@ -29,7 +27,9 @@ public final class NativeModuleCatalog {
         if ("todos".equals(value)) return "todo";
         if ("life".equals(value)||"work".equals(value)) return "notes";
         if ("reminders".equals(value)) return "ai-reports";
-        if ("media".equals(value)) return "review";
+        if ("ai-diagnosis".equals(value)) return value; // Existing native history remains available in Settings.
+        if ("media".equals(value)||"home".equals(value)||"overview".equals(value)||"dashboard".equals(value)
+                ||"articles".equals(value)||"reviews".equals(value)) return "review";
         for (Entry entry:MOBILE) if(entry.id.equals(value))return entry.id;
         return "";
     }
@@ -39,6 +39,7 @@ public final class NativeModuleCatalog {
     public static String activityName(String value) {
         switch (normalize(value)) {
             case "todo": case "notes": return "xyz.haoduoyu.personal.NativeWorkbenchActivity";
+            case "ideas": return "xyz.haoduoyu.personal.NativeIdeasActivity";
             case "review": return "xyz.haoduoyu.personal.modules.NativeContentReviewActivity";
             case "ai-reports": return "xyz.haoduoyu.personal.modules.NativeAiDailyActivity";
             case "ai-diagnosis": return "xyz.haoduoyu.personal.modules.NativeAiDiagnosisActivity";

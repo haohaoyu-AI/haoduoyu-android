@@ -236,7 +236,7 @@ public final class NativeWorkbenchActivityTest {
         composer.setText("A thought entered before local startup finished");OfflineRuntime runtime=ready(activity);
         assertEquals(5,field(activity,"tabs",LinearLayout.class).getChildCount());assertEquals("A thought entered before local startup finished",composer.getText().toString());
         NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("A separate life-note draft");
-        button(activity,"待办").performClick();assertEquals("A thought entered before local startup finished",composer.getText().toString());drain(runtime);
+        button(activity,"每日待办").performClick();assertEquals("A thought entered before local startup finished",composer.getText().toString());drain(runtime);
         assertTrue(runtime.repository.snapshot().getJSONObject("drafts").toString().contains("A separate life-note draft"));
     }
 
@@ -244,9 +244,9 @@ public final class NativeWorkbenchActivityTest {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         await("Initial workbench state was not rendered", () -> field(activity,"displayedState",JSONObject.class)!=null);
         LinearLayout navigation=field(activity,"tabs",LinearLayout.class);
-        String[] labels={"待办","碎碎念","复盘","AI 日报","AI诊断"},pages={"todo","notes","review","ai-reports","ai-diagnosis"};
+        String[] labels={"内容复盘","每日待办","碎碎念","想法池","AI 日报"},pages={"review","todo","notes","ideas","ai-reports"};
         assertEquals(5,navigation.getChildCount());
-        for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals(i==0,item.isSelected());}
+        for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals("todo".equals(pages[i]),item.isSelected());}
         LinearLayout root=workbenchRoot(activity);assertEquals(root.getChildCount()-1,root.indexOfChild(navigation));
         LinearLayout headingRow=(LinearLayout)root.getChildAt(0);
         assertEquals(2,headingRow.getChildCount());
@@ -259,12 +259,42 @@ public final class NativeWorkbenchActivityTest {
         assertEquals(View.VISIBLE,field(activity,"status",android.widget.TextView.class).getVisibility());
         assertTrue(field(activity,"status",android.widget.TextView.class).getText().toString().contains("从网页版读取数据"));
         field(activity,"composer",EditText.class).setText("Keep input while opening native destinations");String slot=field(activity,"slot",String.class);
-        button(activity,"复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
+        button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
         button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");
-        button(activity,"AI诊断").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDiagnosisActivity");
+        assertNull(navigation.findViewWithTag("ai-diagnosis"));
         button(activity,"设置").performClick();assertNull(settingsView(activity).findViewWithTag(NativeSettingsSheet.ACTION_TAG+13));
-        assertEquals("todo",field(activity,"tab",String.class));assertTrue(navigation.getChildAt(0).isSelected());
+        assertEquals("todo",field(activity,"tab",String.class));assertTrue(navigation.findViewWithTag("todo").isSelected());
         drain(runtime);assertEquals("Keep input while opening native destinations",runtime.repository.draft(slot));assertEquals(0,runtime.repository.snapshot().getJSONArray("operations").length());assertEquals(0,webViews(root));
+    }
+
+    @Test public void mobileIdeasOpensLocalAndBackKeepsDailyDraft() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        EditText composer = field(activity, "composer", EditText.class);
+        composer.setText("合成待办草稿");
+        String slot = field(activity, "slot", String.class);
+        LinearLayout tabs = field(activity, "tabs", LinearLayout.class);
+        assertTrue(tabs.findViewWithTag("ideas").performClick());
+        Intent intent = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertEquals(NativeIdeasActivity.class.getName(), intent.getComponent().getClassName());
+        controller.pause().stop();
+        ActivityController<NativeIdeasActivity> opened = Robolectric.buildActivity(NativeIdeasActivity.class, intent).setup();
+        try {
+            NativeIdeasActivity ideas = opened.get();
+            View root = ideas.getWindow().getDecorView();
+            await("Local ideas were not displayed", () -> root.findViewWithTag("ideas-filter:open") != null);
+            assertTrue(root.findViewWithTag("native_tab_ideas").isSelected());
+            assertTrue(findButton((ViewGroup)root, "本机").isSelected());
+            assertFalse(findButton((ViewGroup)root, "网站公开").isSelected());
+            ideas.onBackPressed();
+            assertTrue(ideas.isFinishing());
+        } finally { opened.pause().stop().destroy(); }
+        controller.restart().start().resume();
+        assertTrue(tabs.findViewWithTag("todo").isSelected());
+        assertEquals("合成待办草稿", composer.getText().toString());
+        drain(runtime);
+        assertEquals("合成待办草稿", runtime.repository.draft(slot));
+        assertEquals(0, runtime.repository.snapshot().getJSONArray("operations").length());
     }
 
     @Test public void nativeSettingsCloseAndBackPreserveTheExactTodoEditorAndSelection() throws Exception {
@@ -305,7 +335,7 @@ public final class NativeWorkbenchActivityTest {
         await("Settings not restored after local startup",()->field(restored,"settingsSheet",NativeSettingsSheet.class)!=null&&field(restored,"settingsSheet",NativeSettingsSheet.class).isShowing());
         assertNotNull(settingsView(restored).findViewWithTag(NativeSettingsSheet.ACTION_TAG+17));settingsView(restored).findViewWithTag("native_settings_close").performClick();
         NativeNotesPanel restoredNotes=notes(restored);await("Notes draft not restored",()->restoredNotes.hasOpenEditor());assertEquals("Synthetic note draft before settings",restoredNotes.editor.getText().toString());
-        button(restored,"待办").performClick();assertEquals("Synthetic daily draft before settings",field(restored,"composer",EditText.class).getText().toString());drain(runtime);
+        button(restored,"每日待办").performClick();assertEquals("Synthetic daily draft before settings",field(restored,"composer",EditText.class).getText().toString());drain(runtime);
         assertEquals("Synthetic daily draft before settings",runtime.repository.draft(daily));assertEquals("Synthetic note draft before settings",runtime.repository.draft(note));assertEquals(0,webViews(workbenchRoot(restored)));assertTrue(attemptedMethods.isEmpty());
     }
 
@@ -313,11 +343,11 @@ public final class NativeWorkbenchActivityTest {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         field(activity,"composer",EditText.class).setText("Independent daily draft");String daily=field(activity,"slot",String.class);
         NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("Work note survives reader navigation");String work=notes.activeDraftSlot();
-        button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
+        button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
         assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).getChildAt(1).isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel restoredNotes=notes(restored);
         await("Work note not restored",()->restoredNotes.hasOpenEditor());assertEquals("work",field(restored,"tab",String.class));assertEquals(work,restoredNotes.activeDraftSlot());assertEquals("Work note survives reader navigation",restoredNotes.editor.getText().toString());
-        button(restored,"待办").performClick();assertEquals("Independent daily draft",field(restored,"composer",EditText.class).getText().toString());
+        button(restored,"每日待办").performClick();assertEquals("Independent daily draft",field(restored,"composer",EditText.class).getText().toString());
         drain(runtime);assertEquals("Independent daily draft",runtime.repository.draft(daily));assertEquals("Work note survives reader navigation",runtime.repository.draft(work));assertEquals(0,webViews(restored.getWindow().getDecorView()));
     }
 
@@ -337,7 +367,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void tappingSelectedBottomTabKeepsCursorCategoryQueryAndDraftSlot() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("An existing daily draft");input.setSelection(3);String daily=field(activity,"slot",String.class);button(activity,"待办").performClick();assertEquals(3,input.getSelectionStart());assertEquals(daily,field(activity,"slot",String.class));
+        NativeWorkbenchActivity activity=launch(null);ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("An existing daily draft");input.setSelection(3);String daily=field(activity,"slot",String.class);button(activity,"每日待办").performClick();assertEquals(3,input.getSelectionStart());assertEquals(daily,field(activity,"slot",String.class));
         NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("A selected work-note draft");notes.editor.setSelection(4);String work=notes.activeDraftSlot();button(activity,"碎碎念").performClick();
         assertEquals("work",field(activity,"tab",String.class));assertEquals(work,notes.activeDraftSlot());assertEquals(4,notes.editor.getSelectionStart());assertEquals("A selected work-note draft",notes.editor.getText().toString());
         assertEquals(View.GONE,field(activity,"list",ListView.class).getVisibility());assertFalse(viewText(notes).contains("历史日历"));
@@ -826,7 +856,7 @@ public final class NativeWorkbenchActivityTest {
         assertEquals("My unfinished input must survive",runtime.repository.draft(originalSlot));
         assertEquals("Existing synced todo",runtime.repository.snapshot().getJSONObject("entities")
                 .getJSONObject("todo:copy-fixture").getJSONObject("local").getString("text"));
-        button(recreated,"待办").performClick();
+        button(recreated,"每日待办").performClick();
         assertEquals("My unfinished input must survive",field(recreated,"composer",EditText.class).getText().toString());
     }
 

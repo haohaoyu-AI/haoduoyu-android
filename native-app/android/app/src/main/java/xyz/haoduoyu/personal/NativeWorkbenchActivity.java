@@ -496,7 +496,34 @@ public final class NativeWorkbenchActivity extends Activity {
     private void restoreComposer() { if(notesTab()){if(date.compareTo(today())>0)date=today();slot="composer:"+composeCategory()+":"+date;setComposer("");return;} slot = futurePanel()?"composer:unscheduled_todo":"composer:" + (notesTab()?composeCategory():tab) + ":" + date;setComposer(latestDrafts.containsKey(slot)?latestDrafts.get(slot):runtime.repository.draft(slot));composerLabelsInvalid=false;composerLabels=readLabelDraft(slot+":labels");updateComposerLabelButton(); }
     private boolean notesTab(){return "notes".equals(tab)||"life".equals(tab)||"work".equals(tab);}
     private void chooseComposerCategory(){if(runtime==null||saving||!"notes".equals(tab))return;new AlertDialog.Builder(this).setTitle("新记录保存到哪个分类？").setSingleChoiceItems(new String[]{"生活","工作"},"work".equals(noteComposeCategory)?1:0,(dialog,index)->{persistPosition();noteComposeCategory=index==0?"life":"work";restoreComposer();render();final String category=noteComposeCategory;runtime.local.execute(()->{try{runtime.repository.setUiState("note_compose_category",category);}catch(Exception failure){error("新建分类选择尚未保存");}});dialog.dismiss();}).setNegativeButton("取消",null).show();}
-    private void readNoteNavigation(Intent intent){if(intent==null)return;if(intent.getBooleanExtra(NativeNavigation.OPEN_SETTINGS,false)){nativeSettingsRequested=true;navigationRequested=true;}intent.removeExtra(NativeNavigation.OPEN_SETTINGS);String requested=NativeModuleCatalog.normalize(intent.getStringExtra(NativeNavigation.OPEN_TAB));intent.removeExtra(NativeNavigation.OPEN_TAB);if("todo".equals(requested)||"notes".equals(requested)){tab="todo".equals(requested)?"todo":noteComposeCategory;requestedNoteSourceId="";navigationRequested=true;}String todoDate=intent.getStringExtra("open_todo_date");if(validDate(todoDate)){date=todoDate;tab="todo";todoPanel="daily";requestedNoteSourceId="";navigationRequested=true;return;}String chosenDate=intent.getStringExtra("open_note_date"),category=intent.getStringExtra("open_note_category");if(validDate(chosenDate)&&("life".equals(category)||"work".equals(category))){date=chosenDate;tab=category;noteComposeCategory=category;selectedNoteLabel="";requestedNoteSourceId=intent.getStringExtra("open_note_source_id");if(requestedNoteSourceId==null)requestedNoteSourceId="";navigationRequested=true;}}
+    private void readNoteNavigation(Intent intent) {
+        if (intent == null) return;
+        if (intent.getBooleanExtra(NativeNavigation.OPEN_SETTINGS, false)) {
+            nativeSettingsRequested = true; navigationRequested = true;
+        }
+        intent.removeExtra(NativeNavigation.OPEN_SETTINGS);
+        String requested = NativeModuleCatalog.normalize(intent.getStringExtra(NativeNavigation.OPEN_TAB));
+        intent.removeExtra(NativeNavigation.OPEN_TAB);
+        if ("todo".equals(requested) || "notes".equals(requested)) {
+            tab = "todo".equals(requested) ? "todo" : noteComposeCategory;
+            requestedNoteSourceId = ""; navigationRequested = true;
+        }
+        String todoDate = intent.getStringExtra("open_todo_date");
+        if (validDate(todoDate)) {
+            date = todoDate; tab = "todo"; todoPanel = "daily"; requestedNoteSourceId = "";
+            navigationRequested = true;
+            return;
+        }
+        String chosenDate = intent.getStringExtra("open_note_date");
+        String category = intent.getStringExtra("open_note_category");
+        if (validDate(chosenDate) && ("life".equals(category) || "work".equals(category))) {
+            date = chosenDate; tab = category; noteComposeCategory = category; selectedNoteLabel = "";
+            requestedNoteSourceId = intent.getStringExtra("open_note_source_id");
+            if (requestedNoteSourceId == null) requestedNoteSourceId = "";
+            if (nativeNotes != null) nativeNotes.showTodayIfBrowsing();
+            navigationRequested = true;
+        }
+    }
     private boolean hasLabelDraft(String key){return latestDrafts.containsKey(key)||runtime.repository.containsDraft(key);}
     private JSONArray labelDraft(String key) throws Exception {
         if(!hasLabelDraft(key))return null;
