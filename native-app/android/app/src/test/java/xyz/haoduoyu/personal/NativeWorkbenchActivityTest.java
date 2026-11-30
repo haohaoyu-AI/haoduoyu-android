@@ -169,6 +169,10 @@ public final class NativeWorkbenchActivityTest {
         System.err.println("[native-startup] scheduler framework bootstrap complete hostElapsedMs=" + (hostMillis() - started));
     }
 
+    void assertNoWebsiteRequests() {
+        assertTrue("Local rendering must not send a website request: " + attemptedMethods, attemptedMethods.isEmpty());
+    }
+
     @After public void stopWorkersAndRestoreEnvironment() throws Exception {
         try {
             if (controller != null) destroy(null);
@@ -2253,7 +2257,7 @@ public final class NativeWorkbenchActivityTest {
     private NativeWorkbenchActivity launch(Bundle state) {
         return launch(state,null);
     }
-    private NativeWorkbenchActivity launch(Bundle state,Intent intent) {
+    NativeWorkbenchActivity launch(Bundle state,Intent intent) {
         long started = hostMillis();
         System.err.println("[native-startup] launch begin hostUptimeMs=" + started);
         controller = intent==null?Robolectric.buildActivity(NativeWorkbenchActivity.class):Robolectric.buildActivity(NativeWorkbenchActivity.class,intent);
@@ -2272,7 +2276,7 @@ public final class NativeWorkbenchActivityTest {
         controller.stop().destroy(); controller = null;
         assertTrue(field(activity, "startupAndLogin", ExecutorService.class).awaitTermination(5, TimeUnit.SECONDS));
     }
-    private static OfflineRuntime ready(NativeWorkbenchActivity activity) throws Exception {
+    static OfflineRuntime ready(NativeWorkbenchActivity activity) throws Exception {
         long started = hostMillis();
         System.err.println("[native-startup] ready begin hostUptimeMs=" + started);
         try {

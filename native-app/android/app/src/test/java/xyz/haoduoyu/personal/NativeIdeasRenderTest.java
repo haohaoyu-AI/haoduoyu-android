@@ -1,6 +1,7 @@
 package xyz.haoduoyu.personal;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
@@ -16,10 +17,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
-import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowAlertDialog;
@@ -27,15 +26,12 @@ import org.robolectric.shadows.ShadowAlertDialog;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
-import xyz.haoduoyu.personal.offline.ApiClient;
 import xyz.haoduoyu.personal.offline.IdeaPool;
 import xyz.haoduoyu.personal.offline.OfflineRuntime;
 
@@ -46,20 +42,12 @@ import static org.junit.Assert.*;
 @Config(sdk = 35, qualifiers = "w360dp-h800dp-port-mdpi")
 public final class NativeIdeasRenderTest {
     @Test public void rendersLocalIdeasAndConversionDialogWithoutWebsiteRequests() throws Exception {
-        Field factory = field(OfflineRuntime.class, "transportFactory");
-        Field singleton = field(OfflineRuntime.class, "instance");
-        Object previous = singleton.get(null), defaultTransport = factory.get(null);
-        singleton.set(null, null);
-        factory.set(null, (Supplier<ApiClient.Transport>) () -> (method, path, body) -> {
-            throw new AssertionError("Unexpected network request in local render: " + path);
-        });
-        try (ActivityController<NativeWorkbenchActivity> controller = Robolectric
-                .buildActivity(NativeWorkbenchActivity.class).setup()) {
-            NativeWorkbenchActivity activity = controller.get();
+        NativeWorkbenchActivityTest workbench = new NativeWorkbenchActivityTest();
+        workbench.isolateLocalRuntime();
+        try {
+            NativeWorkbenchActivity activity = workbench.launch(null, null);
+            OfflineRuntime runtime = NativeWorkbenchActivityTest.ready(activity);
             View root = ((ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
-            Field runtimeField = field(NativeWorkbenchActivity.class, "runtime");
-            await(() -> button(root, "碎碎念") != null && button(root, "碎碎念").isEnabled());
-            OfflineRuntime runtime = (OfflineRuntime) runtimeField.get(activity);
             String today = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
             runtime.local.submit(() -> {
                 String current = note(runtime, today, "想法：做一个周末选题索引\n优先级：⭐⭐⭐\n给每条素材记下来源和下一步，周末只需从索引里挑出三条。");
@@ -70,7 +58,12 @@ public final class NativeIdeasRenderTest {
             }).get(5, TimeUnit.SECONDS);
             runtime.changed();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertTrue(button(root, "碎碎念").performClick());
+            activity.onNewIntent(new Intent(activity, NativeWorkbenchActivity.class)
+                    .putExtra(NativeNavigation.OPEN_TAB, "notes"));
+            await(() -> {
+                View choice = root.findViewWithTag("notes-view:ideas");
+                return choice != null && choice.isShown() && choice.isEnabled();
+            });
             View tab = root.findViewWithTag("notes-view:ideas");
             assertNotNull(tab);
             assertTrue(tab.performClick());
@@ -83,7 +76,10 @@ public final class NativeIdeasRenderTest {
                     .setInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime(),
                             Insets.NONE).build());
             write(root, "native-ideas-360x800.png", 360, 800, View.MeasureSpec.EXACTLY);
-            assertTrue(button(ideas, "转成待办").performClick());
+            TextView ideaTitle = text(ideas, IdeaPool.title("想法：留一页读书摘录"));
+            assertNotNull("The unconverted idea has a native card", ideaTitle);
+            View card = (View) ideaTitle.getParent();
+            assertTrue(button(card, "转成待办").performClick());
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());
@@ -102,13 +98,21 @@ public final class NativeIdeasRenderTest {
             assertTrue(todayChoice.isChecked());
             assertTrue(dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
             await(() -> !dialog.isShowing());
-            assertEquals(2, runtime.repository.snapshot().getJSONArray("operations").length() - 3);
-            assertNotNull(button(ideas, "已转待办\n2"));
+            JSONObject state = runtime.repository.snapshot();
+            assertEquals(5, state.getJSONArray("operations").length());
+            IdeaPool.Item converted = new IdeaPool(runtime.repository).localItems(state).stream()
+                    .filter(item -> item.text.startsWith("想法：留一页读书摘录")).findFirst().get();
+            assertEquals("todo", converted.status);
+            assertEquals(1, converted.todos.size());
+            assertEquals("自拟待办 · 标注来源", converted.todos.get(0).getString("text"));
+            assertEquals(today, converted.todos.get(0).getString("date"));
+            assertNotNull(button(ideas, "进行中\n2"));
+            assertNotNull(button(ideas, "已落地\n1"));
+            assertNotNull(button(ideas, "不做了\n0"));
+            await(() -> containsText(ideas, "自拟待办 · 标注来源"));
+            workbench.assertNoWebsiteRequests();
         } finally {
-            OfflineRuntime current = (OfflineRuntime) singleton.get(null);
-            if (current != null) current.local.shutdownNow();
-            singleton.set(null, previous);
-            factory.set(null, defaultTransport);
+            workbench.stopWorkersAndRestoreEnvironment();
         }
     }
 
@@ -141,10 +145,26 @@ public final class NativeIdeasRenderTest {
         return null;
     }
 
-    private static Field field(Class<?> type, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field;
+    private static TextView text(View view, String value) {
+        if (view instanceof TextView && value.contentEquals(((TextView) view).getText())) return (TextView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = text(group.getChildAt(i), value);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsText(View view, String value) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().contains(value)) return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (containsText(group.getChildAt(i), value)) return true;
+        }
+        return false;
     }
 
     private static void await(BooleanSupplier ready) throws Exception {
