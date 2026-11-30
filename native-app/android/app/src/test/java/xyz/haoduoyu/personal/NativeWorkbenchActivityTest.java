@@ -344,7 +344,7 @@ public final class NativeWorkbenchActivityTest {
         field(activity,"composer",EditText.class).setText("Independent daily draft");String daily=field(activity,"slot",String.class);
         NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("Work note survives reader navigation");String work=notes.activeDraftSlot();
         button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
-        assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).getChildAt(1).isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
+        assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).findViewWithTag("notes").isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel restoredNotes=notes(restored);
         await("Work note not restored",()->restoredNotes.hasOpenEditor());assertEquals("work",field(restored,"tab",String.class));assertEquals(work,restoredNotes.activeDraftSlot());assertEquals("Work note survives reader navigation",restoredNotes.editor.getText().toString());
         button(restored,"每日待办").performClick();assertEquals("Independent daily draft",field(restored,"composer",EditText.class).getText().toString());
