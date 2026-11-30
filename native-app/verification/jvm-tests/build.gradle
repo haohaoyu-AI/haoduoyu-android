@@ -96,6 +96,9 @@ public final class BuildConfig {
 }
 
 def coreDomainClasses = [
+    'xyz.haoduoyu.personal.offline.IdeaPoolTest',
+    'xyz.haoduoyu.personal.offline.FutureTodoScheduleTest',
+    'xyz.haoduoyu.personal.offline.FutureTodoTimesTest',
     'xyz.haoduoyu.personal.SpeechDraftTest',
     'xyz.haoduoyu.personal.TodoRemarkPresentationTest',
     'xyz.haoduoyu.personal.offline.NativeNoteLabelsReadTest',
@@ -109,6 +112,7 @@ def coreDomainClasses = [
     'xyz.haoduoyu.personal.UrlPolicyTest'
 ]
 def additionalDomainClasses = [
+    'xyz.haoduoyu.personal.offline.FutureCoreTest',
     'xyz.haoduoyu.personal.UnifiedBridgePolicyTest',
     'xyz.haoduoyu.personal.offline.LegacyArchiveTest',
     'xyz.haoduoyu.personal.offline.LegacyMigrationCoordinatorTest',
@@ -135,10 +139,10 @@ def sqliteClasses = [
 ]
 def legacyOwnerClasses = ['xyz.haoduoyu.personal.offline.LegacyRecoveryOwnerTest']
 def selectedClasses = coreDomainClasses + additionalDomainClasses + sqliteClasses + legacyOwnerClasses
-def nativeUiClasses = ['xyz.haoduoyu.personal.NativeWorkbenchActivityTest','xyz.haoduoyu.personal.NativeModuleCatalogTest','xyz.haoduoyu.personal.NativePageShellTest','xyz.haoduoyu.personal.NativeSettingsSheetTest']
+def nativeUiClasses = ['xyz.haoduoyu.personal.NativeDiaryTitleActivityTest','xyz.haoduoyu.personal.NativeIdeasRenderTest','xyz.haoduoyu.personal.NativeWorkbenchActivityTest','xyz.haoduoyu.personal.NativeModuleCatalogTest','xyz.haoduoyu.personal.NativePageShellTest','xyz.haoduoyu.personal.NativeSettingsSheetTest']
 def nativeMemoClasses = ['xyz.haoduoyu.personal.offline.NativeMemoRepositoryTest', 'xyz.haoduoyu.personal.memos.NativeMemoEditorTest']
 def nativeMemoUiClasses = ['xyz.haoduoyu.personal.NativeMemosActivityTest']
-def moduleClasses = ['ModuleBackupExportActivityTest','ModuleBackupExportRenderTest','ModuleBackupCapacityTest','SelectedModuleBackupTest','ModuleBackupSelectionTest','RecoveredModulesCatalogTest','RecoveredModulesActivityTest','RecoveredModulesRenderTest','ModuleBackupSnapshotTest','ContentReviewLocalStoreTest','NativeContentReviewRenderTest','NativeContentReviewActivityTest','DiagnosisReaderTest','LocalDiagnosisStoreTest','NativeAiDiagnosisActivityTest','AiDailyPresentationTest','LocalAiReportsStoreTest','NativeAiDailyActivityTest','LocalRemindersStoreTest','NativeRemindersActivityTest','ReminderPresentationTest','AIReportsReaderTest','ModuleCacheTest','ModuleRuntimeTest','NativeReadActivityTest','ReminderNotificationsTest','RemindersReaderTest','RemindersActivityTest','ReportsActivityTest','ReviewActivityTest','ReviewMetricsTest','ReviewReaderTest','TodoMonthReaderTest','TodoMonthActivityTest','LocalTodoMonthReaderTest','LocalTodoMonthSqliteTest','LocalTodoMonthActivityTest','AuditReaderTest','AuditActivityTest','PublicationCsvTest','PublicationExportActivityTest','NativeBackupInspectorActivityTest','RecoveredTextActivityTest','IndependentBackupsActivityTest'].collect { 'xyz.haoduoyu.personal.modules.' + it }
+def moduleClasses = ['ModuleBackupExportActivityTest','ModuleBackupExportRenderTest','ModuleBackupCapacityTest','SelectedModuleBackupTest','ModuleBackupSelectionTest','RecoveredModulesCatalogTest','RecoveredModulesActivityTest','RecoveredModulesRenderTest','ModuleBackupSnapshotTest','ContentReviewLocalStoreTest','NativeReviewParityTest','NativeContentReviewRenderTest','NativeContentReviewActivityTest','DiagnosisReaderTest','LocalDiagnosisStoreTest','NativeAiDiagnosisActivityTest','AiDailyPresentationTest','LocalAiReportsStoreTest','NativeAiDailyActivityTest','LocalRemindersStoreTest','NativeRemindersActivityTest','ReminderPresentationTest','AIReportsReaderTest','ModuleCacheTest','ModuleRuntimeTest','NativeReadActivityTest','ReminderNotificationsTest','RemindersReaderTest','RemindersActivityTest','ReportsActivityTest','ReviewActivityTest','ReviewMetricsTest','ReviewReaderTest','TodoMonthReaderTest','TodoMonthActivityTest','LocalTodoMonthReaderTest','LocalTodoMonthSqliteTest','LocalTodoMonthActivityTest','AuditReaderTest','AuditActivityTest','PublicationCsvTest','PublicationExportActivityTest','NativeBackupInspectorActivityTest','RecoveredTextActivityTest','IndependentBackupsActivityTest'].collect { 'xyz.haoduoyu.personal.modules.' + it }
 
 def preview3Classes = (['TodoRemarksTest','LocalFeatureRepositoryTest','FutureCoreTest','NoteLabelsCoreTest','NoteLabelsProtocolTest','LabelRepositoryTest','LabelSyncEngineTest','TodoFeaturesTest'].collect { 'xyz.haoduoyu.personal.offline.'+it }) + (['NoteLabelsActivityTest','NotesHistoryReaderTest','NotesHistoryActivityTest','LocalNotesHistoryUiTest','TodoFeaturesActivityTest'].collect { 'xyz.haoduoyu.personal.modules.'+it })
 
