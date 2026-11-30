@@ -809,6 +809,14 @@ public final class NativeWorkbenchActivity extends Activity {
         if(activeLabelRefresh!=null)activeLabelRefresh.run();
     }
 
+    private boolean futureScheduleReadPaused() {
+        try {
+            return Long.parseLong(runtime.repository.uiState("server_retry_until", "0")) > System.currentTimeMillis();
+        } catch (NumberFormatException noRetryTime) {
+            return false;
+        }
+    }
+
     private void refreshFutureDetails(boolean explicit) {
         if (runtime == null || refreshingFutureDetails || displayedState == null) return;
         String missing = FutureTodoSchedule.missingDetails(displayedState);
@@ -817,13 +825,10 @@ public final class NativeWorkbenchActivity extends Activity {
             if (explicit) runtime.requestWebsiteRead();
             return;
         }
-        String retry = runtime.repository.uiState("server_retry_until", "0");
-        try {
-            if (Long.parseLong(retry) > System.currentTimeMillis()) {
-                if (explicit) error("服务端要求稍后重试，原排期已保留");
-                return;
-            }
-        } catch (NumberFormatException ignored) { }
+        if (futureScheduleReadPaused()) {
+            if (explicit) error("服务端要求稍后重试，原排期已保留");
+            return;
+        }
         attemptedFutureDetails = missing;
         refreshingFutureDetails = true;
         if (futurePanel()) {
@@ -1086,22 +1091,21 @@ public final class NativeWorkbenchActivity extends Activity {
         if (confirmed) dialog.setOnShowListener(ignored -> {
             Button refreshSchedule = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             refreshSchedule.setOnClickListener(view -> {
+                if (futureScheduleReadPaused()) {
+                    error("服务端要求稍后重试，原排期已保留");
+                    return;
+                }
                 refreshSchedule.setEnabled(false);
-                startupAndLogin.execute(() -> {
-                    try {
-                        JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.refresh(runtime.repository, runtime.api, key);
-                        main.post(() -> {
-                            if (!alive) return;
-                            if (dialog.isShowing()) { dialog.setMessage(futureScheduleDetail(detail)); refreshSchedule.setEnabled(true); }
-                            render();
-                        });
-                    } catch (Exception failure) {
-                        main.post(() -> {
-                            if (!alive || !dialog.isShowing()) return;
-                            dialog.setMessage(futureScheduleDetail(cached) + "\n\n" + safeMessage(failure));
-                            refreshSchedule.setEnabled(true);
-                        });
-                    }
+                runtime.runOwnedNetworkTask(client -> FutureTodoSchedule.refresh(runtime.repository, client, key), () -> {
+                    if (!alive || !dialog.isShowing()) return;
+                    dialog.setMessage(futureScheduleDetail(FutureTodoSchedule.cached(runtime.repository.snapshot(), key)));
+                    refreshSchedule.setEnabled(true);
+                    render();
+                }, failure -> {
+                    if (!alive || !dialog.isShowing()) return;
+                    dialog.setMessage(futureScheduleDetail(FutureTodoSchedule.cached(runtime.repository.snapshot(), key))
+                            + "\n\n" + safeMessage(failure));
+                    refreshSchedule.setEnabled(true);
                 });
             });
         });
