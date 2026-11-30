@@ -1,6 +1,9 @@
 package xyz.haoduoyu.personal;
 
 import android.app.AlertDialog;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.AudioRecord;
 import android.app.Application;
 import android.app.DatePickerDialog;
 import android.app.job.JobInfo;
@@ -41,6 +44,9 @@ import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.SQLiteMode;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowAudioRecord;
+import org.robolectric.shadows.ShadowToast;
 
 import java.io.IOException;
 import java.io.File;
@@ -56,6 +62,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -331,6 +340,179 @@ public final class NativeWorkbenchActivityTest {
         assertTrue(records.getMeasuredHeight()>=48);assertTrue(navigation.getBottom()<=root.getMeasuredHeight());
         View row=recordAdapter(records).getView(0,null,records);measureRow(row,records.getMeasuredWidth());assertTouchTarget(findAction(row,"标记完成"));assertTouchTarget(findAction(row,"记录操作"));
         assertNoHorizontalOverflow(root);button(activity,"碎碎念").performClick();measureWorkbench(activity,320,740);assertNoHorizontalOverflow(root);assertEquals(0,webViews(root));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35, qualifiers="w320dp-h740dp-port-mdpi")
+    public void voicePermissionDenialKeepsNarrowDailyComposerUsable() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成键盘草稿");
+        Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
+        measureWorkbench(activity, 320, 740);
+        Button microphone = field(activity, "todoVoice", Button.class);
+        assertEquals(View.VISIBLE, microphone.getVisibility());
+        assertTouchTarget(microphone);
+        assertTouchTarget(field(activity, "previousDay", Button.class));
+        assertTouchTarget(field(activity, "nextDay", Button.class));
+        assertNoHorizontalOverflow((ViewGroup) microphone.getParent());
+        assertTrue(editor.getMeasuredWidth() >= 150);
+
+        microphone.performClick();
+        ShadowActivity.PermissionsRequest request = Shadows.shadowOf(activity).getLastRequestedPermission();
+        assertNotNull(request);
+        assertEquals(NativeVoiceInput.PERMISSION, request.requestCode);
+        assertArrayEquals(new String[]{Manifest.permission.RECORD_AUDIO}, request.requestedPermissions);
+        activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
+                new int[]{PackageManager.PERMISSION_DENIED});
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("未获得麦克风权限，可以继续打字", ShadowToast.getTextOfLatestToast());
+        assertFalse(field(activity, "voiceInput", NativeVoiceInput.class).isOpen());
+        assertTrue(editor.isEnabled());
+        editor.append("继续");
+        assertEquals("合成键盘草稿继续", editor.getText().toString());
+    }
+
+    @Test public void voiceCancelWhileRecordingStopsMicrophoneWithoutTranscribing() throws Exception {
+        assertVoiceCaptureDiscarded(false);
+    }
+
+    @Test public void voiceBackgroundWhileRecordingStopsMicrophoneWithoutTranscribing() throws Exception {
+        assertVoiceCaptureDiscarded(true);
+    }
+
+    private void assertVoiceCaptureDiscarded(boolean background) throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成保留草稿");
+        List<byte[]> sent = new CopyOnWriteArrayList<>();
+        NativeVoiceInput voice = installSyntheticTranscriber(activity, (wav, cancelled) -> {
+            sent.add(wav);
+            return "合成识别";
+        });
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch finishRead = new CountDownLatch(1);
+        AtomicReference<AudioRecord> recorder = new AtomicReference<>();
+        AtomicReference<Thread> captureThread = new AtomicReference<>();
+        ShadowAudioRecord.setSourceProvider(input -> new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] samples, int offset, int length, boolean blocking) {
+                recorder.set(input);
+                captureThread.set(Thread.currentThread());
+                reading.countDown();
+                try {
+                    if (!finishRead.await(10, TimeUnit.SECONDS)) return AudioRecord.ERROR;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return AudioRecord.ERROR;
+                }
+                samples[offset] = 17;
+                return 1;
+            }
+        });
+        boolean paused = false;
+        try {
+            AlertDialog dialog = startSyntheticRecording(activity);
+            assertTrue("The capture worker reached the microphone", reading.await(5, TimeUnit.SECONDS));
+            assertEquals(AudioRecord.RECORDSTATE_RECORDING, recorder.get().getRecordingState());
+            if (background) {
+                controller.pause();
+                paused = true;
+            } else {
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing());
+            assertFalse(voice.isOpen());
+            assertEquals(AudioRecord.RECORDSTATE_STOPPED, recorder.get().getRecordingState());
+            finishRead.countDown();
+            captureThread.get().join(5000);
+            assertFalse("Capture worker must exit", captureThread.get().isAlive());
+            assertEquals(AudioRecord.STATE_UNINITIALIZED, recorder.get().getState());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(sent.isEmpty());
+            assertEquals("合成保留草稿", editor.getText().toString());
+        } finally {
+            finishRead.countDown();
+            voice.dismiss();
+            ShadowAudioRecord.clearSource();
+            if (paused) controller.resume();
+        }
+    }
+
+    @Test public void voiceAt55SecondsWaitsForManualSendAndPreservesChangedEditor() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("原始合成草稿");
+        editor.setSelection(2);
+        List<byte[]> sent = new CopyOnWriteArrayList<>();
+        CountDownLatch returnTranscript = new CountDownLatch(1);
+        String transcript = "合成识别结果";
+        NativeVoiceInput voice = installSyntheticTranscriber(activity, (wav, cancelled) -> {
+            sent.add(wav);
+            if (!returnTranscript.await(10, TimeUnit.SECONDS)) throw new IOException("Timed out waiting for draft edit");
+            return transcript;
+        });
+        AtomicInteger supplied = new AtomicInteger();
+        ShadowAudioRecord.setSource(new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] samples, int offset, int length, boolean blocking) {
+                java.util.Arrays.fill(samples, offset, offset + length, (short) 17);
+                supplied.addAndGet(length);
+                return length;
+            }
+        });
+        try {
+            AlertDialog dialog = startSyntheticRecording(activity);
+            Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            await("Full recording should wait for manual recognition", () -> "识别".contentEquals(action.getText()));
+            int expectedSamples = 55 * 16000;
+            assertEquals(expectedSamples, supplied.get());
+            assertTrue(sent.isEmpty());
+            assertEquals("原始合成草稿", editor.getText().toString());
+            action.performClick();
+            await("One explicit recognition request", () -> sent.size() == 1);
+            byte[] wav = sent.get(0);
+            assertEquals(44 + expectedSamples * 2, wav.length);
+            java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            assertEquals(16000, header.getInt(24));
+            assertEquals(expectedSamples * 2, header.getInt(40));
+            editor.setText("用户改写的合成草稿");
+            returnTranscript.countDown();
+            await("Changed editor should offer copy", () -> "复制文字".contentEquals(action.getText()));
+            assertEquals("用户改写的合成草稿", editor.getText().toString());
+            action.performClick();
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            assertEquals(transcript, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals("用户改写的合成草稿", editor.getText().toString());
+            assertEquals(1, sent.size());
+        } finally {
+            returnTranscript.countDown();
+            voice.dismiss();
+            ShadowAudioRecord.clearSource();
+        }
+    }
+
+    private static NativeVoiceInput installSyntheticTranscriber(NativeWorkbenchActivity activity,
+            NativeVoiceInput.Transcriber transcriber) throws ReflectiveOperationException {
+        NativeVoiceInput voice = new NativeVoiceInput(activity, transcriber);
+        Field owner = NativeWorkbenchActivity.class.getDeclaredField("voiceInput");
+        owner.setAccessible(true);
+        owner.set(activity, voice);
+        Shadows.shadowOf(activity.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO);
+        return voice;
+    }
+
+    private static AlertDialog startSyntheticRecording(NativeWorkbenchActivity activity) throws Exception {
+        field(activity, "todoVoice", Button.class).performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        Button start = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        assertEquals("开始录音", start.getText().toString());
+        start.performClick();
+        return dialog;
     }
 
     @Test public void dailyDateStepsKeepSeparateDraftsAndDoNotShowInFuture() throws Exception {

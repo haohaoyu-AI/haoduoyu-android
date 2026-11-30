@@ -19,12 +19,24 @@ import xyz.haoduoyu.personal.offline.AndroidApiTransport;
 
 /** One foreground recording. Audio stays in memory and is sent only on an explicit tap. */
 final class NativeVoiceInput {
+    interface Transcriber {
+        String transcribe(byte[] wav, BooleanSupplier cancelled) throws Exception;
+    }
+
     static final int PERMISSION = 4071;
     private final Activity activity;
+    private final Transcriber transcriber;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Session current;
 
-    NativeVoiceInput(Activity activity) { this.activity = activity; }
+    NativeVoiceInput(Activity activity) {
+        this(activity, (wav, cancelled) -> new AndroidApiTransport().transcribeSpeech(wav, cancelled));
+    }
+
+    NativeVoiceInput(Activity activity, Transcriber transcriber) {
+        this.activity = activity;
+        this.transcriber = transcriber;
+    }
 
     void open(EditText editor, boolean todo, BooleanSupplier sameEditor) {
         if (current != null || !sameEditor.getAsBoolean()) return;
@@ -148,7 +160,7 @@ final class NativeVoiceInput {
             dialog.setMessage("正在识别…");
             new Thread(() -> {
                 try {
-                    String value = new AndroidApiTransport().transcribeSpeech(wav, () -> closed);
+                    String value = transcriber.transcribe(wav, () -> closed);
                     ui.post(() -> { if (!closed) insert(value); });
                 } catch (Exception failure) {
                     ui.post(() -> {
