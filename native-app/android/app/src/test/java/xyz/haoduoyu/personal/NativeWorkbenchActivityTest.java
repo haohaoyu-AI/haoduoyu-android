@@ -1920,6 +1920,36 @@ public final class NativeWorkbenchActivityTest {
         assertEquals(View.VISIBLE,field(activity,"dateButton",Button.class).getVisibility());
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
+    public void releasedSwipesOfferUndoForCompletionPostponeAndDelete() throws Exception {
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
+        String key=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","手势撤销样本"));
+        runtime.changed();WorkbenchList list=field(activity,"list",WorkbenchList.class);
+        await("Swipe fixture missing",()->list.records.getCount()==1);
+        for(int offset:new int[]{150,-150,-275}){
+            measureWorkbench(activity,360,800);
+            View row=list.findViewHolderForAdapterPosition(1).itemView;
+            long down=android.os.SystemClock.uptimeMillis();
+            float x=offset>0?30:320,y=(row.getTop()+row.getBottom())/2f;
+            dispatchSwipeEvent(list,down,0,android.view.MotionEvent.ACTION_DOWN,x,y);
+            dispatchSwipeEvent(list,down,25,android.view.MotionEvent.ACTION_MOVE,x+Math.signum(offset)*40,y);
+            dispatchSwipeEvent(list,down,70,android.view.MotionEvent.ACTION_MOVE,x+offset,y);
+            dispatchSwipeEvent(list,down,90,android.view.MotionEvent.ACTION_UP,x+offset,y);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(400,TimeUnit.MILLISECONDS);
+            String expected=offset>0?"已完成":offset<-234?"即将移到回收站":"即将推迟一天";
+            await("Release should offer "+expected,()->{
+                TextView message=activity.findViewById(com.google.android.material.R.id.snackbar_text);
+                return message!=null && expected.contentEquals(message.getText());
+            });
+            Button undo=activity.findViewById(com.google.android.material.R.id.snackbar_action);
+            assertEquals("撤销",undo.getText().toString());undo.performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(400,TimeUnit.MILLISECONDS);
+            drain(runtime);
+            JSONObject kept=runtime.repository.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local");
+            assertFalse(deleted(kept));assertFalse(kept.optBoolean("completed"));assertEquals(beijingToday(),kept.getString("date"));
+            await("Undo should leave the task in the list",()->list.records.getCount()==1);
+        }
+    }
     @Test public void swipeThresholdsReserveShortLeftForPostponeAndLongLeftForDelete() {
         assertEquals(WorkbenchList.Action.NONE,WorkbenchList.gesture(-89,360));
         assertEquals(WorkbenchList.Action.COMPLETE,WorkbenchList.gesture(90,360));

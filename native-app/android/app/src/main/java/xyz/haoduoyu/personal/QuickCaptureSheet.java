@@ -88,7 +88,8 @@ final class QuickCaptureSheet {
             choice.setText(name);
             choice.setMinimumHeight(WorkbenchTheme.dp(activity,48));
             choice.setChecked(restored != null && restored.getBoolean("quick_label:" + name));
-            labels.addView(choice);
+            LinearLayout.LayoutParams chipLayout=new LinearLayout.LayoutParams(-2,-2);
+            chipLayout.setMarginEnd(WorkbenchTheme.dp(activity,8));labels.addView(choice,chipLayout);
         }
         strip.setVisibility(notes ? View.VISIBLE : View.GONE);
         types.addOnButtonCheckedListener((group,id,checked)->strip.setVisibility(note.isChecked()?View.VISIBLE:View.GONE));
