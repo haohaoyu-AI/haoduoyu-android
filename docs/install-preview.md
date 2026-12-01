@@ -6,8 +6,8 @@
 
 ## 下载和安装
 
-1. 用有仓库访问权限的 GitHub 账号打开 [PR #3](https://github.com/haohaoyu-AI/haoduoyu-android/pull/3)。点说明里的体验 APK 链接，或进入绿色的 Android CI 运行，在页面底部点 **cloud-preview**。下载的是 ZIP 压缩包。
-2. 在 OPPO 的「文件管理」里打开下载目录，解压 ZIP，再点里面的 **app-cloudPreview.apk**。
+1. 用有仓库权限的 GitHub 账号打开[体验版固定下载页](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.0.0-preview)，在 **Assets（附件）** 下点 **haoduoyu-android-5.0.0-preview.apk**。手机安装只需这个文件。同页的 `SHA256SUMS.txt` 用于核对文件完整性。
+2. 在 OPPO 的「文件管理」里打开下载目录，点刚下载的 APK。
 3. 若手机提示当前来源不能安装，点提示里的「设置」，给刚才打开 APK 的「文件管理」开启「允许来自此来源的应用」，返回再点「安装」。如果从浏览器直接打开，授权对象就是该浏览器。不同 ColorOS 的菜单名称略有差别，也可以在手机设置里搜索「安装未知应用」或「外部来源应用」。
 4. 看到名称「好多鱼原生·体验版」后完成安装。安装完成可回到同一设置，关闭刚才开启的来源权限。
 
