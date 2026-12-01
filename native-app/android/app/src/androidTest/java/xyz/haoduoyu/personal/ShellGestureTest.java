@@ -3,7 +3,7 @@ package xyz.haoduoyu.personal;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.SystemClock;
-import android.view.MotionEvent;
+import android.os.ParcelFileDescriptor;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
@@ -55,14 +55,13 @@ public class ShellGestureTest {
         int[] origin = new int[2];
         device.runOnMainSync(() -> web.getLocationOnScreen(origin));
         float x = (float)point.getDouble(0) + origin[0], y = (float)point.getDouble(1) + origin[1];
-        long start = SystemClock.uptimeMillis();
-        for (int i = 0; i <= 8; i++) {
-            int action = i == 0 ? MotionEvent.ACTION_DOWN : i == 8 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
-            MotionEvent motion = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y + distance*i/8, 0);
-            motion.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            device.sendPointerSync(motion);
-            motion.recycle();
-            SystemClock.sleep(18);
+        String coordinates = Math.round(x) + " " + Math.round(y);
+        String command = distance == 0 ? "input tap " + coordinates
+                : "input swipe " + coordinates + " " + Math.round(x) + " " + Math.round(y + distance) + " 240";
+        // Generate event timing on the device. Host-synchronized MOVE calls can turn a tap into a long press.
+        try (ParcelFileDescriptor.AutoCloseInputStream output = new ParcelFileDescriptor.AutoCloseInputStream(
+                device.getUiAutomation().executeShellCommand(command))) {
+            while (output.read() != -1) { /* Wait for the input command to finish. */ }
         }
         SystemClock.sleep(550);
     }
