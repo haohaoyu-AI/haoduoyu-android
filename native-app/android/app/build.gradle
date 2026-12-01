@@ -9,6 +9,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 31001
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         versionName '3.1.0-shell-preview.1'
     }
     buildFeatures { buildConfig true }
@@ -34,6 +35,8 @@ android {
     }
 }
 dependencies {
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.robolectric:robolectric:4.14.1'

@@ -1,0 +1,20 @@
+<!DOCTYPE html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;background:#eee7e2;color:#422e24;font:18px sans-serif}header,main,nav{padding:20px}
+header{background:#fff8f2}article{padding:20px;background:#fffaf5;border-radius:16px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;background:#fff8f2}
+button{font:inherit;padding:12px;border:0;border-radius:12px;color:inherit}button.active{background:#a44e38;color:white}
+</style><div class="shell"><header>好多鱼工作台 · 合成演示</header>
+<main id="main"><h2>待办</h2><article><label><input type="checkbox"> 整理今日记录</label></article><p id="result"></p></main>
+<nav class="mobile-nav"><button data-nav="todos" class="active">待办</button><button data-nav="notes">碎碎念</button></nav></div>
+<script>
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-nav]');
+  if (!target) return;
+  history.pushState({}, '', '?page=' + target.dataset.nav);
+  document.querySelector('h2').textContent = target.textContent;
+  document.querySelector('.active').classList.remove('active');
+  target.classList.add('active');
+});
+window.addEventListener('popstate', () => document.querySelector('#result').textContent = '已刷新');
+</script></html>
