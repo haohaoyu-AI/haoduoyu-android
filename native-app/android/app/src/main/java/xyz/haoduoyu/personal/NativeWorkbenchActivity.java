@@ -1556,11 +1556,12 @@ public final class NativeWorkbenchActivity extends Activity {
         boolean connected=connectivity!=null && connectivity.getActiveNetwork()!=null;
         int pending = operations == null ? 0 : operations.length();
         syncDetailText = status.getText().toString();
-        String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
-                !connected ? "离线" : pending > 0 ? "等待同步" : code.startsWith("synced") ? "已同步" : "本机记录";
-        String pendingText = pending == 0 ? "" : " · " + pending + " 项待处理";
         JSONObject workspace = runtime.repository.workspace();
-        String paused = workspace.has("paused_at") && !workspace.optBoolean("upload_consented") ? " · 上传已暂停" : "";
+        boolean uploadAllowed = workspace.optBoolean("upload_consented");
+        String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
+                !connected ? "离线" : !uploadAllowed ? "本机已保存" : pending > 0 ? "等待同步" : code.startsWith("synced") ? "已同步" : "本机记录";
+        String pendingText = pending == 0 ? "" : " · " + pending + " 项待处理";
+        String paused = workspace.has("paused_at") && !uploadAllowed ? " · 上传已暂停" : "";
         status.setText(summary + paused + pendingText + (visible && !conflict && !reading ? " · 从网页版读取数据" : ""));
         status.setContentDescription(status.getText());
         if(conflict)status.setOnClickListener(v->showConflicts());
