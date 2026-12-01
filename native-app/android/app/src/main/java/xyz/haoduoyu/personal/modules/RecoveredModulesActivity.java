@@ -126,7 +126,7 @@ public final class RecoveredModulesActivity extends Activity {
     private ArrayAdapter<String> adapter(List<String> values){return new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,values);}
     private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);v.setSaveEnabled(false);return v;}
     private LinearLayout row(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setSaveEnabled(false);return v;}
-    private TextView text(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(WorkbenchTheme.INK);v.setSaveEnabled(false);return v;}
+    private TextView text(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(WorkbenchTheme.color(v.getContext(),WorkbenchTheme.INK));v.setSaveEnabled(false);return v;}
     private Button button(String value,Runnable action){Button v=new Button(this);v.setText(value);WorkbenchTheme.button(v);v.setSaveEnabled(false);v.setOnClickListener(view->action.run());return v;}
     private int dp(int size){return WorkbenchTheme.dp(this,size);}
 }

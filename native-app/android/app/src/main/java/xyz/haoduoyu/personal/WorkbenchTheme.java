@@ -21,7 +21,7 @@ public final class WorkbenchTheme {
     private WorkbenchTheme(){}
     public static int dp(Context context,int value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
     public static GradientDrawable surface(Context context,int color,int radius,boolean border){
-        GradientDrawable value=new GradientDrawable();value.setColor(color == SURFACE || (color & 0xffffff) == 0xffffff && color != 0x00ffffff ? context.getColor(R.color.color_surface) : color(context,color));value.setCornerRadius(dp(context,radius));
+        GradientDrawable value=new GradientDrawable();value.setColor(color == SURFACE || (color & 0xffffff) == 0xffffff && color != 0x00ffffff ? context.getColor(R.color.color_surface) : color(context,color));value.setCornerRadius(radius==16 ? context.getResources().getDimension(R.dimen.radius_panel) : dp(context,radius));
         if(border)value.setStroke(dp(context,1),context.getColor(R.color.color_outline));return value;
     }
     public static GradientDrawable input(Context context,int color){GradientDrawable value=surface(context,color,12,false);value.setStroke(dp(context,1),0x3d786256);return value;}
@@ -35,7 +35,7 @@ public final class WorkbenchTheme {
     public static int color(Context context, int original) {
         int id;
         switch (original) {
-            case 0xebfffaf5: case 0xfff8f4f0: case SURFACE: id=R.color.color_surface; break;
+            case 0xfffaf6f1: case 0x82efe6e1: case 0x59f1e2d7: case 0xebfffaf5: case 0xfff8f4f0: case SURFACE: id=R.color.color_surface; break;
             case BACKGROUND: id=R.color.color_background; break;
             case INK: id=R.color.color_text; break;
             case MUTED: id=R.color.color_text_secondary; break;

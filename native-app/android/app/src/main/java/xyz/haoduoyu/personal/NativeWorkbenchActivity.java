@@ -265,7 +265,7 @@ public final class NativeWorkbenchActivity extends Activity {
         settingsButton.setCompoundDrawables(null,WorkbenchTheme.icon(this,"settings",MUTED),null,null);
         settingsButton.setOnClickListener(v->showMenu(settingsButton));headingRow.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         root.addView(headingRow,new LinearLayout.LayoutParams(-1,-2));
-        // Status remains available in Settings. Routine sync text is not a second native header.
+        // The compact connection status opens the relevant read, sync, or conflict details.
         status=text("正在读取本机资料，可以先输入…",13,MUTED);status.setPadding(dp(16),dp(6),dp(16),dp(6));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);status.setVisibility(View.GONE);root.addView(status);
         if(getIntent()!=null&&getIntent().getBooleanExtra("legacyRecoveryPending",false)){
@@ -403,7 +403,7 @@ public final class NativeWorkbenchActivity extends Activity {
         }
     }
 
-    /** One continuous native glass card follows the normal ListView page scroll. */
+    /** Shared surface behind the scrolling workbench and the quick capture action. */
     private final class DailyPanelFrame extends FrameLayout {
         DailyPanelFrame() {
             super(NativeWorkbenchActivity.this);

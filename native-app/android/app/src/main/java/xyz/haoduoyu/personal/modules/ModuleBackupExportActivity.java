@@ -73,7 +73,7 @@ public final class ModuleBackupExportActivity extends Activity {
     private static String key(ModuleBackupSelection.Choice c){try{StringBuilder out=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest((c.module+"\n"+c.identity).getBytes(java.nio.charset.StandardCharsets.UTF_8)))out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}catch(Exception unavailable){throw new IllegalStateException(unavailable);}}
     private ArrayAdapter<String> adapter(List<String> rows){return new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,rows);}
     private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);v.setSaveEnabled(false);return v;}
-    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(WorkbenchTheme.INK);v.setPadding(0,dp(8),0,dp(8));v.setSaveEnabled(false);return v;}
+    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(WorkbenchTheme.color(v.getContext(),WorkbenchTheme.INK));v.setPadding(0,dp(8),0,dp(8));v.setSaveEnabled(false);return v;}
     private Button button(String s,Runnable action){Button v=new Button(this);v.setText(s);WorkbenchTheme.button(v);v.setSaveEnabled(false);v.setOnClickListener(view->action.run());return v;}
     private int dp(int n){return WorkbenchTheme.dp(this,n);}
 }

@@ -191,6 +191,8 @@ public final class IdeaPoolTest {
         String key=note(repo,"整理访谈",IdeaPool.LABEL);
         String todo=new IdeaPool(repo).convert(key,"采访提纲",TODAY,FIRST);
         JSONObject state=repo.snapshot();
+        String todoId=todo.substring(todo.indexOf(':')+1);
+        assertEquals("待同步关联",IdeaPool.linkStatus(state,key,todoId));
         for(String id:new String[]{key,todo}) {
             JSONObject entry=state.getJSONObject("entities").getJSONObject(id);
             entry.put("server",new JSONObject(entry.getJSONObject("local").toString()).put("version",1));
@@ -205,6 +207,7 @@ public final class IdeaPoolTest {
             attempts.add(n+":"+t);
             return new JSONObject().put("id",n).put("todos",new JSONArray().put(new JSONObject().put("id",t)));
         });
+        assertEquals("网站已关联",IdeaPool.linkStatus(new LocalRepository(store).snapshot(),key,todoId));
         assertEquals(2,attempts.size());
         assertEquals(attempts.get(0),attempts.get(1));
         new IdeaPool(new LocalRepository(store)).flushLinks((n,t)->{throw new AssertionError("already linked");});

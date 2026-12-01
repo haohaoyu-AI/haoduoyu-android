@@ -59,7 +59,10 @@ final class QuickCaptureSheet {
         editor.setHint("记下此刻的事");
         editor.setMinLines(3);
         editor.setText(runtime.repository.draft(slot));
-        editor.setSelection(editor.length());
+        int end = editor.length();
+        int start = restored == null ? end : restored.getInt("quick_selection_start",end);
+        int finish = restored == null ? end : restored.getInt("quick_selection_end",end);
+        editor.setSelection(Math.max(0,Math.min(end,start)),Math.max(0,Math.min(end,finish)));
         editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         editor.setPadding(space,space,space,space);
         editor.setBackground(WorkbenchTheme.input(activity,WorkbenchTheme.SURFACE));
@@ -122,6 +125,8 @@ final class QuickCaptureSheet {
         if (!dialog.isShowing()) return;
         out.putString("quick_day",day);
         out.putBoolean("quick_note",note.isChecked());
+        out.putInt("quick_selection_start", editor.getSelectionStart());
+        out.putInt("quick_selection_end", editor.getSelectionEnd());
         for (int i=0;i<labels.getChildCount();i++) {
             CheckBox box=(CheckBox)labels.getChildAt(i);
             out.putBoolean("quick_label:"+box.getText(),box.isChecked());

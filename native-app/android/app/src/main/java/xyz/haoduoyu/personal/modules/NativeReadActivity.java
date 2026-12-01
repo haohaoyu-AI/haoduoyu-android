@@ -51,7 +51,7 @@ public abstract class NativeReadActivity extends Activity {
     @Override protected void onCreate(Bundle saved) { super.onCreate(saved); alive = true;if(saved!=null)retryAt=saved.getLong("module.retryAt",0); }
     protected int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     protected TextView text(String value,int size,int color) {
-        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(color); return v;
+        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(this,color)); return v;
     }
     protected Button button(String value) {
         Button v = new Button(this); v.setText(value); v.setAllCaps(false); v.setTextSize(14); v.setTextColor(ACCENT);

@@ -258,8 +258,11 @@ final class NativeIdeasPanel extends LinearLayout {
         }
         if (readPublic) return card;
         if (!item.todos.isEmpty()) {
-            card.addView(label("本机关联的待办", 12, WorkbenchTheme.MUTED), verticalSpace(8));
-            for (JSONObject todo : item.todos) card.addView(todo(todo), verticalSpace(3));
+            card.addView(label("关联待办", 12, WorkbenchTheme.MUTED), verticalSpace(8));
+            for (JSONObject todo : item.todos) {
+                String link = IdeaPool.linkStatus(snapshot, item.key, todo.optString("source_id"));
+                card.addView(todo(todo,link), verticalSpace(3));
+            }
         }
         LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -296,11 +299,11 @@ final class NativeIdeasPanel extends LinearLayout {
         return card;
     }
 
-    private TextView todo(JSONObject row) {
+    private TextView todo(JSONObject row, String link) {
         boolean live = IdeaPool.live(row);
         String when = !live ? "已删除" : row.isNull("date") ? "未来待办" : prettyDate(row.optString("date"));
         String marker = !live ? "×" : IdeaPool.completed(row) ? "✓" : "○";
-        TextView view = label(marker + "  " + row.optString("text") + " · " + when, 13, WorkbenchTheme.INK);
+        TextView view = label(marker + "  " + row.optString("text") + " · " + when + " · " + link, 13, WorkbenchTheme.INK);
         view.setPadding(dp(8), dp(5), dp(8), dp(5));
         view.setBackground(WorkbenchTheme.surface(activity, 0x82efe6e1, 8, false));
         return view;
