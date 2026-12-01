@@ -38,8 +38,8 @@ public final class NativePageShell {
         root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);
         host.addView(root,new FrameLayout.LayoutParams(-1,-1));
         headingRow=new LinearLayout(activity);headingRow.setGravity(Gravity.CENTER_VERTICAL);
-        headingRow.setPadding(dp(16),dp(24),dp(16),dp(22));
-        heading=text("",26,WorkbenchTheme.INK);heading.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(Typeface.create("sans-serif",Typeface.NORMAL),650,false):Typeface.create("sans-serif",Typeface.BOLD));heading.setLetterSpacing(-.4f/26);heading.setIncludeFontPadding(false);
+        headingRow.setPadding(dp(24),dp(16),dp(16),dp(8));
+        heading=text("",22,WorkbenchTheme.INK);heading.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(Typeface.create("sans-serif",Typeface.NORMAL),650,false):Typeface.create("sans-serif",Typeface.BOLD));heading.setLetterSpacing(-.4f/26);heading.setIncludeFontPadding(false);
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setMinHeight(dp(48));
         headingRow.addView(heading,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
@@ -55,12 +55,15 @@ public final class NativePageShell {
         content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),dp(24));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         navigation=new LinearLayout(activity);navigation.setPadding(dp(4),dp(4),dp(4),dp(4));
-        GradientDrawable background=WorkbenchTheme.surface(activity,0xebfffaf5,20,true);
-        background.setCornerRadii(new float[]{dp(20),dp(20),dp(20),dp(20),0,0,0,0});navigation.setBackground(background);navigation.setElevation(dp(2));
+        navigation.setBackgroundColor(activity.getColor(R.color.color_surface));
+        WorkbenchChrome.iconButton(settingsButton,"settings","设置",WorkbenchTheme.MUTED);
+        scroll.setOnScrollChangeListener((View v,int x,int y,int oldX,int oldY)->{
+            heading.setTextSize(y>dp(24)?18:22);headingRow.setPadding(dp(24),y>dp(24)?0:dp(16),dp(16),dp(8));
+        });
         for(NativeModuleCatalog.Entry item:NativeModuleCatalog.mobile()){
             boolean selected=item.id.equals(NativeModuleCatalog.normalize(selectedTab));Button tab=button(item.label);tab.setTag("native_tab_"+item.id);tab.setTextSize(12);
             tab.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(tab.getContext(),selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED));tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
-            tab.setCompoundDrawables(null,icon(item.icon,selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED,18),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
+            tab.setBackgroundColor(android.graphics.Color.TRANSPARENT);tab.setCompoundDrawables(null,WorkbenchChrome.navIcon(activity,item.icon,selected),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
             tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,navHeight(),1));
         }
         root.addView(navigation,new LinearLayout.LayoutParams(-1,navHeight()+dp(8)));

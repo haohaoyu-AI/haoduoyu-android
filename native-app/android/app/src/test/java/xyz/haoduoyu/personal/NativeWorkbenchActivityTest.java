@@ -235,7 +235,7 @@ public final class NativeWorkbenchActivityTest {
         assertEquals(0,webViews(activity.getWindow().getDecorView()));assertTrue(composer.isEnabled());
         composer.setText("A thought entered before local startup finished");OfflineRuntime runtime=ready(activity);
         assertEquals(5,field(activity,"tabs",LinearLayout.class).getChildCount());assertEquals("A thought entered before local startup finished",composer.getText().toString());
-        NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("A separate life-note draft");
+        NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("A separate life-note draft");
         button(activity,"每日待办").performClick();assertEquals("A thought entered before local startup finished",composer.getText().toString());drain(runtime);
         assertTrue(runtime.repository.snapshot().getJSONObject("drafts").toString().contains("A separate life-note draft"));
     }
@@ -316,12 +316,12 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void firstWebsiteReadSafelyClosesAnUntouchedNewNotesWriter() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();assertTrue(notes.hasOpenEditor());
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();assertTrue(notes.hasOpenEditor());
         button(activity,"设置").performClick();assertTrue(clickSettingsAction(activity,NativeSettingsSheet.READ_WEBSITE));AlertDialog read=ShadowAlertDialog.getLatestAlertDialog();await("Read dialog listener not installed",()->read.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString().contains("重试"));read.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         assertFalse(notes.hasOpenEditor());await("Explicit read did not start",()->!attemptedMethods.isEmpty());assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("life",field(activity,"tab",String.class));
     }
     @Test public void firstWebsiteReadWaitsForTheCurrentNewNotesDraftInsteadOfChangingItsIdentity() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Synthetic note stays local before first connection");String slot=notes.activeDraftSlot();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Synthetic note stays local before first connection");String slot=notes.activeDraftSlot();
         button(activity,"设置").performClick();assertTrue(clickSettingsAction(activity,NativeSettingsSheet.READ_WEBSITE));AlertDialog read=ShadowAlertDialog.getLatestAlertDialog();await("Read dialog listener not installed",()->read.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString().contains("重试"));read.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue(attemptedMethods.isEmpty());assertEquals("Synthetic note stays local before first connection",notes.editor.getText().toString());
         await("New note not committed before first binding",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);assertEquals("Synthetic note stays local before first connection",sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("text"));
         read.getButton(AlertDialog.BUTTON_POSITIVE).performClick();await("Explicit read did not begin after local commit",()->!attemptedMethods.isEmpty());assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());
@@ -329,7 +329,7 @@ public final class NativeWorkbenchActivityTest {
 
     @Test public void nativeSettingsRecreationRestoresGroupAndKeepsTodoAndNotesDrafts() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);field(activity,"composer",EditText.class).setText("Synthetic daily draft before settings");String daily=field(activity,"slot",String.class);
-        NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Synthetic note draft before settings");String note=notes.activeDraftSlot();
+        NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Synthetic note draft before settings");String note=notes.activeDraftSlot();
         assertSame(workbenchRoot(activity).getChildAt(0),button(activity,"设置").getParent());
         button(activity,"设置").performClick();settingsView(activity).findViewWithTag("native_settings_page_tools").performClick();Bundle saved=new Bundle();destroy(saved);NativeWorkbenchActivity restored=launch(saved);ready(restored);
         await("Settings not restored after local startup",()->field(restored,"settingsSheet",NativeSettingsSheet.class)!=null&&field(restored,"settingsSheet",NativeSettingsSheet.class).isShowing());
@@ -342,7 +342,7 @@ public final class NativeWorkbenchActivityTest {
     @Test public void nativeReaderNavigationRetainsCategoryAndDraftsAcrossRecreation() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         field(activity,"composer",EditText.class).setText("Independent daily draft");String daily=field(activity,"slot",String.class);
-        NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("Work note survives reader navigation");String work=notes.activeDraftSlot();
+        NativeNotesPanel notes=openNotes(activity,"work");notes.start();notes.editor.setText("Work note survives reader navigation");String work=notes.activeDraftSlot();
         button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
         assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).findViewWithTag("notes").isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel restoredNotes=notes(restored);
@@ -368,7 +368,7 @@ public final class NativeWorkbenchActivityTest {
 
     @Test public void tappingSelectedBottomTabKeepsCursorCategoryQueryAndDraftSlot() throws Exception {
         NativeWorkbenchActivity activity=launch(null);ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("An existing daily draft");input.setSelection(3);String daily=field(activity,"slot",String.class);button(activity,"每日待办").performClick();assertEquals(3,input.getSelectionStart());assertEquals(daily,field(activity,"slot",String.class));
-        NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("A selected work-note draft");notes.editor.setSelection(4);String work=notes.activeDraftSlot();button(activity,"碎碎念").performClick();
+        NativeNotesPanel notes=openNotes(activity,"work");notes.start();notes.editor.setText("A selected work-note draft");notes.editor.setSelection(4);String work=notes.activeDraftSlot();button(activity,"碎碎念").performClick();
         assertEquals("work",field(activity,"tab",String.class));assertEquals(work,notes.activeDraftSlot());assertEquals(4,notes.editor.getSelectionStart());assertEquals("A selected work-note draft",notes.editor.getText().toString());
         assertEquals(View.GONE,field(activity,"list",WorkbenchList.class).getVisibility());assertFalse(viewText(notes).contains("历史日历"));
     }
@@ -822,7 +822,7 @@ public final class NativeWorkbenchActivityTest {
         findAction(notes, "编辑碎碎念：先把手头").performClick();
         assertEquals("work", field(field(notes, "active", Object.class), "category", String.class));
         assertTrue(notes.collapse.performClick());
-        notes.add.performClick();notes.editor.setText("想记住此刻的心情，\n也给明天留一点期待。");
+        notes.start();notes.editor.setText("想记住此刻的心情，\n也给明天留一点期待。");
         measureWorkbench(activity,360,800);writeNativeScreenshot(activity,"r26-notes-editor-360x800.png",360,800);
         measureWorkbench(activity,320,740);writeNativeScreenshot(activity,"r26-notes-editor-320x740.png",320,740);
         assertEquals(0,webViews(workbenchRoot(activity)));
@@ -883,7 +883,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void createsWorkNoteLocallyWithoutShowingHiddenMemo() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("Work note made while offline");advanceNotesSave();await("Work note was not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());assertEquals("work",sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("category"));assertEquals(0,sourceRows(runtime.repository.snapshot(),"memo_note").size());assertNull(findButton(workbenchRoot(activity),"备忘录"));assertEquals(0,webViews(activity.getWindow().getDecorView()));
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"work");notes.start();notes.editor.setText("Work note made while offline");advanceNotesSave();await("Work note was not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());assertEquals("work",sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("category"));assertEquals(0,sourceRows(runtime.repository.snapshot(),"memo_note").size());assertNull(findButton(workbenchRoot(activity),"备忘录"));assertEquals(0,webViews(activity.getWindow().getDecorView()));
     }
 
     @Test public void softDeletionCanBeRecoveredThroughTheNativeTrashDialog() throws Exception {
@@ -1746,7 +1746,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void chosenNoteLabelsAndBodyDraftSurviveRecreationAndCommitTogether() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);installLocalLabels(runtime,false);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Preserve this body and its explicit labels");
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);installLocalLabels(runtime,false);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Preserve this body and its explicit labels");
         notes.chooseLabels();AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();selectLabel(picker,"旅行",true);selectLabel(picker,"工作",true);picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick();String slot=notes.activeDraftSlot();
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel restoredNotes=notes(restored);await("Body and labels did not recover",()->restoredNotes.hasOpenEditor());assertEquals("Preserve this body and its explicit labels",restoredNotes.editor.getText().toString());
         advanceNotesSave();await("Labeled note was not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!restoredNotes.isSaving());drain(runtime);
@@ -1755,7 +1755,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void explicitEmptyLabelsAreSavedAsAChoiceWithoutInventingTheCategoryLabel() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("A deliberately unlabelled note");notes.chooseLabels();ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();advanceNotesSave();await("Empty labels note not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());JSONObject note=sourceRows(runtime.repository.snapshot(),"note_entry").get(0);assertEquals("life",note.getString("category"));assertEquals(0,note.getJSONArray("labels").length());
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("A deliberately unlabelled note");notes.chooseLabels();ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();advanceNotesSave();await("Empty labels note not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());JSONObject note=sourceRows(runtime.repository.snapshot(),"note_entry").get(0);assertEquals("life",note.getString("category"));assertEquals(0,note.getJSONArray("labels").length());
     }
 
     @Test public void editingLabelsRetainsHiddenHistoricalAssociationsUntilExplicitlyUnchecked() throws Exception {
@@ -1857,9 +1857,9 @@ public final class NativeWorkbenchActivityTest {
     @Test public void tagConflictComparisonDistinguishesUnverifiedRemoteLabelsFromVerifiedEmptyLabels() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         String op=runtime.local.submit(()->{runtime.repository.create("note_entry","life",beijingToday(),new JSONObject().put("text","Preserved tagged conflict body").put("labels",new JSONArray().put("生活")));String id=runtime.repository.snapshot().getJSONArray("operations").getJSONObject(0).getString("op_id");runtime.repository.markNoteLabelsConflict(id,null,null,false,"Synthetic v3 tag conflict");return id;}).get(5,TimeUnit.SECONDS);
-        openFirstConflict(activity);AlertDialog comparison=ShadowAlertDialog.getLatestAlertDialog();String text=viewText(comparison.getWindow().getDecorView());assertTrue(text.contains("本机标签选择：生活"));assertTrue(text.contains("线上标签尚未核实"));assertFalse(text.contains("线上标签：无标签"));comparison.dismiss();
+        openFirstConflict(activity);android.app.Dialog comparison=field(activity,"conflictSheet",android.app.Dialog.class);String text=viewText(comparison.getWindow().getDecorView());assertTrue(text.contains("本机标签选择：生活"));assertTrue(text.contains("线上标签尚未核实"));assertFalse(text.contains("线上标签：无标签"));comparison.dismiss();
         runtime.local.submit(()->{runtime.repository.markNoteLabelsConflict(op,null,new JSONObject().put("labels",new JSONArray()),true,"Synthetic verified empty labels");return null;}).get(5,TimeUnit.SECONDS);
-        openFirstConflict(activity);String verified=viewText(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView());assertTrue(verified.contains("线上标签：无标签"));assertTrue(verified.contains("Preserved tagged conflict body"));
+        openFirstConflict(activity);String verified=viewText(field(activity,"conflictSheet",android.app.Dialog.class).getWindow().getDecorView());assertTrue(verified.contains("线上标签：无标签"));assertTrue(verified.contains("Preserved tagged conflict body"));
     }
 
     private static void openFirstConflict(NativeWorkbenchActivity activity){button(activity,"设置").performClick();clickSettingsAction(activity,2);AlertDialog list=ShadowAlertDialog.getLatestAlertDialog();list.getListView().performItemClick(null,0,0);}
@@ -1890,7 +1890,7 @@ public final class NativeWorkbenchActivityTest {
             sheet.editor.setText("大字号草稿");
             sheet.note.performClick();
             assertEquals("大字号草稿",sheet.editor.getText().toString());
-            assertNotNull(findButton(sheet.dialog.getWindow().getDecorView(),"保存记录"));
+            assertNotNull(findButton(sheet.dialog.getWindow().getDecorView(),"保存"));
         } finally {
             org.robolectric.RuntimeEnvironment.setFontScale(1f);
         }
@@ -1924,7 +1924,7 @@ public final class NativeWorkbenchActivityTest {
         sheet.note.setChecked(true);
         sheet.editor.setText("读完访谈后，先整理三个问题");
         captureView(activity,sheet.dialog.getWindow().getDecorView(),mode+"-capture");
-        findButton(sheet.dialog.getWindow().getDecorView(),"保存记录").performClick();
+        findButton(sheet.dialog.getWindow().getDecorView(),"保存").performClick();
         await("Capture was not saved",()->!sheet.dialog.isShowing());
         button(activity,"碎碎念").performClick();
         await("Saved note not visible",()->viewText(workbenchRoot(activity)).contains("读完访谈后"));
@@ -1937,9 +1937,11 @@ public final class NativeWorkbenchActivityTest {
         runtime.repository.markConflict(op.getString("op_id"),remote,"另一台设备已更新");
         runtime.changed(); drain(runtime);
         field(activity,"status",TextView.class).performClick();
+        findButton(field(activity,"statusSheet",android.app.Dialog.class).getWindow().getDecorView(),"处理冲突").performClick();
         AlertDialog conflicts=ShadowAlertDialog.getLatestAlertDialog();
         conflicts.getListView().performItemClick(null,0,0);
-        AlertDialog compare=ShadowAlertDialog.getLatestAlertDialog();
+        android.app.Dialog compare=field(activity,"conflictSheet",android.app.Dialog.class);
+        compare.getWindow().getDecorView().findViewWithTag("phone").performClick();
         assertTrue(viewText(compare.getWindow().getDecorView()).contains("补上采访时间与地点"));
         captureView(activity,compare.getWindow().getDecorView(),mode+"-conflict");
     }
@@ -1953,7 +1955,7 @@ public final class NativeWorkbenchActivityTest {
     private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {
         int width=360, height=800;
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        boolean alert=name.endsWith("-conflict");
+        boolean alert=false;
         int windowWidth=alert ? width-32 : width;
         root.measure(View.MeasureSpec.makeMeasureSpec(windowWidth,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height,alert ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY));
@@ -1980,7 +1982,7 @@ public final class NativeWorkbenchActivityTest {
     public void notesLiveInputWaitsForCompositionAndDebouncesWithoutDuplicatingItsRecord() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");
         workbenchRoot(activity).dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).build());measureWorkbench(activity,360,800);
-        touchNativeView(workbenchRoot(activity),notes.add);notes.add.performClick();notes.add.performClick();assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("碎碎念内容",notes.editor.getContentDescription());
+        touchNativeView(workbenchRoot(activity),notes.add);notes.start();notes.start();assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("碎碎念内容",notes.editor.getContentDescription());
         notes.editor.requestFocus();android.view.inputmethod.InputConnection input=notes.editor.onCreateInputConnection(new android.view.inputmethod.EditorInfo());assertNotNull(input);input.setComposingText("还在输入的中文",1);advanceNotesSave();drain(runtime);assertEquals("IME composition must not create a partial note",0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(notes.collapse.isEnabled());
         input.commitText("已经完成的中文",1);Shadows.shadowOf(Looper.getMainLooper()).idle();Shadows.shadowOf(Looper.getMainLooper()).idleFor(399,TimeUnit.MILLISECONDS);assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());Shadows.shadowOf(Looper.getMainLooper()).idleFor(2,TimeUnit.MILLISECONDS);
         await("Committed Chinese input was not saved",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());String key=sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("entity_id");
@@ -1989,7 +1991,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void notesPauseAndRecreationDuringFirstCommitCannotResurrectOrDuplicateTheConsumedDraft() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();
         java.util.concurrent.CountDownLatch blocked=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
         runtime.local.execute(()->{blocked.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});assertTrue(blocked.await(5,TimeUnit.SECONDS));
         String slot=notes.activeDraftSlot();Bundle saved=new Bundle();try{notes.editor.setText("A first create held behind a local FIFO barrier");advanceNotesSave();assertTrue(notes.isSaving());destroy(saved);}finally{release.countDown();}
@@ -1998,7 +2000,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void notesBackAndCollapseKeepDirtyBodyAndCancelKeepsTheLabelChoiceUntouched() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);installLocalLabels(runtime,false);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Recover this note before its debounce fires");String slot=notes.activeDraftSlot();notes.chooseLabels();AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();selectLabel(picker,"旅行",true);picker.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);installLocalLabels(runtime,false);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Recover this note before its debounce fires");String slot=notes.activeDraftSlot();notes.chooseLabels();AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();selectLabel(picker,"旅行",true);picker.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
         assertFalse(runtime.repository.containsDraft(slot+":labels"));assertFalse(notes.collapse.isEnabled());activity.onBackPressed();drain(runtime);
         // Back may hide the keyboard or finish the local save. In either case there is a durable copy.
         boolean draft=runtime.repository.draft(slot).equals("Recover this note before its debounce fires"),record=sourceRows(runtime.repository.snapshot(),"note_entry").stream().anyMatch(row->"Recover this note before its debounce fires".equals(row.optString("text")));assertTrue(draft||record);
@@ -2054,7 +2056,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void noteSaveCallbackCannotReplaceOrClearTextTypedAfterItsCapturedRevision() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();
         java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);runtime.local.execute(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});assertTrue(entered.await(5,TimeUnit.SECONDS));
         String slot=notes.activeDraftSlot();try{notes.editor.setText("Revision A captured by first create");advanceNotesSave();assertTrue(notes.isSaving());notes.editor.setText("Revision B typed before the A callback");}finally{release.countDown();}
         await("Revision A did not finish",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);assertEquals("Revision B typed before the A callback",notes.editor.getText().toString());assertEquals("Revision B typed before the A callback",runtime.repository.draft(slot));assertEquals("Revision A captured by first create",sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("text"));
@@ -2062,15 +2064,15 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void pendingNoteWriteKeepsLaterBodyAndOtherCategoryAndDateDraftsAcrossRecreation() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();
         java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);runtime.local.execute(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});assertTrue(entered.await(5,TimeUnit.SECONDS));String life=notes.activeDraftSlot(),work,earlier;
-        try{notes.editor.setText("Life A pending");advanceNotesSave();assertTrue(notes.isSaving());notes.editor.setText("Life B must survive the first callback");openLegacyNoteContext(activity,"work");notes.add.performClick();notes.editor.setText("Independent work today draft");work=notes.activeDraftSlot();notes.previous.performClick();await("Earlier work date not opened",()->!beijingToday().contentEquals(notes.dateControl.getText()));notes.add.performClick();notes.editor.setText("Independent earlier work draft");earlier=notes.activeDraftSlot();}finally{release.countDown();}
+        try{notes.editor.setText("Life A pending");advanceNotesSave();assertTrue(notes.isSaving());notes.editor.setText("Life B must survive the first callback");openLegacyNoteContext(activity,"work");notes.start();notes.editor.setText("Independent work today draft");work=notes.activeDraftSlot();notes.previous.performClick();await("Earlier work date not opened",()->!beijingToday().contentEquals(notes.dateControl.getText()));notes.start();notes.editor.setText("Independent earlier work draft");earlier=notes.activeDraftSlot();}finally{release.countDown();}
         await("First life write not committed",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1);drain(runtime);assertEquals("Life B must survive the first callback",runtime.repository.draft(life));assertEquals("Independent work today draft",runtime.repository.draft(work));assertEquals("Independent earlier work draft",runtime.repository.draft(earlier));assertEquals("Independent earlier work draft",notes.editor.getText().toString());
         Bundle saved=new Bundle();destroy(saved);NativeWorkbenchActivity restored=launch(saved);ready(restored);NativeNotesPanel recovered=notes(restored);await("Earlier work draft not restored",()->"Independent earlier work draft".contentEquals(recovered.editor.getText()));recovered.todayControl.performClick();await("Today's work draft not restored",()->"Independent work today draft".contentEquals(recovered.editor.getText()));openLegacyNoteContext(restored,"life");await("Later life revision not restored",()->"Life B must survive the first callback".contentEquals(recovered.editor.getText()));advanceNotesSave();await("Life B not saved as an edit",()->"Life B must survive the first callback".equals(sourceRows(runtime.repository.snapshot(),"note_entry").get(0).optString("text"))&&!recovered.isSaving());drain(runtime);assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("Independent work today draft",runtime.repository.draft(work));assertEquals("Independent earlier work draft",runtime.repository.draft(earlier));
     }
 
     @Test public void failedAtomicNoteCreateRollsBackItsMarkerAndReusesTheSameTokenAfterRecreation() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();drain(runtime);
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();drain(runtime);
         Field storage=LocalRepository.class.getDeclaredField("store");storage.setAccessible(true);LocalRepository.Store actual=(LocalRepository.Store)storage.get(runtime.repository);java.util.concurrent.atomic.AtomicBoolean rejectCompletedMarker=new java.util.concurrent.atomic.AtomicBoolean(true);
         LocalRepository.Store failMarker=new LocalRepository.Store(){public JSONObject read()throws Exception{return actual.read();}public void write(JSONObject state)throws Exception{String raw=state.getJSONObject("ui").optString("notes_active:life:"+beijingToday());if(!raw.isEmpty()){JSONObject marker=new JSONObject(raw);if(!marker.optString("key").isEmpty()&&rejectCompletedMarker.compareAndSet(true,false))throw new IOException("Synthetic completed-marker write failure");}actual.write(state);}};
         java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);Bundle saved=new Bundle();
@@ -2079,7 +2081,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void notesDraftListIncludesTheVisibleBodyBeforeItsQueuedDiskWriteCompletes() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();
         java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);runtime.local.execute(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});assertTrue(entered.await(5,TimeUnit.SECONDS));
         try{notes.editor.setText("Visible notes body before the disk write");field(activity,"settingsButton",Button.class).performClick();clickSettingsAction(activity,5);AlertDialog drafts=ShadowAlertDialog.getLatestAlertDialog();assertTrue(drafts.getListView().getAdapter().getItem(0).toString().contains("Visible notes body"));drafts.getListView().performItemClick(null,0,0);AlertDialog preview=ShadowAlertDialog.getLatestAlertDialog();assertTrue(viewText(preview.getWindow().getDecorView()).contains("Visible notes body before the disk write"));preview.dismiss();}finally{release.countDown();}
         drain(runtime);assertEquals("Visible notes body before the disk write",runtime.repository.draft(notes.activeDraftSlot()));assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());
@@ -2098,14 +2100,14 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void startingAnotherNoteCannotResurrectAConsumedDraftFromACachedRender() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("The saved first note must not become another new draft");drain(runtime);JSONObject stale=runtime.repository.snapshot();String slot=notes.activeDraftSlot();
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("The saved first note must not become another new draft");drain(runtime);JSONObject stale=runtime.repository.snapshot();String slot=notes.activeDraftSlot();
         advanceNotesSave();await("First note not saved",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);assertFalse(runtime.repository.containsDraft(slot));
         // Deliberately repaint the already-consumed composer slot from an old snapshot.
-        notes.bind(runtime,stale,"life",beijingToday());notes.add.performClick();assertEquals("A new writer must read the current draft transaction","",notes.editor.getText().toString());advanceNotesSave();drain(runtime);assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(runtime.repository.containsDraft(slot));
+        notes.bind(runtime,stale,"life",beijingToday());notes.start();assertEquals("A new writer must read the current draft transaction","",notes.editor.getText().toString());advanceNotesSave();drain(runtime);assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(runtime.repository.containsDraft(slot));
     }
 
     @Test public void anOlderOpenMarkerCannotReopenAnEditorWhileItsCollapseCheckpointIsQueued() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Saved before the collapse checkpoint");advanceNotesSave();await("Note not saved",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Saved before the collapse checkpoint");advanceNotesSave();await("Note not saved",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);
         java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);runtime.local.execute(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});assertTrue(entered.await(5,TimeUnit.SECONDS));
         try{assertTrue(notes.collapse.isEnabled());notes.collapse.performClick();assertFalse(notes.hasOpenEditor());notes.bind(runtime,runtime.repository.snapshot(),"life",beijingToday());assertFalse("The pending close marker must win over its older open marker",notes.hasOpenEditor());}finally{release.countDown();}
         drain(runtime);assertFalse(notes.hasOpenEditor());assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());
@@ -2118,12 +2120,12 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void noteCreationFreezesTheOwnerAtSessionStartAndDoesNotAdoptALaterScope() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Input belongs to the original local session");String slot=notes.activeDraftSlot();runtime.local.submit(()->{runtime.repository.bindAccount("synthetic-later-owner");runtime.repository.bindScope("synthetic-later-scope");return null;}).get(5,TimeUnit.SECONDS);advanceNotesSave();await("Owner change did not block create",()->viewText(notes).contains("工作台身份或范围已变化")&&!notes.isSaving());drain(runtime);assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("Input belongs to the original local session",runtime.repository.draft(slot));
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Input belongs to the original local session");String slot=notes.activeDraftSlot();runtime.local.submit(()->{runtime.repository.bindAccount("synthetic-later-owner");runtime.repository.bindScope("synthetic-later-scope");return null;}).get(5,TimeUnit.SECONDS);advanceNotesSave();await("Owner change did not block create",()->viewText(notes).contains("工作台身份或范围已变化")&&!notes.isSaving());drain(runtime);assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("Input belongs to the original local session",runtime.repository.draft(slot));
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel recovered=notes(restored);await("Old-owner draft not recovered",()->recovered.hasOpenEditor());advanceNotesSave();drain(runtime);assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(recovered.collapse.isEnabled());assertEquals("Input belongs to the original local session",recovered.editor.getText().toString());
     }
 
     @Test public void editingACreatedNoteAfterCollapseAndRecreationKeepsItsOwnDraftAndReceiptIdentity() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("Atomic first body");advanceNotesSave();await("First body not created",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);String key=sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("entity_id");notes.collapse.performClick();await("Saved edit button missing",()->findAction(notes,"编辑碎碎念：Atomic first body")!=null);findAction(notes,"编辑碎碎念：Atomic first body").performClick();notes.editor.setText("Body edited after reopening its saved card");String slot=notes.activeDraftSlot();assertEquals("edit:"+key,slot);Bundle saved=new Bundle();destroy(saved);NativeWorkbenchActivity restored=launch(saved);ready(restored);NativeNotesPanel recovered=notes(restored);await("Reopened edit draft not restored",()->recovered.hasOpenEditor());assertEquals("Body edited after reopening its saved card",recovered.editor.getText().toString());advanceNotesSave();await("Existing note edit not committed",()->"Body edited after reopening its saved card".equals(sourceRows(runtime.repository.snapshot(),"note_entry").get(0).optString("text"))&&!recovered.isSaving());drain(runtime);assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(runtime.repository.containsDraft(slot));
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Atomic first body");advanceNotesSave();await("First body not created",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());drain(runtime);String key=sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("entity_id");notes.collapse.performClick();await("Saved edit button missing",()->findAction(notes,"编辑碎碎念：Atomic first body")!=null);findAction(notes,"编辑碎碎念：Atomic first body").performClick();notes.editor.setText("Body edited after reopening its saved card");String slot=notes.activeDraftSlot();assertEquals("edit:"+key,slot);Bundle saved=new Bundle();destroy(saved);NativeWorkbenchActivity restored=launch(saved);ready(restored);NativeNotesPanel recovered=notes(restored);await("Reopened edit draft not restored",()->recovered.hasOpenEditor());assertEquals("Body edited after reopening its saved card",recovered.editor.getText().toString());advanceNotesSave();await("Existing note edit not committed",()->"Body edited after reopening its saved card".equals(sourceRows(runtime.repository.snapshot(),"note_entry").get(0).optString("text"))&&!recovered.isSaving());drain(runtime);assertEquals(1,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(runtime.repository.containsDraft(slot));
     }
 
     @Test public void noteOutcomeCheckKeepsItsFrozenActionWhenThePageMarkerPointsToAnotherCreate() throws Exception {

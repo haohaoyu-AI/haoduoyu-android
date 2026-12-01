@@ -1,11 +1,17 @@
 <resources>
-    <color name="color_background">#191512</color>
-    <color name="color_surface">#292320</color>
-    <color name="color_text">#f5e9e2</color>
-    <color name="color_text_secondary">#d0bfb5</color>
-    <color name="color_primary">#ffb59c</color>
-    <color name="color_primary_muted">#553226</color>
-    <color name="color_outline">#554943</color>
+    <color name="color_background">#1f1f1f</color>
+    <color name="color_surface">#2a2a2a</color>
+    <color name="color_text">#f3f1ef</color>
+    <color name="color_text_secondary">#bbb8b5</color>
+    <color name="color_primary">#efaa93</color>
+    <color name="color_primary_muted">#45342f</color>
+    <color name="color_outline">#474543</color>
+    <color name="color_on_primary">#3d2118</color>
+    <color name="color_success">#a4dec0</color>
+    <color name="color_success_container">#244334</color>
+    <color name="color_warning">#f2cf8b</color>
+    <color name="color_warning_container">#473921</color>
+    <color name="color_danger">#f3aaa5</color>
+    <color name="color_danger_container">#522e2f</color>
     <bool name="light_bars">false</bool>
-    <color name="color_on_primary">#452014</color>
 </resources>

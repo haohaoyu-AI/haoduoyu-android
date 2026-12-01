@@ -54,6 +54,7 @@ final class NativeNotesPanel extends ScrollView {
     interface Host {
         void navigate(String category, String date);
         void changed();
+        void capture();
         void message(String value);
         void resolveConflicts();
         void exportDraft(String slot);
@@ -86,6 +87,7 @@ final class NativeNotesPanel extends ScrollView {
     private Bundle restore;
     private Session active, bound;
     private boolean binding, destroyed, paused, suppressBlur, autosaveScheduled;
+    String query="";
     private String cardsSignature = "";
     private LabelSyncEngine.ReadCancellation labelReadCancellation;
     private java.util.concurrent.Future<?> labelRead;
@@ -111,7 +113,7 @@ final class NativeNotesPanel extends ScrollView {
         content = column(); content.setPadding(dp(16), 0, dp(16), dp(24)); addView(content, new ScrollView.LayoutParams(-1, -2));
         views = new LinearLayout(activity);
         views.setPadding(dp(4), dp(4), dp(4), dp(4));
-        views.setBackground(WorkbenchTheme.surface(activity, 0x4dffffff, 16, true));
+        views.setBackgroundColor(Color.TRANSPARENT);
         views.setContentDescription("碎碎念视图");
         addViewChoice("today", "今日碎碎念");
         addViewChoice("history", "历史");
@@ -151,14 +153,19 @@ final class NativeNotesPanel extends ScrollView {
         previous = button("‹", false); previous.setTextSize(22); previous.setContentDescription("前一天"); previous.setOnClickListener(v -> navigateDate(LocalDate.parse(date).minusDays(1).toString())); toolbar.addView(previous, new ViewGroup.LayoutParams(dp(48), dp(48)));
         dateControl = button(date, false); dateControl.setTextSize(16); dateControl.setContentDescription("选择碎碎念日期"); dateControl.setBackground(WorkbenchTheme.input(activity, 0xbdffffff)); dateControl.setOnClickListener(v -> chooseDate()); toolbar.addView(dateControl, new ViewGroup.LayoutParams(Math.round(dp(154)*Math.min(1.65f,getResources().getConfiguration().fontScale)), -2));
         next = button("›", false); next.setTextSize(22); next.setContentDescription("后一天"); next.setOnClickListener(v -> navigateDate(LocalDate.parse(date).plusDays(1).toString())); toolbar.addView(next, new ViewGroup.LayoutParams(dp(48), dp(48)));
-        todayControl = button("今天", true); todayControl.setOnClickListener(v -> navigateDate(today())); toolbar.addView(todayControl, new ViewGroup.LayoutParams(dp(48), dp(48))); todayPane.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+        todayControl = button("今天", true); todayControl.setOnClickListener(v -> navigateDate(today())); toolbar.addView(todayControl, new ViewGroup.LayoutParams(dp(48), dp(48))); 
         pageStatus = label("", 12, WorkbenchTheme.MUTED); pageStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); pageStatus.setVisibility(GONE); LinearLayout.LayoutParams statusLayout=new LinearLayout.LayoutParams(-1,-2);statusLayout.topMargin=dp(12);todayPane.addView(pageStatus,statusLayout);
         retained = column(); retained.setVisibility(GONE); todayPane.addView(retained);
-        LinearLayout addToolbar = new LinearLayout(activity); addToolbar.setGravity(Gravity.CENTER_VERTICAL); add = button("＋ 写一条", false); add.setOnClickListener(v -> start()); addToolbar.addView(add, new LinearLayout.LayoutParams(-2, dp(48)));
+        LinearLayout addToolbar = new LinearLayout(activity); addToolbar.setGravity(Gravity.CENTER_VERTICAL); add = button("写下一点想说的话…", false);
+        add.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);add.setTextSize(16);
+        add.setTextColor(activity.getColor(R.color.color_text_secondary));
+        add.setCompoundDrawables(WorkbenchTheme.icon(activity,"edit",WorkbenchTheme.MUTED),null,null,null);
+        add.setCompoundDrawablePadding(dp(12));add.setPadding(dp(16),dp(12),dp(16),dp(12));
+        add.setOnClickListener(v -> host.capture()); addToolbar.addView(add, new LinearLayout.LayoutParams(-1,-2));
         Button diaryTitle = button("日记小标题", true);
         diaryTitle.setOnClickListener(v -> activity.startActivity(new android.content.Intent(activity, NativeDiaryTitleActivity.class)
                 .putExtra(NativeDiaryTitleActivity.DATE, date)));
-        addToolbar.addView(diaryTitle, new LinearLayout.LayoutParams(-2, dp(48)));
+        
         LinearLayout.LayoutParams addLayout = new LinearLayout.LayoutParams(-1, -2); addLayout.topMargin = dp(16); addLayout.bottomMargin = dp(16); todayPane.addView(addToolbar, addLayout);
         editorBox = column(); editorBox.setPadding(dp(14), dp(14), dp(14), dp(14)); editorBox.setBackground(WorkbenchTheme.surface(activity, 0x7affffff, 20, true)); editorBox.setVisibility(GONE); editorBox.setContentDescription("当前编辑的碎碎念");
         LinearLayout editorHeading = new LinearLayout(activity); editorHeading.setGravity(Gravity.CENTER_VERTICAL); editorHeading.addView(label("正在编辑", 13, WorkbenchTheme.MUTED), new LinearLayout.LayoutParams(0, -2, 1));
@@ -195,7 +202,9 @@ final class NativeNotesPanel extends ScrollView {
         editorLabels.setOnClickListener(v -> chooseLabels());
         actions.addView(editorLabels);
         LinearLayout.LayoutParams editorLayout = new LinearLayout.LayoutParams(-1, -2); editorLayout.topMargin = 0; editorLayout.bottomMargin = dp(16); todayPane.addView(editorBox, editorLayout);
-        empty = label("这一天还没有记录。", 14, WorkbenchTheme.MUTED); empty.setGravity(Gravity.CENTER); empty.setPadding(0, dp(80), 0, dp(80)); todayPane.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+        empty = label("这一天还没有记录。", 14, WorkbenchTheme.MUTED); empty.setGravity(Gravity.CENTER); empty.setPadding(0, dp(80), 0, dp(80)); empty.setCompoundDrawables(null,WorkbenchTheme.icon(activity,"notes",WorkbenchTheme.MUTED),null,null);
+        empty.setCompoundDrawablePadding(dp(12));todayPane.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-2,-2));
         savedList = column(); todayPane.addView(savedList, new LinearLayout.LayoutParams(-1, -2));
         if (saved != null) {
             String previous = saved.getString("notes.view", "today");
@@ -366,7 +375,7 @@ final class NativeNotesPanel extends ScrollView {
 
     private void showDeleteConfirmation() { confirmation.setVisibility(VISIBLE); }
 
-    private void start() {
+    void start() {
         if (runtime == null) return;
         // Repeated taps reuse the same new item, including while its first local commit runs.
         if (active != null && active.key.isEmpty()) { editor.requestFocus(); return; }
@@ -561,6 +570,7 @@ final class NativeNotesPanel extends ScrollView {
             JSONObject item = entry == null ? null : entry.optJSONObject("local");
             if (deleted(item) || entry.has("transition_archive_source") || !date.equals(item.optString("date"))
                     || active != null && active.key.equals(item.optString("entity_id"))) continue;
+            if(!query.isEmpty()&&!item.optString("text").toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT)))continue;
             if ("note_entry".equals(item.optString("source"))) notes.add(item);
             else if ("legacy_daily_note".equals(item.optString("source"))) legacy.add(item);
         }
@@ -593,26 +603,24 @@ final class NativeNotesPanel extends ScrollView {
     }
 
     private View savedCard(JSONObject item, String tags) {
-        boolean legacy = "legacy_daily_note".equals(item.optString("source")); FrameLayout card = new FrameLayout(activity); card.setBackground(WorkbenchTheme.surface(activity, 0x91ffffff, 16, true)); card.setPadding(dp(14), dp(10), dp(14), dp(10)); card.setTag(item.optString("entity_id"));
-        LinearLayout inner = column(); TextView time = label(stamp(item.optString("updated_at")) + (legacy ? "  原有记录 · 只读" : ""), 13, WorkbenchTheme.MUTED); time.setTypeface(null, Typeface.BOLD); time.setMinHeight(dp(32)); time.setGravity(Gravity.CENTER_VERTICAL); time.setPadding(0, 0, dp(legacy ? 112 : 90), 0); inner.addView(time, new LinearLayout.LayoutParams(-1, -2)); TextView body = label(legacy&&hasDraft("edit:"+item.optString("entity_id"))?draft("edit:"+item.optString("entity_id")):item.optString("text"), 14, WorkbenchTheme.INK); body.setLineSpacing(Math.max(0,dp(25)-body.getLineHeight()),1f); body.setTextIsSelectable(true); body.setMaxLines(Integer.MAX_VALUE); LinearLayout.LayoutParams bodyLayout = new LinearLayout.LayoutParams(-1, -2); bodyLayout.topMargin = dp(4); inner.addView(body, bodyLayout); card.addView(inner, new FrameLayout.LayoutParams(-1, -2));
-        if (!tags.isEmpty()) {
-            TextView tagLine = label(tags, 12, WorkbenchTheme.ACCENT);
-            tagLine.setPadding(0, dp(6), 0, 0);
-            inner.addView(tagLine);
-        }
-        Button edit = button(legacy ? "查看原有记录" : "编辑", true); edit.setTextSize(12); edit.setPadding(dp(6), dp(6), dp(6), dp(6)); edit.setContentDescription((legacy ? "查看原有记录：" : "编辑碎碎念：") + item.optString("text")); edit.setOnClickListener(v -> open(item)); FrameLayout.LayoutParams actionLayout = new FrameLayout.LayoutParams(legacy ? dp(112) : dp(48), dp(48), Gravity.TOP | Gravity.RIGHT); actionLayout.topMargin = -dp(4); actionLayout.rightMargin = legacy ? -dp(4) : dp(40); card.addView(edit, actionLayout);
-        if (!legacy) {
-            Button more = button("⋯", true);
-            more.setTextSize(18);
-            more.setPadding(0, 0, 0, 0);
-            more.setContentDescription("更多碎碎念操作");
-            more.setOnClickListener(view -> showNoteActions(view, item));
-            FrameLayout.LayoutParams morePosition = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
-            morePosition.topMargin = -dp(4);
-            morePosition.rightMargin = -dp(4);
-            card.addView(more, morePosition);
-        }
-        return card;
+        boolean legacy="legacy_daily_note".equals(item.optString("source"));
+        LinearLayout rail=new LinearLayout(activity);rail.setGravity(Gravity.TOP);rail.setTag(item.optString("entity_id"));
+        TextView time=label(stamp(item.optString("created_at",item.optString("updated_at"))),14,WorkbenchTheme.MUTED);
+        time.setPadding(0,dp(16),dp(8),0);time.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        rail.addView(time,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout card=column();card.setPadding(dp(16),dp(8),dp(16),dp(8));
+        card.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.SURFACE,16,false));
+        rail.addView(card,new LinearLayout.LayoutParams(0,-2,1));
+        String value=legacy&&hasDraft("edit:"+item.optString("entity_id"))?draft("edit:"+item.optString("entity_id")):item.optString("text");
+        Button body=button(value,true);body.setMaxLines(Integer.MAX_VALUE);body.setTextSize(16);
+        body.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);body.setPadding(0,dp(4),0,dp(4));
+        body.setContentDescription((legacy?"查看原有记录：":"编辑碎碎念：")+value);
+        View.OnClickListener edit=v->open(item);body.setOnClickListener(edit);card.setOnClickListener(edit);
+        if(!legacy){View.OnLongClickListener menu=v->{showNoteActions(v,item);return true;};card.setOnLongClickListener(menu);body.setOnLongClickListener(menu);}
+        card.addView(body,new LinearLayout.LayoutParams(-1,-2));
+        String detail=(legacy?"原有记录 · 只读  ":"")+tags;
+        if(!detail.isEmpty()){TextView labels=label(detail,14,WorkbenchTheme.MUTED);card.addView(labels);}
+        return rail;
     }
 
     private void showNoteActions(View anchor, JSONObject note) {
@@ -713,7 +721,8 @@ final class NativeNotesPanel extends ScrollView {
     private void chooseDate() {
         LocalDate day = LocalDate.parse(date); DatePickerDialog picker = new DatePickerDialog(activity, (v, y, m, d) -> navigateDate(LocalDate.of(y, m + 1, d).toString()), day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth()); picker.getDatePicker().setMaxDate(LocalDate.now(BEIJING).plusDays(1).atStartOfDay(BEIJING).toInstant().toEpochMilli() - 1); picker.show();
     }
-    private void navigateDate(String value) { if (value.compareTo(today()) <= 0) host.navigate(category, value); }
+    boolean canSwipeDay(){return "today".equals(selectedView)&&active==null;}
+    void navigateDate(String value) { if (value.compareTo(today()) <= 0) host.navigate(category, value); }
     void persist() { if (active == null || runtime == null) return; active.selectionStart = Math.max(0, editor.getSelectionStart()); active.selectionEnd = Math.max(0, editor.getSelectionEnd()); if (active.dirty && !active.legacy && !active.unknownCreate && (!active.saving||active.revision!=active.savingRevision)) queueDraft(active); }
     void resume(){paused=false;}
     void pause() { ideas.pause(); voiceInput.dismiss(); persist(); paused = true; cancelAutosave(); cancelLabelRead(); }

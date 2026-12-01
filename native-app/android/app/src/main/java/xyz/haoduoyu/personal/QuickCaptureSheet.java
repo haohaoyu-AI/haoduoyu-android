@@ -10,15 +10,17 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import xyz.haoduoyu.personal.offline.LocalFeatureRepository;
+import xyz.haoduoyu.personal.offline.FutureTodoTimes;
 import xyz.haoduoyu.personal.offline.OfflineRuntime;
 
 /** One editor keeps its text when switching destinations. A save consumes its own draft slot. */
 final class QuickCaptureSheet {
     final BottomSheetDialog dialog;
     final EditText editor;
-    final RadioButton note;
+    final com.google.android.material.button.MaterialButton note;
     final LinearLayout labels;
-    private final String day, slot, scope, account;
+    private final String day, slot, scope, account, category;
+    private final boolean future;
     private final Activity activity;
     private final OfflineRuntime runtime;
     private final NativeVoiceInput voice;
@@ -26,55 +28,56 @@ final class QuickCaptureSheet {
     private boolean busy;
 
     QuickCaptureSheet(Activity activity, OfflineRuntime runtime, NativeVoiceInput voice, boolean notes,
-                      String day, Bundle restored) throws Exception {
+                      String day, String category, boolean future, String legacySlot, String legacyText, boolean keyboard, Bundle restored) throws Exception {
         this.activity = activity;
         this.runtime = runtime;
         this.voice = voice;
-        this.day = day;
+        this.day = day; this.category=category; this.future=future;
         JSONObject state = runtime.repository.snapshot();
         scope = state.optString("scope_id");
         account = state.optString("account_id");
-        slot = "quick:" + account + ":" + scope + ":" + day;
-        dialog = new BottomSheetDialog(activity);
-        LinearLayout panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        int space = activity.getResources().getDimensionPixelSize(R.dimen.space_page);
-        int section = activity.getResources().getDimensionPixelSize(R.dimen.space_section);
-        panel.setPadding(section,space,section,section);
-        panel.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.SURFACE,24,false));
-        TextView title = new TextView(activity);
-        title.setText("快速记录");
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, activity.getResources().getDimension(R.dimen.type_heading));
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(activity.getColor(R.color.color_text));
-        if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
-        panel.addView(title);
-        RadioGroup types = new RadioGroup(activity);
-        types.setOrientation(LinearLayout.HORIZONTAL);
-        RadioButton todo = type(types,"待办");
-        note = type(types,"碎碎念");
-        (notes ? note : todo).setChecked(true);
+        String quickSlot="quick:" + account + ":" + scope + ":" + day + (future ? ":future" : "");
+        slot=restored!=null ? restored.getString("quick_slot",quickSlot) :
+                !legacyText.isEmpty() ? legacySlot : quickSlot;
+        LinearLayout panel=WorkbenchChrome.panel(activity,"快速记录");
+        int space=WorkbenchTheme.dp(activity,16);
+        com.google.android.material.button.MaterialButtonToggleGroup types=new com.google.android.material.button.MaterialButtonToggleGroup(activity);
+        types.setSingleSelection(true);
+        types.setSelectionRequired(true);
+        com.google.android.material.button.MaterialButton todo=type(types,"待办");
+        note=type(types,"碎碎念");
+        types.check((notes ? note : todo).getId());
         panel.addView(types);
         editor = new EditText(activity);
         editor.setHint("记下此刻的事");
         editor.setMinLines(3);
-        editor.setText(runtime.repository.draft(slot));
+        editor.setText(slot.equals(legacySlot) ? legacyText : runtime.repository.draft(slot));
         int end = editor.length();
         int start = restored == null ? end : restored.getInt("quick_selection_start",end);
         int finish = restored == null ? end : restored.getInt("quick_selection_end",end);
         editor.setSelection(Math.max(0,Math.min(end,start)),Math.max(0,Math.min(end,finish)));
         editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
-        editor.setPadding(space,space,space,space);
+        editor.setPadding(space,space,WorkbenchTheme.dp(activity,56),space);
         editor.setBackground(WorkbenchTheme.input(activity,WorkbenchTheme.SURFACE));
         editor.setContentDescription("快记正文");
-        panel.addView(editor);
+        FrameLayout input=new FrameLayout(activity);
+        input.addView(editor,new FrameLayout.LayoutParams(-1,-2));
+        Button mic=new Button(activity);
+        WorkbenchChrome.iconButton(mic,"mic","语音输入",WorkbenchTheme.MUTED);
+        mic.setOnClickListener(v->record(false));
+        int touch=WorkbenchTheme.dp(activity,48);
+        input.addView(mic,new FrameLayout.LayoutParams(touch,touch,android.view.Gravity.END|android.view.Gravity.BOTTOM));
+        LinearLayout.LayoutParams inputLayout=new LinearLayout.LayoutParams(-1,-2);
+        inputLayout.setMargins(0,space,0,space);panel.addView(input,inputLayout);
         labels = new LinearLayout(activity);
         HorizontalScrollView strip = new HorizontalScrollView(activity);
+        strip.setHorizontalScrollBarEnabled(false);
         strip.addView(labels);
         panel.addView(strip);
         JSONArray names = new LocalFeatureRepository(runtime.repository).availableLabelNames();
         for (int i=0; i<names.length(); i++) {
-            CheckBox choice = new CheckBox(activity);
+            com.google.android.material.chip.Chip choice = new com.google.android.material.chip.Chip(activity);
+            choice.setCheckable(true);choice.setEnsureMinTouchTargetSize(true);
             String name = names.getString(i);
             choice.setText(name);
             choice.setMinimumHeight(WorkbenchTheme.dp(activity,48));
@@ -82,22 +85,16 @@ final class QuickCaptureSheet {
             labels.addView(choice);
         }
         strip.setVisibility(notes ? View.VISIBLE : View.GONE);
-        types.setOnCheckedChangeListener((group,id) -> strip.setVisibility(note.isChecked() ? View.VISIBLE : View.GONE));
-        Button mic = new Button(activity);
-        mic.setText("语音输入");
-        WorkbenchTheme.button(mic);
-        mic.setOnClickListener(v -> record(false));
-        panel.addView(mic);
-        save = new Button(activity);
-        save.setText("保存记录");
-        WorkbenchTheme.button(save);
-        save.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.ACCENT_MUTED,16,false));
-        save.setOnClickListener(v -> submit());
-        panel.addView(save);
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(panel);
-        dialog.setContentView(scroll);
-        dialog.setTitle("快速记录");
+        types.addOnButtonCheckedListener((group,id,checked)->strip.setVisibility(note.isChecked()?View.VISIBLE:View.GONE));
+        save=new Button(activity);save.setText("保存");WorkbenchChrome.primary(save);
+        save.setOnClickListener(v->submit());panel.addView(save);
+        dialog=WorkbenchChrome.sheet(activity,panel,"快速记录");
+        if(keyboard)dialog.setOnShowListener(shown->{
+            editor.requestFocus();
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    |android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            editor.post(()->activity.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(editor,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+        });
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence text,int start,int count,int after) {}
             public void onTextChanged(CharSequence text,int start,int before,int count) {
@@ -107,13 +104,11 @@ final class QuickCaptureSheet {
         });
     }
 
-    private RadioButton type(RadioGroup group,String label) {
-        RadioButton button = new RadioButton(activity);
-        button.setId(View.generateViewId());
-        button.setText(label);
-        button.setMinimumHeight(WorkbenchTheme.dp(activity,48));
-        group.addView(button);
-        return button;
+    private com.google.android.material.button.MaterialButton type(com.google.android.material.button.MaterialButtonToggleGroup group,String label) {
+        com.google.android.material.button.MaterialButton b=new com.google.android.material.button.MaterialButton(activity,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        b.setId(View.generateViewId());b.setCheckable(true);b.setText(label);b.setAllCaps(false);b.setTextSize(16);
+        b.setMinWidth(0);b.setMinimumHeight(WorkbenchTheme.dp(activity,48));
+        group.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
     }
 
     void record(boolean start) {
@@ -123,7 +118,7 @@ final class QuickCaptureSheet {
 
     void saveState(Bundle out) {
         if (!dialog.isShowing()) return;
-        out.putString("quick_day",day);
+        out.putString("quick_day",day);out.putString("quick_slot",slot);
         out.putBoolean("quick_note",note.isChecked());
         out.putInt("quick_selection_start", editor.getSelectionStart());
         out.putInt("quick_selection_end", editor.getSelectionEnd());
@@ -154,7 +149,10 @@ final class QuickCaptureSheet {
                         throw new IllegalStateException("工作台已切换，请核对草稿");
                     JSONObject body=new JSONObject().put("text",isNote ? value : value.trim());
                     if (isNote && tags.length()>0) body.put("labels",tags);
-                    runtime.repository.createFromDraft(isNote?"note_entry":"todo",isNote?"life":null,day,body,slot);
+                    if(!isNote && value.trim().length()>500)throw new IllegalArgumentException("待办最多 500 个字符");
+                    FutureTodoTimes.Counted repeat=future && !isNote ? FutureTodoTimes.read(value.trim()) : null;
+                    if(repeat!=null)runtime.repository.createCountedFutureTodos(repeat.text,repeat.repeat,repeat.times,slot);
+                    else runtime.repository.createFromDraft(isNote?"note_entry":future?"unscheduled_todo":"todo",isNote?category:null,!isNote&&future?null:day,body,slot);
                 }
                 runtime.changed();
                 runtime.requestSync();

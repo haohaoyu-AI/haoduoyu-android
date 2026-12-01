@@ -55,6 +55,19 @@ public final class WorkbenchTheme {
     public static Drawable icon(Context context,String name,int color) {
         int resource;
         switch (name) {
+            case "search": resource=R.drawable.ic_search; break;
+            case "sync": resource=R.drawable.ic_sync; break;
+            case "offline": resource=R.drawable.ic_offline; break;
+            case "clock": resource=R.drawable.ic_clock; break;
+            case "conflict": resource=R.drawable.ic_conflict; break;
+            case "check": resource=R.drawable.ic_check; break;
+            case "trash": resource=R.drawable.ic_trash; break;
+            case "calendar": resource=R.drawable.ic_calendar; break;
+            case "mic": resource=R.drawable.ic_mic; break;
+            case "phone": resource=R.drawable.ic_phone; break;
+            case "web": resource=R.drawable.ic_web; break;
+            case "down": resource=R.drawable.ic_down; break;
+            case "edit": resource=R.drawable.ic_edit; break;
             case "todo": resource=R.drawable.ic_todo; break;
             case "notes": resource=R.drawable.ic_notes; break;
             case "ideas": resource=R.drawable.ic_ideas; break;

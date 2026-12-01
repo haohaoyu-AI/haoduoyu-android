@@ -13,7 +13,19 @@ import org.json.JSONObject;
 
 /** The header and empty state scroll with the records. Only dated todo rows accept swipes. */
 final class WorkbenchList extends RecyclerView {
-    interface Swipe { void apply(JSONObject row, boolean right); }
+    enum Action { NONE, COMPLETE, POSTPONE, DELETE }
+    interface Swipe { void apply(JSONObject row, Action action); }
+    static Action gesture(float dx,int width) {
+        if (width <= 0 || Math.abs(dx) < width*.25f) return Action.NONE;
+        if (dx > 0) return Action.COMPLETE;
+        return -dx >= width*.65f ? Action.DELETE : Action.POSTPONE;
+    }
+    private float touchStart, travel;
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN) touchStart=event.getX();
+        travel=event.getX()-touchStart;
+        return super.dispatchTouchEvent(event);
+    }
     final LinearLayoutManager layout;
     BaseAdapter records;
 
@@ -64,32 +76,59 @@ final class WorkbenchList extends RecyclerView {
                 return i >= 0 && i < records.getCount() ? (JSONObject) records.getItem(i) : null;
             }
             private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-
+            private Action armed = Action.NONE;
+            private final java.util.Map<String,Action> releases = new java.util.HashMap<>();
+            private ViewHolder dragging;
+            @Override public float getSwipeThreshold(ViewHolder holder) {return .25f;}
+            @Override public float getSwipeEscapeVelocity(float defaultValue) {return Float.MAX_VALUE;}
+            @Override public void onSelectedChanged(ViewHolder holder,int action) {
+                if (dragging!=null && holder!=dragging) {
+                    JSONObject item=record(dragging);
+                    if(item!=null)releases.put(item.optString("entity_id"),gesture(travel,getWidth()));
+                }
+                armed=Action.NONE;
+                dragging=action==ItemTouchHelper.ACTION_STATE_SWIPE?holder:null;
+                super.onSelectedChanged(holder,action);
+            }
+            @Override public void clearView(RecyclerView view,ViewHolder holder) {
+                super.clearView(view,holder);
+                JSONObject item=record(holder);
+                if(item!=null)releases.remove(item.optString("entity_id"));
+            }
             @Override public void onChildDraw(android.graphics.Canvas canvas, RecyclerView list, ViewHolder holder,
                     float dx, float dy, int action, boolean active) {
-                if (action == ItemTouchHelper.ACTION_STATE_SWIPE && dx != 0) {
-                    View row = holder.itemView;
-                    int left = row.getLeft(), right = row.getRight();
+                if (action==ItemTouchHelper.ACTION_STATE_SWIPE && dx!=0) {
+                    View row=holder.itemView;
+                    Action threshold=gesture(dx,getWidth());
+                    if(active && threshold!=armed) {
+                        if(threshold!=Action.NONE)row.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                        armed=threshold;
+                    }
+                    JSONObject item=record(holder);
+                    Action display=active || item==null ? threshold : releases.getOrDefault(item.optString("entity_id"),threshold);
+                    boolean remove=dx<0 && display==Action.DELETE;
+                    int fg=getContext().getColor(dx>0?R.color.color_success:remove?R.color.color_danger:R.color.color_warning);
+                    paint.setColor(getContext().getColor(dx>0?R.color.color_success_container:remove?R.color.color_danger_container:R.color.color_warning_container));
+                    int left=row.getLeft(),right=row.getRight(),mid=(row.getTop()+row.getBottom())/2;
                     canvas.save();
-                    canvas.clipRect(dx > 0 ? left : right + dx, row.getTop(),
-                            dx > 0 ? left + dx : right, row.getBottom());
-                    paint.setColor(getContext().getColor(R.color.color_primary_muted));
-                    canvas.drawRect(left, row.getTop(), right, row.getBottom(), paint);
-                    paint.setColor(getContext().getColor(R.color.color_text));
-                    paint.setTextSize(getResources().getDimension(R.dimen.type_label));
-                    paint.setTextAlign(dx > 0 ? android.graphics.Paint.Align.LEFT : android.graphics.Paint.Align.RIGHT);
-                    float baseline = (row.getTop() + row.getBottom() - paint.ascent() - paint.descent()) / 2;
-                    int margin = getResources().getDimensionPixelSize(R.dimen.space_page);
-                    canvas.drawText(dx > 0 ? "完成" : "推迟或删除", dx > 0 ? left + margin : right - margin, baseline, paint);
+                    canvas.clipRect(dx>0?left:right+dx,row.getTop(),dx>0?left+dx:right,row.getBottom());
+                    canvas.drawRect(left,row.getTop(),right,row.getBottom(),paint);
+                    android.graphics.drawable.Drawable icon=WorkbenchTheme.icon(getContext(),dx>0?"check":remove?"trash":"calendar",fg);
+                    int size=WorkbenchTheme.dp(getContext(),display==Action.NONE?19:26);
+                    int margin=WorkbenchTheme.dp(getContext(),16), x=dx>0?left+margin:right-margin-size;
+                    icon.setBounds(x,mid-size/2,x+size,mid+size/2); icon.draw(canvas);
+                    paint.setColor(fg);paint.setTextSize(getResources().getDimension(R.dimen.type_label));
+                    paint.setTextAlign(dx>0?android.graphics.Paint.Align.LEFT:android.graphics.Paint.Align.RIGHT);
+                    canvas.drawText(dx>0?"完成":remove?"删除":"推迟",dx>0?x+size+margin/2:x-margin/2,mid-(paint.ascent()+paint.descent())/2,paint);
                     canvas.restore();
                 }
-                super.onChildDraw(canvas, list, holder, dx, dy, action, active);
+                super.onChildDraw(canvas,list,holder,dx,dy,action,active);
             }
-
-            @Override public void onSwiped(ViewHolder holder, int direction) {
-                JSONObject row = record(holder);
+            @Override public void onSwiped(ViewHolder holder,int direction) {
+                JSONObject row=record(holder);
+                Action action=row==null?null:releases.remove(row.optString("entity_id"));
                 rows.notifyDataSetChanged();
-                if (row != null) swipe.apply(row, direction == ItemTouchHelper.RIGHT);
+                if(row!=null && action!=null && action!=Action.NONE)swipe.apply(row,action);
             }
         }).attachToRecyclerView(this);
     }

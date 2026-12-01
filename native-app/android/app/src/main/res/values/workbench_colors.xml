@@ -1,11 +1,17 @@
 <resources>
-    <color name="color_background">#eee7e2</color>
-    <color name="color_surface">#fffaf7</color>
-    <color name="color_text">#24323f</color>
-    <color name="color_text_secondary">#62646b</color>
+    <color name="color_background">#f3f1ef</color>
+    <color name="color_surface">#fdfcfb</color>
+    <color name="color_text">#272625</color>
+    <color name="color_text_secondary">#62605e</color>
     <color name="color_primary">#a44e38</color>
-    <color name="color_primary_muted">#f7e2d7</color>
-    <color name="color_outline">#d8cac3</color>
-    <bool name="light_bars">true</bool>
+    <color name="color_primary_muted">#f4e7e2</color>
+    <color name="color_outline">#d9d7d4</color>
     <color name="color_on_primary">#ffffff</color>
+    <color name="color_success">#205b43</color>
+    <color name="color_success_container">#d8efe1</color>
+    <color name="color_warning">#76521b</color>
+    <color name="color_warning_container">#f7e8c8</color>
+    <color name="color_danger">#903336</color>
+    <color name="color_danger_container">#f7dbd9</color>
+    <bool name="light_bars">true</bool>
 </resources>
