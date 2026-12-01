@@ -27,6 +27,13 @@ jobs:
       - name: Build debug-signed preview and run JVM tests
         working-directory: native-app/android
         run: gradle --console=plain :app:assembleCloudPreview :app:testCloudPreviewUnitTest
+      - name: Check the installable APK identity
+        working-directory: native-app/android
+        run: |
+          apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.paritypreview' versionCode='50000' versionName='5.0.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - name: Summarize test results
         if: always()
         shell: python

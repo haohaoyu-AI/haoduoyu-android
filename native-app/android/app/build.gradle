@@ -25,7 +25,6 @@ android {
         cloudPreview {
             initWith release
             applicationIdSuffix '.paritypreview'
-            versionNameSuffix '-cloud'
             signingConfig signingConfigs.debug
             resValue 'string', 'app_name', '好多鱼原生·体验版'
         }
@@ -41,6 +40,14 @@ android {
             maxHeapSize = '1536m'
             systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
             systemProperty 'review.contract', rootProject.file('../verification/modules-read-contracts.synthetic.json').absolutePath
+        }
+    }
+}
+androidComponents {
+    onVariants(selector().withBuildType("cloudPreview")) { variant ->
+        variant.outputs.each { output ->
+            output.versionName.set("5.0.0-preview")
+            output.versionCode.set(50000)
         }
     }
 }
