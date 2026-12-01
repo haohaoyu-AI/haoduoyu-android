@@ -1881,6 +1881,16 @@ public final class NativeWorkbenchActivityTest {
         await("Daily rows not rendered",()->list.records.getCount()==2);
         measureWorkbench(activity,360,800);
         captureView(activity,workbenchRoot(activity),mode+"-today");
+        View first=list.findViewHolderForAdapterPosition(1).itemView;
+        long down=android.os.SystemClock.uptimeMillis();
+        float startX=40f, y=(first.getTop()+first.getBottom())/2f;
+        dispatchSwipeEvent(list,down,0,android.view.MotionEvent.ACTION_DOWN,startX,y);
+        dispatchSwipeEvent(list,down,30,android.view.MotionEvent.ACTION_MOVE,startX+36,y);
+        dispatchSwipeEvent(list,down,70,android.view.MotionEvent.ACTION_MOVE,startX+128,y);
+        captureView(activity,workbenchRoot(activity),mode+"-today-swipe");
+        assertTrue("A real gesture must translate the task",first.getTranslationX()>0);
+        dispatchSwipeEvent(list,down,100,android.view.MotionEvent.ACTION_CANCEL,startX+128,y);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,TimeUnit.MILLISECONDS);
         View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
         fab.performClick();
         QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
@@ -1906,6 +1916,12 @@ public final class NativeWorkbenchActivityTest {
         AlertDialog compare=ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(viewText(compare.getWindow().getDecorView()).contains("补上采访时间与地点"));
         captureView(activity,compare.getWindow().getDecorView(),mode+"-conflict");
+    }
+
+    private static void dispatchSwipeEvent(View view,long down,long elapsed,int action,float x,float y) {
+        android.view.MotionEvent event=android.view.MotionEvent.obtain(down,down+elapsed,action,x,y,0);
+        view.dispatchTouchEvent(event);
+        event.recycle();
     }
 
     private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {

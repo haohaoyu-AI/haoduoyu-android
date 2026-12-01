@@ -56,12 +56,36 @@ final class WorkbenchList extends RecyclerView {
             @Override public boolean onMove(RecyclerView view, ViewHolder from, ViewHolder to) { return false; }
             @Override public int getSwipeDirs(RecyclerView view, ViewHolder holder) {
                 JSONObject item = record(holder);
-                return item != null && "todo".equals(item.optString("source")) ? super.getSwipeDirs(view, holder) : 0;
+                if (item == null || !"todo".equals(item.optString("source"))) return 0;
+                return item.optBoolean("completed", item.optInt("completed") == 1) ? ItemTouchHelper.LEFT : super.getSwipeDirs(view, holder);
             }
             private JSONObject record(ViewHolder holder) {
                 int i = holder.getBindingAdapterPosition() - 1;
                 return i >= 0 && i < records.getCount() ? (JSONObject) records.getItem(i) : null;
             }
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            @Override public void onChildDraw(android.graphics.Canvas canvas, RecyclerView list, ViewHolder holder,
+                    float dx, float dy, int action, boolean active) {
+                if (action == ItemTouchHelper.ACTION_STATE_SWIPE && dx != 0) {
+                    View row = holder.itemView;
+                    int left = row.getLeft(), right = row.getRight();
+                    canvas.save();
+                    canvas.clipRect(dx > 0 ? left : right + dx, row.getTop(),
+                            dx > 0 ? left + dx : right, row.getBottom());
+                    paint.setColor(getContext().getColor(R.color.color_primary_muted));
+                    canvas.drawRect(left, row.getTop(), right, row.getBottom(), paint);
+                    paint.setColor(getContext().getColor(R.color.color_text));
+                    paint.setTextSize(getResources().getDimension(R.dimen.type_label));
+                    paint.setTextAlign(dx > 0 ? android.graphics.Paint.Align.LEFT : android.graphics.Paint.Align.RIGHT);
+                    float baseline = (row.getTop() + row.getBottom() - paint.ascent() - paint.descent()) / 2;
+                    int margin = getResources().getDimensionPixelSize(R.dimen.space_page);
+                    canvas.drawText(dx > 0 ? "完成" : "推迟或删除", dx > 0 ? left + margin : right - margin, baseline, paint);
+                    canvas.restore();
+                }
+                super.onChildDraw(canvas, list, holder, dx, dy, action, active);
+            }
+
             @Override public void onSwiped(ViewHolder holder, int direction) {
                 JSONObject row = record(holder);
                 rows.notifyDataSetChanged();

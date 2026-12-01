@@ -35,15 +35,19 @@ final class QuickCaptureSheet {
         scope = state.optString("scope_id");
         account = state.optString("account_id");
         slot = "quick:" + account + ":" + scope + ":" + day;
-        dialog = new BottomSheetDialog(activity, R.style.AppTheme);
+        dialog = new BottomSheetDialog(activity);
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         int space = activity.getResources().getDimensionPixelSize(R.dimen.space_page);
-        panel.setPadding(space,space,space,space);
+        int section = activity.getResources().getDimensionPixelSize(R.dimen.space_section);
+        panel.setPadding(section,space,section,section);
         panel.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.SURFACE,24,false));
         TextView title = new TextView(activity);
         title.setText("快速记录");
-        title.setTextSize(22);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, activity.getResources().getDimension(R.dimen.type_heading));
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(activity.getColor(R.color.color_text));
+        if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         panel.addView(title);
         RadioGroup types = new RadioGroup(activity);
         types.setOrientation(LinearLayout.HORIZONTAL);
@@ -56,6 +60,10 @@ final class QuickCaptureSheet {
         editor.setMinLines(3);
         editor.setText(runtime.repository.draft(slot));
         editor.setSelection(editor.length());
+        editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        editor.setPadding(space,space,space,space);
+        editor.setBackground(WorkbenchTheme.input(activity,WorkbenchTheme.SURFACE));
+        editor.setContentDescription("快记正文");
         panel.addView(editor);
         labels = new LinearLayout(activity);
         HorizontalScrollView strip = new HorizontalScrollView(activity);
@@ -66,6 +74,7 @@ final class QuickCaptureSheet {
             CheckBox choice = new CheckBox(activity);
             String name = names.getString(i);
             choice.setText(name);
+            choice.setMinimumHeight(WorkbenchTheme.dp(activity,48));
             choice.setChecked(restored != null && restored.getBoolean("quick_label:" + name));
             labels.addView(choice);
         }
@@ -73,10 +82,13 @@ final class QuickCaptureSheet {
         types.setOnCheckedChangeListener((group,id) -> strip.setVisibility(note.isChecked() ? View.VISIBLE : View.GONE));
         Button mic = new Button(activity);
         mic.setText("语音输入");
+        WorkbenchTheme.button(mic);
         mic.setOnClickListener(v -> record(false));
         panel.addView(mic);
         save = new Button(activity);
         save.setText("保存记录");
+        WorkbenchTheme.button(save);
+        save.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.ACCENT_MUTED,16,false));
         save.setOnClickListener(v -> submit());
         panel.addView(save);
         ScrollView scroll = new ScrollView(activity);

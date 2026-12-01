@@ -313,9 +313,9 @@ public final class NativeWorkbenchActivity extends Activity {
         noteActions=new LinearLayout(this);noteActions.setVisibility(View.GONE);
         noteLabelFilterButton=button("标签：全部 ▾");noteLabelFilterButton.setOnClickListener(v->showNoteLabelFilter());noteActions.addView(noteLabelFilterButton,new LinearLayout.LayoutParams(0,dp(48),1));
         Button history=button("历史日历");history.setOnClickListener(v->{if(runtime!=null)nativeNotes.showHistoryForSelectedDate();});noteActions.addView(history,new LinearLayout.LayoutParams(dp(100),dp(48)));pageControls.addView(noteActions);
-        search=new EditText(this);search.setSingleLine(true);search.setTextSize(16);search.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(search.getContext(),INK));search.setHintTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(search.getContext(),MUTED));search.setHint("搜索当前记录");search.setContentDescription("搜索当前模块的本机记录");
+        search=new EditText(this);search.setSingleLine(true);search.setMinHeight(dp(48));search.setTextSize(16);search.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(search.getContext(),INK));search.setHintTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(search.getContext(),MUTED));search.setHint("搜索当前记录");search.setContentDescription("搜索当前模块的本机记录");
         search.setPadding(dp(12),dp(8),dp(12),dp(8));search.setBackground(WorkbenchTheme.input(this,0xaaffffff));
-        LinearLayout.LayoutParams searchLayout=new LinearLayout.LayoutParams(-1,dp(44));searchLayout.setMargins(0,dp(8),0,dp(8));pageControls.addView(search,searchLayout);
+        LinearLayout.LayoutParams searchLayout=new LinearLayout.LayoutParams(-1,-2);searchLayout.setMargins(0,dp(8),0,dp(8));pageControls.addView(search,searchLayout);
         noteComposerControls=new LinearLayout(this);noteComposerControls.setVisibility(View.GONE);
         composerCategoryButton=button("新建：生活 ▾");composerCategoryButton.setTextSize(13);composerCategoryButton.setOnClickListener(v->chooseComposerCategory());noteComposerControls.addView(composerCategoryButton,new LinearLayout.LayoutParams(dp(132),dp(48)));
         composerLabelsButton=button("添加标签");composerLabelsButton.setOnClickListener(v->chooseComposerLabels());noteComposerControls.addView(composerLabelsButton,new LinearLayout.LayoutParams(0,dp(48),1));pageControls.addView(noteComposerControls);

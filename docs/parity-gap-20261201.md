@@ -1,11 +1,11 @@
 # 网页工作台与 Android 体验版对照 · 2026-12-01
 
-基线为网页 main 的 4484aa5 与 Android PR #2 的 34abc0e。按网页 web/core/constants.mjs 的六个导航入口和 router.mjs 的实际跳转拆分。overview、dashboard 都进入内容复盘；驾驶舱已存在。表内“一致”指所列业务能力在源码中对应，不代表通过 OPPO 真机验收。接口均相对 /api/v1。小约 1–2 人日，中约 3–5 人日，大约一周以上，包含合成数据回归。
+阶段一基线为网页 main 的 4484aa5 与 Android PR #2 的 34abc0e。按网页 web/core/constants.mjs 的六个导航入口和 router.mjs 的实际跳转拆分。overview、dashboard 都进入内容复盘；驾驶舱已存在。表内“一致”指所列业务能力在源码中对应，不代表通过 OPPO 真机验收。接口均相对 /api/v1。小约 1–2 人日，中约 3–5 人日，大约一周以上，包含合成数据回归。
 
 | 页面或操作（网页源码） | 状态 | Android 证据、差距和需要核对的契约 | 量 |
 |---|---|---|---|
 | 每日待办、翻日、备注（todos、todo-note-field） | 已有且一致 | NativeWorkbenchActivity、NativeTodoRemarkEditor 对应 /todos 的日期、正文、完成和备注；跨日保留独立草稿。 | 小 |
-| 未来待办（unscheduled-todos） | 已有但落后 | FutureTodoSchedule 能读 due_date，列表会显示截止日；SyncEngine 的 /period 写入只带 period、recurrence、version。网页还可设置和清除 due_date、按临期分组。须覆盖清空与旧记录无字段两例。 | 中 |
+| 未来待办（unscheduled-todos） | 已有且一致 | 第二阶段已对齐截止日设置、显式清除、按北京时间分为本周／下周／本月／下个月／不定五组，今日页展示三天内到期及已逾期事项。PATCH /unscheduled-todos/{id}/period 保留周期规则，按版本写入。 | 中 |
 | 周期计次（shared/todo-times） | 已有且一致 | FutureTodoTimes 按独立副本 UUID 合组，周/月和 1–7 次；验收覆盖北京时间跨年周、额外完成及离线重试。 | 小 |
 | 待办月历、常用和偏好（todo-month、todo-templates、todo-preferences） | 已有但落后 | TodoMonthActivity、TodoFeaturesActivity 区分本机与网站目录；同一模板的日期关联要先选择来源再刷新，网页直接从当前账号操作。 | 中 |
 | 待办智能解析与指令（todo-smart、todo-command） | 缺失 | 现有本机周期词解析只覆盖部分句式，未接 /todo-parse 与 /todo-command 的候选、确认和执行流程。 | 中 |
@@ -14,7 +14,7 @@
 | 建议和历史补标签（note-suggest、label-backfill） | 缺失 | 未见 /note-suggest、/note-entries/label-backfill 的建议预览、选择和批量应用。 | 中 |
 | 身体周小结（body-summary-controller） | 缺失 | 标签“大小便记录”下缺 /body-summary 的本周/上周统计、背景说明、生成及重做入口。 | 中 |
 | 日记小标题（diary-title-controller） | 已有且一致 | NativeDiaryTitleActivity 读取所选日的小标题、版本和身份再提交；保留空标题、拒绝非法字符、冲突保留本机输入。 | 小 |
-| 想法池（ideas） | 已有但落后 | NativeIdeasPanel 三栏已存在；公开目录只读，转待办关联保存在本机。网页先建待办再 POST /ideas/{id}/todos，关联失败须保留已建 todo_id；另有 /ideas/todo-text。 | 大 |
+| 想法池（ideas） | 已有但落后 | 第二阶段已打通新转换的待办关联。先保存待办和稳定的 UUID，写入授权生效、网站确认待办后，POST /ideas/{id}/todos；丢失回执时重放同一关联。旧版仅本机的历史关联维持原授权边界。网页另有 /ideas/todo-text；公开想法目录展示仍有差距。 | 大 |
 | AI 日报与一页纸（ai-reports） | 已有但落后 | NativeAiDailyActivity 可从完整本机汇报取最新一页纸、按北京时间的次日显示日报；网页按需读取汇报和实验区，APP 需显式刷新副本。 | 中 |
 | 待拍板、近七日历史和周报（ai-decisions、review-weekly） | 缺失 | 每日提醒已有；网页合并按日 work-reminders 形成待拍板区，另有 weekly 页签，原生日报尚无对应组合视图。 | 大 |
 | 驾驶舱（content-review、review-trends） | 已有但落后 | NativeContentReviewActivity 已有本周/上周/近30天、七日走势、散点和排行；网页直接载入账号数据，APP 依赖完整本机副本或手动读取，需补后台刷新与前期对比验收。 | 中 |
@@ -25,3 +25,5 @@
 | 操作日志（settings） | 已有但落后 | AuditActivity/AuditReader 有 /audit 的读取页；入口在设置→工作台工具，比网页日志页多一层；按架构审查意见保持只读。 | 小 |
 
 共 19 项：阶段一基线一致 6，落后 8，缺失 4，有意只放网页端 1。建议先处理想法转待办跨端关联、未来待办截止日、待拍板与周报、文章详情指标、待办智能指令。前两项影响跨端数据完整和到期提醒；后三项影响每日决策、阅读判断和高频录入。验证使用模拟身份、两个设备版本、跨北京时间零点样例；写入先读并携带 version，遇到冲突让用户选择，接口允许时复用原请求标识。状态来自源码，本轮未操作生产数据。
+
+第二阶段复核后，一致 7 项、落后 7 项、缺失 4 项、仅网页管理 1 项。想法池的关联写入已交付，整页仍计入落后。

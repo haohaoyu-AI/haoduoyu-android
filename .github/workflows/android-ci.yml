@@ -25,6 +25,17 @@ jobs:
       - name: Build debug-signed preview and run JVM tests
         working-directory: native-app/android
         run: gradle --console=plain :app:assembleCloudPreview :app:testCloudPreviewUnitTest
+      - name: Summarize test results
+        if: always()
+        shell: python
+        run: |
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(f).getroot() for f in glob.glob("native-app/android/app/build/test-results/testCloudPreviewUnitTest/TEST-*.xml")]
+          if suites:
+              totals = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print("JVM test results", totals, file=summary)
+              print(totals)
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -39,7 +50,7 @@ jobs:
         shell: bash
         run: |
           for mode in light dark; do
-            for page in today capture notes conflict; do
+            for page in today today-swipe capture notes conflict; do
               test -s "validation/p0/$mode-$page.png"
             done
             test -s "validation/native-current-review/$mode-review-360.png"

@@ -2,6 +2,7 @@
 <resources>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/color_primary</item>
+        <item name="bottomSheetDialogTheme">@style/QuickCaptureDialog</item>
         <item name="colorSurface">@color/color_surface</item>
         <item name="colorOnSurface">@color/color_text</item>
         <item name="android:fontFamily">sans</item>
@@ -11,5 +12,9 @@
         <item name="android:statusBarColor">@color/color_background</item>
         <item name="android:navigationBarColor">@color/color_surface</item>
         <item name="android:windowBackground">@color/color_background</item>
+    </style>
+    <style name="QuickCaptureDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="colorSurface">@color/color_surface</item>
+        <item name="colorPrimary">@color/color_primary</item>
     </style>
 </resources>
