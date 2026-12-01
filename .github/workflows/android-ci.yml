@@ -62,17 +62,20 @@ jobs:
         shell: bash
         run: |
           for mode in light dark; do
-            for page in today today-swipe today-delete today-200 empty capture notes conflict; do
+            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect widget; do
               test -s "validation/p0/$mode-$page.png"
             done
             test -s "validation/native-current-review/$mode-review-360.png"
           done
+          test -s validation/p0/native-ideas-360x800.png
+          test -s validation/native-ai-daily-renders/ai-daily-reminders-360.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-visual-after
           path: |
             validation/p0/*.png
+            validation/native-ai-daily-renders/ai-daily-reminders-360.png
             validation/native-current-review/*-review-360.png
           if-no-files-found: error
   baseline:

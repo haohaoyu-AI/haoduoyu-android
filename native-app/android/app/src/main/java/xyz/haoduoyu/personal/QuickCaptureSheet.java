@@ -93,6 +93,10 @@ final class QuickCaptureSheet {
         }
         strip.setVisibility(notes ? View.VISIBLE : View.GONE);
         types.addOnButtonCheckedListener((group,id,checked)->strip.setVisibility(note.isChecked()?View.VISIBLE:View.GONE));
+        Button assist=new Button(activity);assist.setText(notes?"碎碎念建议":"智能解析与指令");
+        WorkbenchTheme.button(assist);assist.setOnClickListener(v->analyze());
+        types.addOnButtonCheckedListener((group,id,checked)->assist.setText(note.isChecked()?"碎碎念建议":"智能解析与指令"));
+        panel.addView(assist);
         save=new Button(activity);save.setText("保存");WorkbenchChrome.primary(save);
         save.setOnClickListener(v->submit());panel.addView(save);
         dialog=WorkbenchChrome.sheet(activity,panel,"快速记录");
@@ -142,6 +146,64 @@ final class QuickCaptureSheet {
         }
     }
 
+    private boolean analyzing;
+    private void analyze(){
+        String input=editor.getText().toString().trim();boolean isNote=note.isChecked();
+        if(busy||analyzing||input.isEmpty()){editor.setError("请先输入内容，或等待上一次分析");return;}
+        JSONObject state=runtime.repository.snapshot();
+        java.util.List<JSONObject> rows=WebsiteAssist.candidates(state,day);
+        new android.app.AlertDialog.Builder(activity).setTitle(isNote?"向网站请求碎碎念建议":"向网站请求待办建议")
+                .setMessage(isNote?"发送当前文字和标签供分析。建议会先显示给你选择。":"发送当前文字及最多 "+rows.size()+" 项候选待办供网站匹配。你确认后才执行。")
+                .setNegativeButton("取消",null).setPositiveButton("分析",(d,w)->{
+                    analyzing=true;
+                    JSONArray all=new JSONArray(),current=new JSONArray();
+                    for(int i=0;i<labels.getChildCount();i++){CheckBox b=(CheckBox)labels.getChildAt(i);all.put(b.getText().toString());if(b.isChecked())current.put(b.getText().toString());}
+                    WebsiteAssist.query(activity,runtime,state,api->isNote?WebsiteAssist.post(api,"/note-suggest",
+                            new JSONObject().put("text",input).put("labels",all).put("current",current)):
+                            WebsiteAssist.readTodo(api,input,future,rows),p->{
+                        analyzing=false;if(!dialog.isShowing()||busy||isNote!=note.isChecked()||!input.equals(editor.getText().toString().trim()))return;
+                        if(isNote)reviewNoteSuggestions(p,input,state);else confirmSuggestion(p,rows,input,false);
+                    },reason->{analyzing=false;editor.setError(reason);});
+                }).show();
+    }
+    private void reviewNoteSuggestions(JSONObject p,String input,JSONObject state){
+        java.util.List<String> choices=new java.util.ArrayList<>();
+        java.util.List<Runnable> use=new java.util.ArrayList<>();
+        JSONArray tags=p.optJSONArray("labels"),todos=p.optJSONArray("todos");
+        if(todos==null){todos=new JSONArray();if(p.optJSONObject("todo")!=null)todos.put(p.optJSONObject("todo"));}
+        for(int i=0;i<todos.length();i++){JSONObject item=todos.optJSONObject(i);if(item==null||item.optString("text").trim().isEmpty())continue;
+            choices.add("转成待办 · "+item.optString("text"));use.add(()->confirmSuggestion(item,java.util.Collections.emptyList(),input,true));}
+        for(int i=0;tags!=null&&i<tags.length();i++){String tag=tags.optString(i);
+            for(int j=0;j<labels.getChildCount();j++){CheckBox b=(CheckBox)labels.getChildAt(j);
+                if(tag.contentEquals(b.getText())&&!b.isChecked()){choices.add("选用标签 · "+tag);use.add(()->b.setChecked(true));break;}}}
+        if(choices.isEmpty()){editor.setError("网站没有建议，可以直接保存原文");return;}
+        new android.app.AlertDialog.Builder(activity).setTitle("选择一条建议").setItems(choices.toArray(new String[0]),(d,i)->use.get(i).run()).setNegativeButton("保留原文",null).show();
+    }
+    private final java.util.Set<String> acceptedNotes=new java.util.HashSet<>();
+    private void confirmSuggestion(JSONObject p,java.util.List<JSONObject> rows,String input,boolean keepNote){
+        String action=p.optString("action","");JSONObject target=null;
+        for(JSONObject row:rows)if(row.optString("source_id").equals(p.optString("id")))target=row;
+        if(!action.isEmpty()&&(target==null||!("delete".equals(action)||"complete".equals(action)||"reschedule".equals(action)))){editor.setError("网站未匹配到当前待办");return;}
+        JSONObject shown=target;
+        String title="delete".equals(action)?"删除待办":"complete".equals(action)?"标记完成":"reschedule".equals(action)?"调整日期或周期":"新建待办";
+        String dest=WebsiteAssist.destination(p,day,future&&!keepNote);
+        String desc=(shown==null?p.optString("text"):shown.optString("text"))+("\n"+(action.isEmpty()||"reschedule".equals(action)?dest:shown.isNull("date")?"未来待办":shown.optString("date")));
+        if(!p.isNull("count"))desc+=" · "+p.optString("count")+" 次";
+        String token=input+"\n"+p.toString();
+        if(keepNote&&acceptedNotes.contains(token)){editor.setError("这条建议已转成待办");return;}
+        new android.app.AlertDialog.Builder(activity).setTitle(title).setMessage(desc).setNegativeButton("取消",null)
+                .setPositiveButton("确认"+title,(d,w)->{
+                    if(busy||!dialog.isShowing()||!input.equals(editor.getText().toString().trim()))return;
+                    busy=true;editor.setEnabled(false);save.setEnabled(false);dialog.setCancelable(false);
+                    runtime.local.execute(()->{try{
+                        runtime.repository.applySuggestion(p,shown,day,future&&!keepNote,account,scope,keepNote?null:slot);
+                        runtime.changed();runtime.requestSync();
+                        activity.runOnUiThread(()->{if(keepNote){acceptedNotes.add(token);unlockAssist();WebsiteAssist.message(activity,"待办已保存，碎碎念原文仍在");}
+                            else{submitted=true;dialog.dismiss();}});
+                    }catch(Exception failure){activity.runOnUiThread(()->{unlockAssist();editor.setError(failure.getMessage());});}});
+                }).show();
+    }
+    private void unlockAssist(){busy=false;editor.setEnabled(true);save.setEnabled(true);dialog.setCancelable(true);}
     private void submit() {
         String value=editor.getText().toString();
         boolean isNote=note.isChecked();

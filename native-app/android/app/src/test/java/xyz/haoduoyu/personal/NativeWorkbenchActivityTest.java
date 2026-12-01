@@ -1991,6 +1991,14 @@ public final class NativeWorkbenchActivityTest {
         await("Daily rows not rendered",()->list.records.getCount()==2);
         measureWorkbench(activity,360,800);
         captureView(activity,workbenchRoot(activity),mode+"-today");
+        android.widget.FrameLayout itemBox=(android.widget.FrameLayout)list.findViewHolderForAdapterPosition(1).itemView;
+        assertTrue(itemBox.getChildAt(0).performLongClick());
+        measureWorkbench(activity,360,800);captureView(activity,workbenchRoot(activity),mode+"-multiselect");
+        invoke(activity,"handleBack");measureWorkbench(activity,360,800);
+        android.widget.FrameLayout widgetHost=new android.widget.FrameLayout(activity);
+        View widget=TodayWidget.views(activity,runtime.repository.snapshot(),beijingToday()).apply(activity,widgetHost);
+        widgetHost.setBackgroundColor(activity.getColor(R.color.color_background));widgetHost.addView(widget,new android.widget.FrameLayout.LayoutParams(-1,-2));
+        captureView(activity,widgetHost,mode+"-widget");
         View first=list.findViewHolderForAdapterPosition(1).itemView;
         long down=android.os.SystemClock.uptimeMillis();
         float startX=40f, y=(first.getTop()+first.getBottom())/2f;

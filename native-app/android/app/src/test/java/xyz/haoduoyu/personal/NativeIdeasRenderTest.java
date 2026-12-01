@@ -187,6 +187,7 @@ public final class NativeIdeasRenderTest {
         view.draw(new Canvas(bitmap));
         File folder = new File(System.getProperty("native.workbench.screenshotDir",
                 "build/idea-renders"));
+        if(name.equals("native-ideas-360x800.png"))folder=new File("../../../validation/p0");
         assertTrue(folder.isDirectory() || folder.mkdirs());
         File file = new File(folder, name);
         try (FileOutputStream stream = new FileOutputStream(file)) {

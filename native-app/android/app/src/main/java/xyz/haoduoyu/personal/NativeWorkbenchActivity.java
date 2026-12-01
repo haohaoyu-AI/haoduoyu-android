@@ -91,7 +91,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if(runtime==null || !(TodayWidget.QUICK_NOTE.equals(action)||TodayWidget.QUICK_TODO.equals(action)))return;
         launch.setAction(null);
         if(quickCapture!=null && quickCapture.dialog.isShowing())return;
-        date=today();todoPanel="today";tab=TodayWidget.QUICK_NOTE.equals(action)?"life":"todo";
+        date=today();todoPanel="daily";tab=TodayWidget.QUICK_NOTE.equals(action)?"life":"todo";
         restoreComposer();render();openQuickCapture(false,null);
     }
     private void openQuickCapture(boolean record, Bundle saved) {

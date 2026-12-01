@@ -110,6 +110,12 @@ public final class LocalFeatureRepository {
     public String createTemplate(String value) throws Exception {
         String text = todoText(value), id = UUID.randomUUID().toString();
         mutate(features -> {
+            addTemplate(features,id,text);
+        });
+        return id;
+    }
+
+    static void addTemplate(JSONObject features,String id,String text) throws Exception {
             JSONObject templates = features.getJSONObject("templates");
             if (templates.length() >= MAX_TEMPLATES)
                 throw new IllegalStateException("本机常用事项已达安全容量，原归档和删除记录保留");
@@ -117,8 +123,6 @@ public final class LocalFeatureRepository {
             templates.put(id, new JSONObject().put("id", id).put("text", text).put("version", 1)
                     .put("archived", false).put("deleted", false).put("created_at", now).put("updated_at", now)
                     .put("archived_at", JSONObject.NULL).put("deleted_at", JSONObject.NULL));
-        });
-        return id;
     }
 
     public void renameTemplate(String id, String value, long expectedVersion) throws Exception {
@@ -261,7 +265,7 @@ public final class LocalFeatureRepository {
         }
     }
 
-    private static JSONObject normalized(JSONObject raw) throws Exception {
+    static JSONObject normalized(JSONObject raw) throws Exception {
         if (raw.length() == 0) {
             raw.put("schema", 1).put("labels", new JSONObject()
                             .put(LIFE, labelRow(LIFE, true, null)).put(WORK, labelRow(WORK, true, null)))

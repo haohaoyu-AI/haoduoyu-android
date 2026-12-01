@@ -894,6 +894,61 @@ public final class LocalRepository {
         enqueue(candidate, row, "complete");
     }
 
+    public synchronized void applySuggestion(JSONObject proposal, JSONObject shown, String day, boolean future,
+            String account,String scope,String slot) throws Exception {
+        if(!account.equals(state.optString("account_id"))||!scope.equals(state.optString("scope_id")))
+            throw new IllegalStateException("工作台已切换，请重新读取候选");
+        java.time.LocalDate.parse(day);
+        if(shown!=null){
+            String key=shown.getString("entity_id"),action=proposal.getString("action");
+            if(!JsonUtil.equal(editableEntry(state,key).getJSONObject("local"),shown)||deleted(shown)||completed(shown)
+                    ||!shown.getString("source_id").equals(proposal.getString("id")))throw new IllegalStateException("待办已变化，请重新分析");
+            boolean dated="todo".equals(shown.getString("source"));
+            if(!dated&&!"unscheduled_todo".equals(shown.getString("source")))throw new IllegalArgumentException("候选类型不正确");
+            if(!dated && "complete".equals(action)){completeFutureTodoToday(key);return;}
+            if(!dated && "reschedule".equals(action) && !proposal.isNull("date")){moveFutureTodo(key,proposal.getString("date"));return;}
+            change(candidate->{
+                if("complete".equals(action))setCompleteIn(candidate,key,true,"todo");
+                else if("delete".equals(action))removeIn(candidate,key);
+                else if("reschedule".equals(action)&&dated){
+                    String target=java.time.LocalDate.parse(proposal.getString("date")).toString();
+                    createIn(candidate,"todo",null,target,new JSONObject().put("text",shown.getString("text")));removeIn(candidate,key);
+                }else if("reschedule".equals(action)){
+                    String period=proposal.getString("period");if(!FutureTodoTimes.validPeriod(period))throw new IllegalArgumentException("周期无效");
+                    JSONObject detail=FutureTodoSchedule.forDisplay(candidate,key);
+                    if(detail==null)throw new IllegalStateException("请先核对这条未来待办的排期");
+                    String repeat=detail.optString("recurrence","");
+                    queueFutureSchedule(candidate,key,period,FutureTodoTimes.fits(period,repeat)?repeat:"");
+                }else throw new IllegalArgumentException("未知指令");
+            });return;
+        }
+        change(candidate->{
+            String text=proposal.getString("text").trim();if(text.isEmpty()||text.length()>500)throw new IllegalArgumentException("待办正文无效");
+            String when=proposal.optString("when","none");
+            boolean template="daily".equals(proposal.optString("kind"));
+            String date=template?day:"day".equals(when)?java.time.LocalDate.parse(proposal.getString("date")).toString()
+                    :!future && "none".equals(when)?day:null;
+            String key=createIn(candidate,date==null?"unscheduled_todo":"todo",null,date,new JSONObject().put("text",text));
+            if(date==null){
+                JSONObject schedule=new JSONObject();
+                if(!proposal.isNull("period")){String period=proposal.getString("period");if(!FutureTodoTimes.validPeriod(period))throw new IllegalArgumentException("周期无效");
+                    schedule.put("period",period).put("recurrence",proposal.optString("recurrence",""));}
+                if("deadline".equals(when))schedule.put("due_date",java.time.LocalDate.parse(proposal.getString("due_date")).toString());
+                if(schedule.length()>0)queueFutureSchedule(candidate,key,schedule);
+            }
+            if(template||!proposal.isNull("count")){
+                JSONObject features=LocalFeatureRepository.normalized(nativeFeaturesIn(candidate));
+                if(template){String id=UUID.randomUUID().toString();LocalFeatureRepository.addTemplate(features,id,text);
+                    features.getJSONObject("uses").put(id+"@"+day,new JSONObject().put("template_id",id).put("date",day).put("todo_key",key).put("text",text).put("template_version",1).put("created_at",Instant.now().toString()));}
+                if(!proposal.isNull("count") && date!=null){String count=proposal.optString("count");
+                    if(!count.matches("[1-9][0-9]{0,3}|∞"))throw new IllegalArgumentException("计次无效");
+                    TodoRemarks.saveIn(features,new TodoRemarks.Draft(key,date,account,scope,0,"0/"+count+" 次"));}
+                candidate.put("native_local_features_v1",features);
+            }
+            if(slot!=null)candidate.getJSONObject("drafts").remove(slot);
+        });
+    }
+
     public synchronized void applyTodoAction(JSONObject shown, boolean postpone) throws Exception {
         applyTodoBatch(java.util.Collections.singletonList(shown), postpone ? "postpone" : "delete");
     }
