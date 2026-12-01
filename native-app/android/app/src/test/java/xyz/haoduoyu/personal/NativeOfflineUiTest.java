@@ -327,6 +327,9 @@ public final class NativeOfflineUiTest {
                 writes.add(new JSONObject().put("path", path).put("body", new JSONObject(body.toString())));
                 return new ApiClient.Response(503, new JSONObject().put("error", new JSONObject().put("code", "SYNTHETIC_OFFLINE")));
             }
+            if (path.equals("/api/v1/workbench-snapshot/scope") || path.equals("/api/v1/workbench-snapshot/index?version=2")) {
+                return new ApiClient.Response(404, new JSONObject().put("error", new JSONObject().put("code", "NOT_FOUND")));
+            }
             JSONObject captured, wire = fixture.getJSONObject("wire");
             if (path.equals("/api/v1/auth/me")) captured = wire.getJSONObject("me");
             else if (path.equals("/api/v1/workbench-snapshot/index")) captured = wire.getJSONObject("index");

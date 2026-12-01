@@ -96,6 +96,13 @@ public final class LegacyEntryCompatibilityTest {
         assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP,
                 result.getFlags() & (Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)); return result;
     }
+    private void startNative(Intent target) throws Exception {
+        web = Robolectric.buildActivity(MainActivity.class, target).setup();
+        Intent next = Shadows.shadowOf(web.get()).getNextStartedActivity();
+        assertEquals(NativeWorkbenchActivity.class.getName(), next.getComponent().getClassName());
+        assertNull(field(MainActivity.class, "web").get(web.get()));
+        assertEquals(0, requests.get());
+    }
     private void startWeb(Intent target) throws Exception {
         web = Robolectric.buildActivity(MainActivity.class, target).setup(); settle();
         WebView view = (WebView) field(MainActivity.class, "web").get(web.get());
@@ -104,9 +111,9 @@ public final class LegacyEntryCompatibilityTest {
         assertEquals("Web content has no native toolbar or extra content row", 1, root.getChildCount());
         assertNull(field(OfflineRuntime.class, "instance").get(null)); assertEquals(0, requests.get());
     }
-    @Test public void explicitOldHistoryComponentWithoutADraftGoesToTheSharedWebShellWithoutOpeningAnOldStore() throws Exception {
+    @Test public void explicitOldHistoryComponentWithoutADraftOpensTheNativeWorkbenchWithoutOpeningAnOldStore() throws Exception {
         OfflineActivity activity = restore(null); assertTrue(activity.isFinishing());
-        assertEquals(0, editors(activity.getWindow().getDecorView())); startWeb(redirected(activity));
+        assertEquals(0, editors(activity.getWindow().getDecorView())); startNative(redirected(activity));
         assertFalse(RuntimeEnvironment.getApplication().getDatabasePath("haoduoyu-offline.db").exists());
     }
     @Test public void restoredDraftAndDifferentOldDatabaseDraftBothSurviveWithoutChangingTheOriginalBytes() throws Exception {
@@ -114,7 +121,7 @@ public final class LegacyEntryCompatibilityTest {
         String slot = "composer:memo:2026-10-26"; old.setDraft(slot, "Original persisted slot text"); old.setDraft("empty", "");
         byte[] original = disk.readRawPayload(); String recovered = "Different Bundle-only text 中文🐟";
         OfflineActivity activity = restore(saved(recovered)); settle(); assertTrue(activity.isFinishing());
-        assertEquals(0, editors(activity.getWindow().getDecorView())); startWeb(redirected(activity));
+        assertEquals(0, editors(activity.getWindow().getDecorView())); startNative(redirected(activity));
         List<LegacyRestoredDraft> values = LegacyRecoveryRuntime.get(activity).restoredDrafts();
         assertEquals(1, values.size()); assertEquals(recovered, values.get(0).draft());
         assertEquals("memo",values.get(0).tab());assertEquals("2026-10-26",values.get(0).date());
@@ -133,7 +140,7 @@ public final class LegacyEntryCompatibilityTest {
         assertEquals(2, values.size()); boolean empty = false, nullValue = false;
         for (LegacyRestoredDraft value : values) { empty |= "".equals(value.draft()); nullValue |= value.draft() == null; }
         assertTrue(empty); assertTrue(nullValue); assertTrue(LegacyRecoveryRuntime.get(second).hasLegacyRecords());
-        startWeb(target); assertLegacyShortcut();
+        startNative(target); assertLegacyShortcut();
         web.get().startActivity(new Intent(web.get(), LegacyRecoveryActivity.class));
         Intent recovery=Shadows.shadowOf(web.get()).getNextStartedActivity();
         assertEquals(LegacyRecoveryActivity.class.getName(),recovery.getComponent().getClassName());
@@ -199,7 +206,7 @@ public final class LegacyEntryCompatibilityTest {
     }
     private void assertLegacyShortcut() throws Exception {
         android.content.pm.PackageManager pm=web.get().getPackageManager();
-        android.content.pm.ActivityInfo main=pm.getActivityInfo(new android.content.ComponentName(web.get(),MainActivity.class),android.content.pm.PackageManager.GET_META_DATA);
+        android.content.pm.ActivityInfo main=pm.getActivityInfo(new android.content.ComponentName(web.get(),NativeWorkbenchActivity.class),android.content.pm.PackageManager.GET_META_DATA);
         assertEquals(R.xml.shortcuts,main.metaData.getInt("android.app.shortcuts"));
         assertFalse(pm.getActivityInfo(new android.content.ComponentName(web.get(),LegacyRecoveryActivity.class),0).exported);
         try (android.content.res.XmlResourceParser xml=web.get().getResources().getXml(R.xml.shortcuts)) {
