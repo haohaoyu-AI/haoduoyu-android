@@ -1993,6 +1993,10 @@ public final class NativeWorkbenchActivityTest {
         captureView(activity,workbenchRoot(activity),mode+"-today");
         android.widget.FrameLayout itemBox=(android.widget.FrameLayout)list.findViewHolderForAdapterPosition(1).itemView;
         assertTrue(itemBox.getChildAt(0).performLongClick());
+        measureWorkbench(activity,360,800);
+        android.widget.FrameLayout second=(android.widget.FrameLayout)list.findViewHolderForAdapterPosition(2).itemView;
+        assertTrue(second.getChildAt(0).performClick());
+        assertTrue(field(activity,"selectionMenu",Button.class).getText().toString().contains("2 项"));
         measureWorkbench(activity,360,800);captureView(activity,workbenchRoot(activity),mode+"-multiselect");
         activity.onBackPressed();measureWorkbench(activity,360,800);
         android.widget.FrameLayout widgetHost=new android.widget.FrameLayout(activity);
