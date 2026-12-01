@@ -1,0 +1,27 @@
+# 网页工作台与 Android 体验版对照 · 2026-12-01
+
+基线为网页 main 的 4484aa5 与 Android PR #2 的 34abc0e。按网页 web/core/constants.mjs 的六个导航入口和 router.mjs 的实际跳转拆分。overview、dashboard 都进入内容复盘；驾驶舱已存在。表内“一致”指所列业务能力在源码中对应，不代表通过 OPPO 真机验收。接口均相对 /api/v1。小约 1–2 人日，中约 3–5 人日，大约一周以上，包含合成数据回归。
+
+| 页面或操作（网页源码） | 状态 | Android 证据、差距和需要核对的契约 | 量 |
+|---|---|---|---|
+| 每日待办、翻日、备注（todos、todo-note-field） | 已有且一致 | NativeWorkbenchActivity、NativeTodoRemarkEditor 对应 /todos 的日期、正文、完成和备注；跨日保留独立草稿。 | 小 |
+| 未来待办（unscheduled-todos） | 已有且一致 | FutureTodoSchedule 与本机仓储处理 period、recurrence、due_date、移入指定日；联测应覆盖无截止日的旧记录。 | 小 |
+| 周期计次（shared/todo-times） | 已有且一致 | FutureTodoTimes 按独立副本 UUID 合组，周/月和 1–7 次；验收覆盖北京时间跨年周、额外完成及离线重试。 | 小 |
+| 待办月历、常用和偏好（todo-month、todo-templates、todo-preferences） | 已有但落后 | TodoMonthActivity、TodoFeaturesActivity 区分本机与网站目录；同一模板的日期关联要先选择来源再刷新，网页直接从当前账号操作。 | 中 |
+| 待办智能解析与指令（todo-smart、todo-command） | 缺失 | 现有本机周期词解析只覆盖部分句式，未接 /todo-parse 与 /todo-command 的候选、确认和执行流程。 | 中 |
+| 录音转文字（core/voice-input） | 已有且一致 | NativeVoiceInput 对待办和碎碎念复用识别服务，手动发送、55 秒截止、原稿和选区保护；需真机检验权限被拒、切后台。 | 小 |
+| 碎碎念、标签与历史（daily-notes、notes-month-controller） | 已有但落后 | NativeNotesPanel、NativeNotesHistoryPanel 有生活/工作、历史与标签；本机目录和网站目录分开，完整标签未知时需再读取，避免空集合误覆盖。 | 中 |
+| 建议和历史补标签（note-suggest、label-backfill） | 缺失 | 未见 /note-suggest、/note-entries/label-backfill 的建议预览、选择和批量应用。 | 中 |
+| 身体周小结（body-summary-controller） | 缺失 | 标签“大小便记录”下缺 /body-summary 的本周/上周统计、背景说明、生成及重做入口。 | 中 |
+| 日记小标题（diary-title-controller） | 已有且一致 | NativeDiaryTitleActivity 读取所选日的小标题、版本和身份再提交；保留空标题、拒绝非法字符、冲突保留本机输入。 | 小 |
+| 想法池（ideas） | 已有但落后 | NativeIdeasPanel 三栏已存在；公开目录只读，转待办关联保存在本机。网页先建待办再 POST /ideas/{id}/todos，关联失败须保留已建 todo_id；另有 /ideas/todo-text。 | 大 |
+| AI 日报与一页纸（ai-reports） | 已有但落后 | NativeAiDailyActivity 可从完整本机汇报取最新一页纸、按北京时间的次日显示日报；网页按需读取汇报和实验区，APP 需显式刷新副本。 | 中 |
+| 待拍板、近七日历史和周报（ai-decisions、review-weekly） | 缺失 | 每日提醒已有；网页合并按日 work-reminders 形成待拍板区，另有 weekly 页签，原生日报尚无对应组合视图。 | 大 |
+| 驾驶舱（content-review、review-trends） | 已有但落后 | NativeContentReviewActivity 已有本周/上周/近30天、七日走势、散点和排行；网页直接载入账号数据，APP 依赖完整本机副本或手动读取，需补后台刷新与前期对比验收。 | 中 |
+| 文章指标与详情（review-article-list、review-traffic-card、review-remarks） | 已有但落后 | 已有阅读/展现、点击率、套路、原文与参考文章。网页详情还组合流量来源、读完曲线和关联备注；原生主详情未呈现完整组合。应区分无数据和真实零。 | 大 |
+| 对标账号与爆文库（content-review、review-benchmark-library） | 已有且一致 | NativeReviewParity 对应 benchmarkAccounts、benchmarkArticles；主页面有特征、分页和仿写引用。 | 小 |
+| 规则与提示词（content-review、review-prompt-page） | 已有且一致 | NativeReviewParity、NativeContentReviewActivity 按账号显示手册和提示词，分页检查 read_revision，支持复制全文。 | 小 |
+| AI 与授权、安全管理（settings、ai-settings-controller） | 缺失 | 原生设置已有本机恢复和诊断；缺网页的账号范围凭证创建/撤销、安全设置及 AI 配置入口。需复用站长身份与服务端权限。 | 大 |
+| 操作日志（settings） | 已有但落后 | AuditActivity/AuditReader 有 /audit 的读取页；须将其接入当前设置导航并对齐网页动作名称、筛选与可见范围。 | 小 |
+
+共 19 项：一致 7，落后 7，缺失 5。建议先处理想法转待办跨端关联、待拍板与周报、文章详情指标、待办智能指令、碎碎念标签目录。前两项分别影响跨端数据完整和每日决策；后三项直接影响阅读判断和高频录入。验证使用模拟身份、两个设备版本、跨北京时间零点样例；写入先读并携带 version，遇到冲突让用户选择，接口允许时复用原请求标识。状态来自源码，本轮未操作生产数据。

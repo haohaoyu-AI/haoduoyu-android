@@ -1,8 +1,6 @@
 name: Android CI
 on:
   pull_request:
-  push:
-    branches: [main, codex/app-v5-parity-ux]
 permissions:
   contents: read
 jobs:
