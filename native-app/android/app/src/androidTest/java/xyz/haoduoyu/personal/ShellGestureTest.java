@@ -45,7 +45,7 @@ public class ShellGestureTest {
             if ("true".equals(js(condition))) return;
             SystemClock.sleep(100);
         } while (SystemClock.elapsedRealtime() < until);
-        fail(condition);
+        fail(condition + " viewport and last pointer " + js("[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale,window.lastTouch]"));
     }
 
     private void gesture(String selector, float distance) throws Exception {
@@ -81,7 +81,14 @@ public class ShellGestureTest {
                 web.loadDataWithBaseURL(UrlPolicy.HOME, fixture, "text/html", "UTF-8", UrlPolicy.HOME);
             });
             expect("typeof window.hdyRefreshPage === 'function'");
-            gesture("input", 0);
+            ArrayBlockingQueue<Boolean> painted = new ArrayBlockingQueue<>(1);
+            device.runOnMainSync(() -> web.postVisualStateCallback(1, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) { painted.offer(true); }
+            }));
+            assertNotNull(painted.poll(10, TimeUnit.SECONDS));
+            js("document.addEventListener('pointerdown',e=>window.lastTouch=[e.target.tagName,e.clientX,e.clientY],true)");
+            SystemClock.sleep(1000);
+            gesture("label", 0);
             expect("document.querySelector('input').checked");
             gesture("[data-nav=notes]", 0);
             expect("location.search === '?page=notes'");
