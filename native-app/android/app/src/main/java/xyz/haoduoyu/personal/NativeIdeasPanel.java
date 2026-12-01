@@ -257,6 +257,7 @@ final class NativeIdeasPanel extends LinearLayout {
             }
         }
         if (readPublic) return card;
+        if(item.todos.isEmpty())card.addView(label("保存于本机想法池 · 尚未关联待办",14,WorkbenchTheme.MUTED),verticalSpace(8));
         if (!item.todos.isEmpty()) {
             card.addView(label("关联待办", 12, WorkbenchTheme.MUTED), verticalSpace(8));
             for (JSONObject todo : item.todos) {
@@ -271,7 +272,7 @@ final class NativeIdeasPanel extends LinearLayout {
         actions.addView(note);
         if (matches(0, item)) {
             Button convert = button("转成待办");
-            convert.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(convert.getContext(),WorkbenchTheme.ACCENT));
+            WorkbenchChrome.primary(convert);
             convert.setOnClickListener(v -> openConversion(item.key, item.text));
             actions.addView(convert);
         }
@@ -303,7 +304,7 @@ final class NativeIdeasPanel extends LinearLayout {
         boolean live = IdeaPool.live(row);
         String when = !live ? "已删除" : row.isNull("date") ? "未来待办" : prettyDate(row.optString("date"));
         String marker = !live ? "×" : IdeaPool.completed(row) ? "✓" : "○";
-        TextView view = label(marker + "  " + row.optString("text") + " · " + when + " · " + link, 13, WorkbenchTheme.INK);
+        TextView view = label(marker + "  " + row.optString("text") + " · " + "本机 / " + when + " · " + link, 13, WorkbenchTheme.INK);
         view.setPadding(dp(8), dp(5), dp(8), dp(5));
         view.setBackground(WorkbenchTheme.surface(activity, 0x82efe6e1, 8, false));
         return view;

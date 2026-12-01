@@ -240,7 +240,21 @@ public final class IdeaPool {
                 String noteId = note.getString("source_id"), todoId = todo.getString("source_id");
                 if (!UUID_PATTERN.matcher(noteId).matches() || !UUID_PATTERN.matcher(todoId).matches())
                     throw new IOException("关联记录标识无效");
-                JSONObject receipt = sender.send(noteId, todoId);
+                JSONObject receipt;
+                try {
+                    receipt = sender.send(noteId, todoId);
+                } catch(ApiClient.ApiException denied) {
+                    if(denied.status!=401)throw denied;
+                    core.mutateNativeFeatures(features->{
+                        if(!scope.equals(core.workspace().optString("scope_id")))throw new IOException("工作台已切换");
+                        JSONArray current=features.getJSONObject(LINKS).getJSONArray(key);
+                        for(int j=0;j<current.length();j++) {
+                            JSONObject item=current.getJSONObject(j);
+                            if(todoKey.equals(item.optString("todo_key")))item.put("auth_required",true);
+                        }
+                    });
+                    continue;
+                }
                 JSONArray confirmed = receipt.getJSONArray("todos");
                 boolean found = false;
                 for (int j = 0; j < confirmed.length(); j++)
@@ -255,6 +269,7 @@ public final class IdeaPool {
                         if (todoKey.equals(item.optString("todo_key"))) {
                             item.put("todo_id", todoId).put("linked_on_website", true);
                             item.remove("pending_link");
+                            item.remove("auth_required");
                         }
                     }
                 });
@@ -269,6 +284,7 @@ public final class IdeaPool {
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject link = rows.optJSONObject(i);
             if (link == null || !todoId.equals(link.optString("todo_id"))) continue;
+            if (link.optBoolean("auth_required")) return "本机已存 · 网站要求登录";
             if (link.optBoolean("pending_link")) return "待同步关联";
             if (link.optBoolean("linked_on_website")) return "网站已关联";
         }

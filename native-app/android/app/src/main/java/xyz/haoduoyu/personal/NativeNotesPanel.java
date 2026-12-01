@@ -158,7 +158,11 @@ final class NativeNotesPanel extends ScrollView {
         add.setCompoundDrawablePadding(dp(12));add.setPadding(dp(16),dp(12),dp(16),dp(12));
         add.setOnClickListener(v -> host.capture()); addToolbar.addView(add, new LinearLayout.LayoutParams(-1,-2));
         Button diaryTitle = button("日记小标题", true);
-        diaryTitle.setOnClickListener(v -> activity.startActivity(new android.content.Intent(activity, NativeDiaryTitleActivity.class)
+        diaryTitle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        diaryTitle.setPadding(dp(16),dp(12),dp(16),dp(12));diaryTitle.setTextSize(16);
+        diaryTitle.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.SURFACE,16,true));
+        diaryTitle.setCompoundDrawablesWithIntrinsicBounds(WorkbenchTheme.icon(activity,"edit",activity.getColor(R.color.color_text_secondary)),null,null,null);
+        diaryTitle.setCompoundDrawablePadding(dp(12));diaryTitle.setOnClickListener(v -> activity.startActivity(new android.content.Intent(activity, NativeDiaryTitleActivity.class)
                 .putExtra(NativeDiaryTitleActivity.DATE, date)));
 
         LinearLayout.LayoutParams addLayout = new LinearLayout.LayoutParams(-1, -2); addLayout.topMargin = dp(16); addLayout.bottomMargin = dp(16); todayPane.addView(addToolbar, addLayout);
@@ -200,7 +204,7 @@ final class NativeNotesPanel extends ScrollView {
         empty = label("这一天还没有记录。", 14, WorkbenchTheme.MUTED); empty.setGravity(Gravity.CENTER); empty.setPadding(0, dp(80), 0, dp(80)); empty.setCompoundDrawables(null,WorkbenchTheme.icon(activity,"notes",WorkbenchTheme.MUTED),null,null);
         empty.setCompoundDrawablePadding(dp(12));todayPane.addView(empty, new LinearLayout.LayoutParams(-1, -2));
         savedList = column(); todayPane.addView(savedList, new LinearLayout.LayoutParams(-1, -2));
-        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-2,-2));
+        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-1,-2));
         if (saved != null) {
             String previous = saved.getString("notes.view", "today");
             if ("history".equals(previous) || "labels".equals(previous) || "ideas".equals(previous)) selectedView = previous;

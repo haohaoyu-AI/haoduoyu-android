@@ -895,16 +895,29 @@ public final class LocalRepository {
     }
 
     public synchronized void applyTodoAction(JSONObject shown, boolean postpone) throws Exception {
-        String key = shown.getString("entity_id");
+        applyTodoBatch(java.util.Collections.singletonList(shown), postpone ? "postpone" : "delete");
+    }
+
+    /** Validate every displayed revision before committing any writes to the queue. */
+    public synchronized void applyTodoBatch(java.util.List<JSONObject> shownRows, String action) throws Exception {
+        if (!java.util.Arrays.asList("complete", "postpone", "delete").contains(action))
+            throw new IllegalArgumentException("未知的待办操作");
         change(candidate -> {
-            JSONObject row = editableEntry(candidate, key).getJSONObject("local");
-            if (!"todo".equals(row.optString("source")) || deleted(row) || !JsonUtil.equal(row, shown))
-                throw new IllegalStateException("待办已变化，请重新选择");
-            if (postpone) {
-                String day = java.time.LocalDate.parse(row.getString("date")).plusDays(1).toString();
-                createIn(candidate, "todo", null, day, new JSONObject().put("text", row.getString("text")));
+            for (JSONObject shown : shownRows) {
+                String key = shown.getString("entity_id");
+                JSONObject row = editableEntry(candidate, key).getJSONObject("local");
+                if (!"todo".equals(row.optString("source")) || deleted(row) || !JsonUtil.equal(row, shown))
+                    throw new IllegalStateException("待办已变化，请重新选择");
+                if ("complete".equals(action)) {
+                    setCompleteIn(candidate, key, true, "todo");
+                } else {
+                    if ("postpone".equals(action)) {
+                        String day = java.time.LocalDate.parse(row.getString("date")).plusDays(1).toString();
+                        createIn(candidate, "todo", null, day, new JSONObject().put("text", row.getString("text")));
+                    }
+                    removeIn(candidate, key);
+                }
             }
-            removeIn(candidate, key);
         });
     }
 

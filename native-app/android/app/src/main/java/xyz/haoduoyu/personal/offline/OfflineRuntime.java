@@ -61,7 +61,7 @@ public final class OfflineRuntime {
 
     public void listen(Runnable listener) { listeners.add(listener); }
     public void unlisten(Runnable listener) { listeners.remove(listener); }
-    public void changed() { for (Runnable listener : listeners) main.post(listener); }
+    public void changed() { local.execute(()->xyz.haoduoyu.personal.TodayWidget.refresh(context)); for (Runnable listener : listeners) main.post(listener); }
 
     /** Keep only the latest unsaved text per editor, while preserving FIFO with committed actions. */
     public void queueDraft(String slot, String value, Runnable failed) {

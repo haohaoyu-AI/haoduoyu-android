@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="capture_todo" android:icon="@drawable/ic_fish" android:shortcutShortLabel="@string/shortcut_todo">
+        <intent android:action="xyz.haoduoyu.personal.QUICK_TODO" android:targetPackage="xyz.haoduoyu.personal.paritypreview" android:targetClass="xyz.haoduoyu.personal.NativeWorkbenchActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="capture_note" android:icon="@drawable/ic_fish" android:shortcutShortLabel="@string/shortcut_note">
+        <intent android:action="xyz.haoduoyu.personal.QUICK_NOTE" android:targetPackage="xyz.haoduoyu.personal.paritypreview" android:targetClass="xyz.haoduoyu.personal.NativeWorkbenchActivity"/>
+    </shortcut>
     <shortcut android:shortcutId="legacy_records" android:enabled="true"
         android:icon="@drawable/ic_fish" android:shortcutShortLabel="@string/legacy_shortcut_label">
         <intent android:action="android.intent.action.VIEW"

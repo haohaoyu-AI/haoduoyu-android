@@ -86,6 +86,14 @@ public final class NativeWorkbenchActivity extends Activity {
     private NativeVoiceInput voiceInput;
     private QuickCaptureSheet quickCapture;
     private boolean startQuickVoiceWhenGranted;
+    private void openSystemCapture() {
+        Intent launch=getIntent();String action=launch.getAction();
+        if(runtime==null || !(TodayWidget.QUICK_NOTE.equals(action)||TodayWidget.QUICK_TODO.equals(action)))return;
+        launch.setAction(null);
+        if(quickCapture!=null && quickCapture.dialog.isShowing())return;
+        date=today();todoPanel="today";tab=TodayWidget.QUICK_NOTE.equals(action)?"life":"todo";
+        restoreComposer();render();openQuickCapture(false,null);
+    }
     private void openQuickCapture(boolean record, Bundle saved) {
         if (runtime == null) { error("正在读取本机记录"); return; }
         try {
@@ -121,6 +129,43 @@ public final class NativeWorkbenchActivity extends Activity {
     private String localCompletedMode = "strike", quickChipSignature = "";
     private EditText composer, search;
     private WorkbenchList list;
+    private Button selectionMenu;
+    private final java.util.LinkedHashMap<String,JSONObject> selection = new java.util.LinkedHashMap<>();
+    private String selectionScope = "";
+    private androidx.swiperefreshlayout.widget.SwipeRefreshLayout pull;
+    private String todoOrderSlot(JSONObject state) {
+        JSONObject workspace = state.optJSONObject("workspace");
+        return "todo-order:" + (workspace == null ? "" : workspace.optString("scope_id")) + ":" + date;
+    }
+    private void toggleSelection(JSONObject row) {
+        String key = row.optString("entity_id");
+        if (selection.remove(key) == null) selection.put(key,row);
+        refreshSelection();
+    }
+    private void refreshSelection() {
+        selectionMenu.setVisibility(selection.isEmpty() ? View.GONE : View.VISIBLE);
+        selectionMenu.setText("已选 "+selection.size()+" 项　·　批量操作 ▾");
+        adapter.notifyDataSetChanged();
+    }
+    private void selectionActions() {
+        String[] choices = {"完成所选","推迟一天","移到回收站","取消多选"};
+        new AlertDialog.Builder(this).setTitle("已选 "+selection.size()+" 项").setItems(choices,(d,i)->{
+            if (i==3) { selection.clear(); refreshSelection(); return; }
+            java.util.List<JSONObject> shown = new ArrayList<>(selection.values());
+            String action = new String[]{"complete","postpone","delete"}[i];
+            new AlertDialog.Builder(this).setMessage(choices[i]+"（"+shown.size()+" 项）？")
+                    .setNegativeButton("取消",null).setPositiveButton("确认",(confirm,which)->{
+                        selection.clear(); refreshSelection(); local(()->runtime.repository.applyTodoBatch(shown,action));
+                    }).show();
+        }).show();
+    }
+    private void persistOrder() {
+        if (displayedState==null) return;
+        String key=todoOrderSlot(displayedState);
+        JSONArray order=new JSONArray();
+        for(JSONObject row:adapter.data) order.put(row.optString("entity_id"));
+        local(()->runtime.repository.setUiState(key,order.toString()));
+    }
     private RecordAdapter adapter;
     private JSONObject displayedState;
     private Button save, dateButton, memoGroupButton;
@@ -247,7 +292,7 @@ public final class NativeWorkbenchActivity extends Activity {
                         latestDrafts.put(slot,typed);runtime.queueDraft(slot,typed,()->error("输入草稿尚未完成落盘"));
                     }
                     save.setEnabled(true);dateButton.setEnabled(true);for(int i=0;i<tabs.getChildCount();i++)tabs.getChildAt(i).setEnabled(true);for(int i=0;i<todoPanels.getChildCount();i++)todoPanels.getChildAt(i).setEnabled(true);
-                    runtime.listen(refresh);render();runtime.requestSync();openRequestedNativeSettings();
+                    runtime.listen(refresh);render();runtime.requestSync();openRequestedNativeSettings();openSystemCapture();
                     if(restoredSettings!=null){ensureSettingsSheet();settingsSheet.restore(restoredSettings);restoredSettings=null;}
                     todoRemarkEditor.restore(saved);
                     if (saved != null && saved.containsKey("quick_day")) openQuickCapture(false,saved);
@@ -356,7 +401,24 @@ public final class NativeWorkbenchActivity extends Activity {
         completedToggle.setOnClickListener(v->{completedExpanded=!completedExpanded;if(displayedState!=null)renderState(displayedState);});
         completedToggle.setPadding(dp(24),0,dp(16),0);footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
         empty.setCompoundDrawables(null,WorkbenchTheme.icon(this,"todo",MUTED),null,null);empty.setCompoundDrawablePadding(dp(12));
-        adapter=new RecordAdapter();list.bind(pageHeader,footer,completedToggle,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        adapter=new RecordAdapter();list.bind(pageHeader,footer,completedToggle,adapter,this::swipeTodo);pull=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
+        pull.addView(list);pageSurface.addView(pull,new FrameLayout.LayoutParams(-1,-1));
+        pull.setOnRefreshListener(()->{
+            if(runtime!=null){runtime.requestWebsiteRead(date);render();}
+            pull.setRefreshing(false);
+        });
+        selectionMenu=button("");selectionMenu.setOnClickListener(v->selectionActions());selectionMenu.setVisibility(View.GONE);
+        root.addView(selectionMenu,root.indexOfChild(pageSurface),new LinearLayout.LayoutParams(-1,-2));
+        list.reorder=new WorkbenchList.Reorder(){
+            public boolean active(){return !selection.isEmpty();}
+            public boolean move(int a,int b){
+                if(a<0||b<0||a==b||a>=adapter.getCount()||b>=adapter.getCount()||!search.getText().toString().isEmpty())return false;
+                JSONObject from=adapter.getItem(a),to=adapter.getItem(b);
+                if(from.optBoolean("completed",from.optInt("completed")==1)!=to.optBoolean("completed",to.optInt("completed")==1))return false;
+                adapter.data.add(b,adapter.data.remove(a));return true;
+            }
+            public void save(){persistOrder();}
+        };
         nativeNotes=new NativeNotesPanel(this,new NativeNotesPanel.Host(){
             public void navigate(String category,String selectedDate){changeNotePage(category,selectedDate);}
             public void changed(){render();if(runtime!=null)runtime.requestSync();}
@@ -827,11 +889,11 @@ public final class NativeWorkbenchActivity extends Activity {
         dateButton.setVisibility(compact||"memo".equals(tab)?View.GONE:View.VISIBLE);
         if(notesTab()){
             nativeNotes.query=search.getText().toString().trim();
-            list.setVisibility(View.GONE);nativeNotes.setVisibility(View.VISIBLE);
+            selection.clear();refreshSelection();pull.setVisibility(View.GONE);list.setVisibility(View.GONE);nativeNotes.setVisibility(View.VISIBLE);
             heading.setText("碎碎念");
             if(resumed)nativeNotes.resume();nativeNotes.bind(runtime,state,composeCategory(),date);updateWebsiteConnectionEntry();pageSurface.invalidate();return;
         }
-        nativeNotes.pause();nativeNotes.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);
+        nativeNotes.pause();nativeNotes.setVisibility(View.GONE);pull.setVisibility(View.VISIBLE);list.setVisibility(View.VISIBLE);
         boolean daily="todo".equals(tab)&&!futurePanel();
         todoPanels.setVisibility("todo".equals(tab)?View.VISIBLE:View.GONE);
         int inset = getResources().getDimensionPixelSize(R.dimen.space_page);
@@ -893,6 +955,16 @@ public final class NativeWorkbenchActivity extends Activity {
             }
         }
         visible.sort(Comparator.comparing((JSONObject row) -> row.optString("created_at")).thenComparing(row -> row.optString("entity_id")));
+        String nextScope=tab+":"+todoPanel+":"+todoOrderSlot(state);
+        if(!nextScope.equals(selectionScope)) {selection.clear();selectionScope=nextScope;refreshSelection();}
+        if(daily){
+            try {
+                JSONArray order=new JSONArray(state.getJSONObject("ui").optString(todoOrderSlot(state),"[]"));
+                java.util.HashMap<String,Integer> places=new java.util.HashMap<>();
+                for(int i=0;i<order.length();i++)places.put(order.getString(i),i);
+                visible.sort(Comparator.comparingInt(row->places.getOrDefault(row.optString("entity_id"),Integer.MAX_VALUE)));
+            } catch(org.json.JSONException invalidOrder) { /* Creation order remains the fallback. */ }
+        }
         repeatRows.clear();
         if (futurePanel()) {
             java.util.Set<String> folded = new java.util.HashSet<>();
@@ -1171,8 +1243,21 @@ public final class NativeWorkbenchActivity extends Activity {
                 return super.performAccessibilityAction(host,action,args);
             }
         }:null);
-        card.setOnClickListener(v -> { if (group != null) repeatActions(group); else if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
-        card.setOnLongClickListener(v -> { if (group != null) repeatActions(group); else rowActions(row); return true; });return card;
+        holder.actions.setOnTouchListener(null);
+        if(dailyRow && !selection.isEmpty()){
+            boolean chosen=selection.containsKey(key);
+            if(chosen)card.setBackgroundColor(getColor(R.color.color_primary_muted));
+            holder.circle.setOnClickListener(v->toggleSelection(row));
+            holder.circle.setContentDescription(chosen?"取消选择":"选择");
+            holder.actions.setVisibility(View.VISIBLE); holder.actions.setText("☰");
+            holder.actions.setContentDescription("拖动排序，仅本机；点按可上下移");
+            holder.actions.setOnTouchListener((v,event)->{if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)list.startMoving(v);return false;});
+            holder.actions.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("仅本机排序").setItems(new String[]{"上移","下移"},(dialog,i)->{
+                int pos=adapter.data.indexOf(row);if(list.reorder.move(pos,pos+(i==0?-1:1))){adapter.notifyDataSetChanged();persistOrder();}
+            }).show());
+        } else holder.actions.setText("⋯");
+        card.setOnClickListener(v -> { if(dailyRow && !selection.isEmpty())toggleSelection(row); else if (group != null) repeatActions(group); else if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
+        card.setOnLongClickListener(v -> { if(dailyRow)toggleSelection(row); else if (group != null) repeatActions(group); else rowActions(row); return true; });return card;
     }
 
     private static String localRemarkText(JSONObject state,String key,String date) {
@@ -2009,6 +2094,7 @@ public final class NativeWorkbenchActivity extends Activity {
     }
 
     private void handleBack() {
+        if(!selection.isEmpty()){selection.clear();refreshSelection();return;}
         if(settingsSheet!=null&&settingsSheet.handleBack())return;
         if(todoRemarkEditor!=null&&todoRemarkEditor.requestClose())return;
         if(composer==null){moveTaskToBack(true);return;}
@@ -2020,7 +2106,7 @@ public final class NativeWorkbenchActivity extends Activity {
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){handleBack();}
     @Override protected void onResume(){super.onResume();displayExportResults();alive=true;resumed=true;if(runtime!=null){runtime.listen(refresh);render();runtime.requestSync();}}
     @Override protected void onPause(){if(voiceInput!=null)voiceInput.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.pause();if(nativeNotes!=null)nativeNotes.pause();resumed=false;exportPreparationGeneration++;persistPosition();if(runtime!=null)runtime.unlisten(refresh);super.onPause();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(saving||editorSaving||todoRemarkEditor!=null&&todoRemarkEditor.isSaving()){error("正在保存当前内容，请完成后再从历史日历定位");return;}persistPosition();setIntent(intent);navigationRequested=false;readNoteNavigation(intent);if(navigationRequested&&runtime!=null){if(activeEditor!=null)activeEditor.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dismiss();restoreComposer();search.setText("");render();runtime.requestSync();list.setSelection(0);openRequestedNativeSettings();}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(saving||editorSaving||todoRemarkEditor!=null&&todoRemarkEditor.isSaving()){error("正在保存当前内容，请完成后再从历史日历定位");return;}persistPosition();setIntent(intent);openSystemCapture();navigationRequested=false;readNoteNavigation(intent);if(navigationRequested&&runtime!=null){if(activeEditor!=null)activeEditor.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dismiss();restoreComposer();search.setText("");render();runtime.requestSync();list.setSelection(0);openRequestedNativeSettings();}}
     @Override protected void onSaveInstanceState(Bundle out){if(quickCapture!=null)quickCapture.saveState(out);if(settingsSheet!=null)settingsSheet.saveState(out);if(todoRemarkEditor!=null)todoRemarkEditor.saveState(out);out.putString("draft_export_token",pendingDraftExport);out.putString("backup_export_token",pendingBackupExport);if(composer!=null){out.putString("tab",tab);out.putString("date",date);out.putString("todo_panel",todoPanel);out.putString("note_label_filter",selectedNoteLabel);out.putString("note_compose_category",noteComposeCategory);out.putString("requested_note_source_id",requestedNoteSourceId);if(!saving&&!notesTab())out.putString("draft",composer.getText().toString());if(nativeNotes!=null)nativeNotes.saveState(out);out.putString("draft_slot",slot);out.putString("query",search.getText().toString());if(activeEditor!=null&&activeEditor.isShowing()&&!editorSaving)out.putString("editor_key",editingKey);out.putInt("scroll",list.getFirstVisiblePosition());}super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){if(quickCapture!=null)quickCapture.dialog.dismiss();if(dateSheet!=null)dateSheet.dismiss();if(statusSheet!=null)statusSheet.dismiss();if(conflictSheet!=null)conflictSheet.dismiss();if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){
         xyz.haoduoyu.personal.offline.NativeBackupExportFile.discard(backupExportDirectory(),pendingBackupExport);pendingBackupExport="";

@@ -28,6 +28,17 @@ final class WorkbenchList extends RecyclerView {
         travel=event.getX()-touchStart;
         return super.dispatchTouchEvent(event);
     }
+    interface Reorder {
+        boolean active();
+        boolean move(int from, int to);
+        void save();
+    }
+    Reorder reorder;
+    private ItemTouchHelper gestures;
+    void startMoving(View child) {
+        ViewHolder holder = findContainingViewHolder(child);
+        if (holder != null && reorder != null && reorder.active()) gestures.startDrag(holder);
+    }
     final LinearLayoutManager layout;
     BaseAdapter records;
     private int completedStart = -1;
@@ -83,11 +94,22 @@ final class WorkbenchList extends RecyclerView {
         source.registerDataSetObserver(new DataSetObserver() {
             @Override public void onChanged() { rows.notifyDataSetChanged(); }
         });
-        new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT) {
-            @Override public boolean onMove(RecyclerView view, ViewHolder from, ViewHolder to) { return false; }
+        gestures = new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP | ItemTouchHelper.DOWN, ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT) {
+            private boolean moved;
+            @Override public boolean isLongPressDragEnabled() { return false; }
+            @Override public int getDragDirs(RecyclerView view, ViewHolder holder) {
+                return reorder != null && reorder.active() && record(holder) != null ? super.getDragDirs(view,holder) : 0;
+            }
+            @Override public boolean onMove(RecyclerView view, ViewHolder from, ViewHolder to) {
+                int a = from.getBindingAdapterPosition(), b = to.getBindingAdapterPosition();
+                if (reorder == null || !reorder.move(recordIndex(a),recordIndex(b))) return false;
+                rows.notifyItemMoved(a,b);
+                moved = true;
+                return true;
+            }
             @Override public int getSwipeDirs(RecyclerView view, ViewHolder holder) {
                 JSONObject item = record(holder);
-                if (item == null || !"todo".equals(item.optString("source"))) return 0;
+                if (reorder != null && reorder.active() || item == null || !"todo".equals(item.optString("source"))) return 0;
                 return item.optBoolean("completed", item.optInt("completed") == 1) ? ItemTouchHelper.LEFT : super.getSwipeDirs(view, holder);
             }
             private JSONObject record(ViewHolder holder) {
@@ -114,6 +136,7 @@ final class WorkbenchList extends RecyclerView {
             }
             @Override public void clearView(RecyclerView view,ViewHolder holder) {
                 super.clearView(view,holder);
+                if (moved) { moved = false; reorder.save(); }
                 JSONObject item=record(holder);
                 if(item!=null)releases.remove(item.optString("entity_id"));
             }
@@ -152,7 +175,8 @@ final class WorkbenchList extends RecyclerView {
                 rows.notifyDataSetChanged();
                 if(row!=null && action!=null && action!=Action.NONE)swipe.apply(row,action);
             }
-        }).attachToRecyclerView(this);
+        });
+        gestures.attachToRecyclerView(this);
     }
 
     int getFirstVisiblePosition() { return Math.max(0, layout.findFirstVisibleItemPosition()); }
