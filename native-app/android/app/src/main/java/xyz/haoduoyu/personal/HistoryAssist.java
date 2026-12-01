@@ -24,18 +24,20 @@ final class HistoryAssist {
         },this::failure);
     }
     private void applyLabels(JSONObject snapshot,String label,JSONArray items,boolean[] chosen){
+        final List<String> problems=new ArrayList<>();
+        final int[] completed={0};
         WebsiteAssist.query(activity,runtime,snapshot,api->{
-            int applied=0,failures=0;
             for(int i=0;i<chosen.length;i++)if(chosen[i]){
                 try{
                     JSONObject item=items.getJSONObject(i);String id=java.util.UUID.fromString(item.getString("id")).toString(),key="note-entry:"+id;
                     String path=ApiClient.PREFIX+"/note-entries/"+id;
                     JSONObject raw=api.object("GET",path,null,NoteLabelsProtocol.headers());
-                    if(!sameRevision(raw,item)||raw.optInt("labels_version")!=3||!raw.optBoolean("can_edit")||raw.optBoolean("deleted")||!raw.isNull("deleted_at"))
+                    if(!sameContent(raw,item)||raw.optInt("labels_version")!=3||!raw.optBoolean("can_edit")||raw.optBoolean("deleted")||!raw.isNull("deleted_at"))
                         throw new IllegalStateException("历史记录已变化");
                     JSONArray labels=NoteLabelsProtocol.normalizeLabels(raw.getJSONArray("labels"));
                     boolean exists=false;for(int j=0;j<labels.length();j++)if(label.equals(labels.getString(j)))exists=true;
                     if(!exists){
+                        if(!sameRevision(raw,item))throw new IllegalStateException("版本已更新，请重新获取建议");
                         labels.put(label);
                         JSONObject current=runtime.repository.snapshot(),entry=current.getJSONObject("entities").optJSONObject(key);
                         if(!sameWorkspace(snapshot,current))throw new IllegalStateException("工作台已切换");
@@ -55,15 +57,35 @@ final class HistoryAssist {
                             if(!id.equals(saved.optString("id"))||saved.optLong("version")<=raw.optLong("version"))throw new IllegalStateException("保存回执待核对");
                         }
                     }
-                    applied++;
-                }catch(Exception changed){failures++;}
+                    completed[0]++;
+                }catch(Exception changed){
+                    JSONObject item=items.optJSONObject(i);
+                    String date=item==null?"":item.optString("date");
+                    String detail=changed.getMessage()==null?"请重新读取":changed.getMessage();
+                    problems.add(date+" · "+detail);
+                    if(changed instanceof ApiClient.TransportException)throw changed;
+                    if(changed instanceof ApiClient.ApiException){
+                        int status=((ApiClient.ApiException)changed).status;
+                        if(status==401||status==403||status==429||status>=500)throw changed;
+                    }
+                }
             }
-            runtime.changed();runtime.requestSync();
-            return new JSONObject().put("ok",applied).put("failed",failures);
-        },r->failure("已处理 "+r.optInt("ok")+" 条"+(r.optInt("failed")==0?"":"，"+r.optInt("failed")+" 条未核实，请重新读取")),this::failure);
+            return new JSONObject();
+        },r->backfillReceipt(completed[0],problems,null),why->backfillReceipt(completed[0],problems,why));
+    }
+    private void backfillReceipt(int count,List<String> problems,String interrupted){
+        if(count>0){runtime.changed();runtime.requestSync();}
+        List<String> lines=new ArrayList<>(problems);
+        if(interrupted!=null)lines.add("已暂停后续记录，请稍后重新获取建议。"+interrupted);
+        if(lines.isEmpty()){failure("已处理 "+count+" 条记录");return;}
+        new AlertDialog.Builder(activity).setTitle("已处理 "+count+" 条").setMessage(String.join("\n",lines))
+                .setPositiveButton("知道了",null).show();
     }
     static boolean sameRevision(JSONObject row,JSONObject candidate){
-        return candidate.optLong("version",-2)==row.optLong("version",-1)&&candidate.optString("id").equals(row.optString("source_id",row.optString("id")))
+        return candidate.optLong("version",-2)==row.optLong("version",-1)&&sameContent(row,candidate);
+    }
+    static boolean sameContent(JSONObject row,JSONObject candidate){
+        return candidate.optString("id").equals(row.optString("source_id",row.optString("id")))
                 &&candidate.optString("date").equals(row.optString("date"))&&candidate.optString("category").equals(row.optString("category"))
                 &&candidate.optString("text").equals(row.optString("text"));
     }

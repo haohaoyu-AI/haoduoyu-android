@@ -45,7 +45,7 @@ public class WebsiteAssistTest {
     @Test public void historicalLabelSuggestionsRejectConcurrentTextAndVersionChanges()throws Exception{
         JSONObject item=new JSONObject().put("id","example").put("category","life").put("date","2026-11-30").put("version",3).put("text","合成");
         JSONObject local=new JSONObject(item.toString());local.put("source_id",local.remove("id"));
-        assertTrue(HistoryAssist.sameRevision(local,item));local.put("version",4);assertFalse(HistoryAssist.sameRevision(local,item));
+        assertTrue(HistoryAssist.sameRevision(local,item));local.put("version",4);assertFalse(HistoryAssist.sameRevision(local,item));assertTrue(HistoryAssist.sameContent(local,item));
         local.put("version",3).put("text","后来修改");assertFalse(HistoryAssist.sameRevision(local,item));
     }
 }
