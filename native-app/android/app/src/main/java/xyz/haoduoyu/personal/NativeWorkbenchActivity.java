@@ -82,7 +82,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private final java.util.Set<String> pendingTemplateUses = new java.util.HashSet<>();
     private String localCompletedMode = "strike", quickChipSignature = "";
     private EditText composer, search;
-    private ListView list;
+    private WorkbenchList list;
     private RecordAdapter adapter;
     private JSONObject displayedState;
     private Button save, dateButton, memoGroupButton;
@@ -252,12 +252,9 @@ public final class NativeWorkbenchActivity extends Activity {
             recovery.setOnClickListener(v->showLegacyData());root.addView(recovery);
         }
         pageSurface=new DailyPanelFrame();root.addView(pageSurface,new LinearLayout.LayoutParams(-1,0,1));
-        list=new ListView(this);list.setBackgroundColor(Color.TRANSPARENT);list.setDivider(null);list.setDividerHeight(0);
-        list.setVerticalScrollBarEnabled(false);list.setPadding(0,0,0,dp(24));list.setClipToPadding(false);list.setCacheColorHint(Color.TRANSPARENT);list.setItemsCanFocus(true);
-        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener(){
-            public void onScrollStateChanged(android.widget.AbsListView view,int state){}
-            public void onScroll(android.widget.AbsListView view,int first,int visible,int total){if(pageSurface!=null)pageSurface.invalidate();}
-        });
+        list=new WorkbenchList(this);
+        list.setPadding(0,0,0,dp(80));
+        list.setClipToPadding(false);
         pageHeader=new LinearLayout(this);pageHeader.setOrientation(LinearLayout.VERTICAL);pageHeader.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         pageControls=new LinearLayout(this);pageControls.setOrientation(LinearLayout.VERTICAL);pageControls.setPadding(dp(16),dp(16),dp(16),0);pageHeader.addView(pageControls);
         todoPanels = new LinearLayout(this);
@@ -324,10 +321,10 @@ public final class NativeWorkbenchActivity extends Activity {
         View feedbackSpace=new View(this);feedbackSpace.setTag("todo-feedback-space");pageControls.addView(feedbackSpace,new LinearLayout.LayoutParams(-1,dp(30)));
         View historySpace=new View(this);historySpace.setTag("todo-history-empty-space");pageControls.addView(historySpace,new LinearLayout.LayoutParams(-1,dp(30)));
         count=text("",12,MUTED);count.setPadding(0,dp(8),0,dp(8));pageControls.addView(count);
-        list.addHeaderView(pageHeader,null,false);
+        
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(32),0,dp(32),dp(20));
-        empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));list.addFooterView(footer,null,false);
-        adapter=new RecordAdapter();list.setAdapter(adapter);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
+        adapter=new RecordAdapter();list.bind(pageHeader,footer,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
         nativeNotes=new NativeNotesPanel(this,new NativeNotesPanel.Host(){
             public void navigate(String category,String selectedDate){changeNotePage(category,selectedDate);}
             public void changed(){render();if(runtime!=null)runtime.requestSync();}
@@ -1013,6 +1010,7 @@ public final class NativeWorkbenchActivity extends Activity {
     /** A repeated tap cannot enqueue the same stale completion state twice. */
     private void setTodoCompletion(String key,boolean complete){
         if(runtime==null||!pendingRecordWrites.add(key))return;
+        if (complete) list.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         adapter.notifyDataSetChanged();
         runtime.local.execute(()->{
             try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);render();runtime.requestSync();}});}
@@ -1020,18 +1018,45 @@ public final class NativeWorkbenchActivity extends Activity {
         });
     }
 
+    private void swipeTodo(JSONObject row, boolean right) {
+        if (right) {
+            if (!row.optBoolean("completed", row.optInt("completed") == 1))
+                setTodoCompletion(row.optString("entity_id"), true);
+        } else {
+            new AlertDialog.Builder(this).setTitle(row.optString("text"))
+                    .setItems(new String[]{"推迟一天", "移到回收站"}, (dialog, which) -> stageTodoAction(row, which == 0))
+                    .setNegativeButton("取消", null).show();
+        }
+    }
+
+    private void stageTodoAction(JSONObject row, boolean postpone) {
+        com.google.android.material.snackbar.Snackbar notice = com.google.android.material.snackbar.Snackbar.make(
+                pageSurface, postpone ? "即将推迟一天" : "即将移到回收站", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+        notice.setAction("撤销", ignored -> {});
+        notice.addCallback(new com.google.android.material.snackbar.Snackbar.Callback() {
+            @Override public void onDismissed(com.google.android.material.snackbar.Snackbar bar, int event) {
+                if (event == DISMISS_EVENT_TIMEOUT || event == DISMISS_EVENT_SWIPE || event == DISMISS_EVENT_CONSECUTIVE) {
+                    if (alive && !isFinishing()) local(() -> runtime.repository.applyTodoAction(row, postpone));
+                }
+            }
+        });
+        notice.show();
+    }
+
     private void rowActions(JSONObject row) {
         String source = row.optString("source"), key = row.optString("entity_id");
         if("unscheduled_todo".equals(source)){futureActions(row);return;}
         boolean todo="todo".equals(source),canEdit=!todo||unsentTodo(key);
         String remarkAction=todo?(localRemarkText(runtime.repository.snapshot(),key,row.optString("date")).isEmpty()?"添加备注":"编辑备注"):"";
-        List<String> options=new ArrayList<>();options.add(canEdit?"编辑":"复制并编辑为新待办");if(todo)options.add(remarkAction);if("memo_note".equals(source))options.add("复制到其他分组");options.add("复制内容");options.add("移到回收站");
+        List<String> options=new ArrayList<>();options.add(canEdit?"编辑":"复制并编辑为新待办");if(todo)options.add(remarkAction);if("memo_note".equals(source))options.add("复制到其他分组");options.add("复制内容");if(todo)options.add("推迟一天");options.add("移到回收站");
         new AlertDialog.Builder(this).setTitle("记录操作").setItems(options.toArray(new String[0]),(dialog,index)->{
             String action=options.get(index);
             if(todo&&remarkAction.equals(action)){if(todoRemarkEditor!=null)todoRemarkEditor.open(row);}
             else if("编辑".equals(action))editRecord(row);
             else if("复制并编辑为新待办".equals(action))copyTodoForEditing(row);
             else if("复制到其他分组".equals(action))copyMemoToGroup(row);
+            else if("推迟一天".equals(action))stageTodoAction(row,true);
+            else if(todo && "移到回收站".equals(action))stageTodoAction(row,false);
             else if("复制内容".equals(action))copy(row.optString("text",row.optString("body",row.optString("title"))));
             else new AlertDialog.Builder(this).setTitle("移到回收站？").setMessage("可从“设置 → 回收站”恢复。已开启同步时，删除也会同步到工作台；版本冲突会保留双方内容。").setPositiveButton("移到回收站",(confirm,which)->local(()->runtime.repository.remove(key))).setNegativeButton("取消",null).show();
         }).show();

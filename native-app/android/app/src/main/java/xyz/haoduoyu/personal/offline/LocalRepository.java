@@ -887,6 +887,20 @@ public final class LocalRepository {
         enqueue(candidate, row, "complete");
     }
 
+    public synchronized void applyTodoAction(JSONObject shown, boolean postpone) throws Exception {
+        String key = shown.getString("entity_id");
+        change(candidate -> {
+            JSONObject row = editableEntry(candidate, key).getJSONObject("local");
+            if (!"todo".equals(row.optString("source")) || deleted(row) || !JsonUtil.equal(row, shown))
+                throw new IllegalStateException("待办已变化，请重新选择");
+            if (postpone) {
+                String day = java.time.LocalDate.parse(row.getString("date")).plusDays(1).toString();
+                createIn(candidate, "todo", null, day, new JSONObject().put("text", row.getString("text")));
+            }
+            removeIn(candidate, key);
+        });
+    }
+
     public synchronized void remove(String key) throws Exception {
         change(candidate -> removeIn(candidate, key));
     }
