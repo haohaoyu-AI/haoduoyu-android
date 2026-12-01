@@ -15,7 +15,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
-final class WorkbenchChrome {
+public final class WorkbenchChrome {
     private WorkbenchChrome() {}
     static int dp(Context c,int n) {return WorkbenchTheme.dp(c,n);}
     static void iconButton(Button button,String name,String description,int color) {
@@ -36,7 +36,7 @@ final class WorkbenchChrome {
         result.setBounds(0,0,dp(c,48),dp(c,30));
         return result;
     }
-    static Drawable tab(Context c,boolean selected) {
+    public static Drawable tab(Context c,boolean selected) {
         GradientDrawable line=WorkbenchTheme.surface(c,selected?WorkbenchTheme.ACCENT:Color.TRANSPARENT,2,false);
         LayerDrawable layers=new LayerDrawable(new Drawable[]{line});
         layers.setLayerSize(0,dp(c,32),dp(c,3));

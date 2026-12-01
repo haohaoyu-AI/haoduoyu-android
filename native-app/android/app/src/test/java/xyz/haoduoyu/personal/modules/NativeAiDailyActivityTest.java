@@ -97,6 +97,7 @@ public final class NativeAiDailyActivityTest {
     @Test public void firstNativeAiDailyRendersAt360()throws Exception{
         seed("2026-10-28");NativeAiDailyActivity activity=launch(null);select(activity,"2026-10-28");ready(activity);
         render(activity,"ai-daily-reminders-360.png",360,800,0);
+        render(activity,"light-daily.png",360,800,0);
         button(root(),"日报").performClick();render(activity,"ai-daily-reports-calendar-360.png",360,800,0);
         render(activity,"ai-daily-reports-360.png",360,800,260);
         select(activity,"2026-10-29");ready(activity);button(root(),"每日提醒").performClick();render(activity,"ai-daily-local-empty-360.png",360,800,0);
@@ -105,6 +106,7 @@ public final class NativeAiDailyActivityTest {
     @Test @Config(qualifiers="w320dp-h700dp-port-mdpi")
     public void narrowNativeAiDailyShowsBothMonthControlsAndAllDayColumns()throws Exception{
         seed("2026-10-28");NativeAiDailyActivity activity=launch(null);select(activity,"2026-10-28");ready(activity);
+        assertTrue(byTag(root(),"ai_calendar_toggle").performClick());
         render(activity,"ai-daily-reminders-320.png",320,700,0);
         assertTrue(byTag(root(),"ai_day_2026-10-28").getWidth()>=40);
         assertTrue(shell(activity).navigation.getBottom()<=700);
@@ -154,6 +156,27 @@ public final class NativeAiDailyActivityTest {
         }
         assertTrue(all.indexOf("Grok bot：")<all.indexOf("Gemini："));assertTrue(all.indexOf("Gemini：")<all.indexOf("GPT："));assertTrue(all.contains("完整汇报尾部😀"));assertFalse(all.contains("今日工作不能混入"));
         assertFalse(all.contains(LocalDate.parse(today).minusDays(1).toString()+"\n"));assertTrue(status(activity).contains("工作日期未知"));assertEquals(0,identityOpens);
+    }
+    @Test @Config(qualifiers="w360dp-h800dp-port-night-mdpi")
+    public void decisionsAreReadOnlyAndWeekCanCrossMonthWithNoNetwork() throws Exception {
+        seed("2026-10-28");
+        NativeAiDailyActivity activity=launch(null);
+        select(activity,"2026-10-28");
+        ready(activity);
+        assertFalse(byTag(root(),"ai_day_2026-10-28").isShown());
+        assertTrue(byTag(root(),"ai_week_2026-11-01").isShown());
+        assertFalse(exact(root(),"确认下周访谈的日期").isClickable());
+        assertTrue(text(root()).contains("在 Grok 对话里回复"));
+        render(activity,"dark-daily.png",360,800,0);
+        byTag(root(),"ai_week_2026-11-01").performClick();
+        ready(activity);
+        assertEquals("2026-11-01",field(activity,"selectedDate",String.class));
+        byTag(root(),"ai_calendar_toggle").performClick();
+        Bundle saved = new Bundle();
+        controller.saveInstanceState(saved); close(); activity=launch(saved); ready(activity);
+        assertTrue(byTag(root(),"ai_day_2026-11-01").isShown());
+        assertFalse(byTag(root(),"ai_week_2026-11-01").isShown());
+        assertTrue(paths.isEmpty()); assertEquals(0,identityOpens);
     }
     @Test public void monthMovementKeepsTheSelectedDayAndLeapCalendarHasCorrectCells()throws Exception{
         NativeAiDailyActivity activity=withLocal();String selected=field(activity,"selectedDate",String.class);invoke(activity,"moveMonth",new Class<?>[]{int.class},-1);
@@ -233,11 +256,11 @@ public final class NativeAiDailyActivityTest {
         return AiDailyPresentationTest.collection(AiDailyPresentationTest.row("grok","Grok bot",yesterday+"\n合成 Grok 汇报。","2026-10-28T00:00:00Z"),AiDailyPresentationTest.row("gemini","Gemini",yesterday+"\n合成 Gemini 汇报。","2026-10-28T00:01:00Z"),AiDailyPresentationTest.row("gpt","GPT",yesterday+"\n"+longBody,"2026-10-28T00:02:00Z"),AiDailyPresentationTest.row("other","Other model",yesterday+"\n其他作者原文保留。","2026-10-28T00:03:00Z"),AiDailyPresentationTest.row("today","GPT",day+"\n今日工作不能混入","2026-10-28T00:04:00Z"),AiDailyPresentationTest.row("unknown","Other model","工作日期未知原文保留","invalid timestamp"));
     }
     private void seed(String day)throws Exception{
-        new LocalRemindersStore(RuntimeEnvironment.getApplication()).importCompleteDay(day,ModuleData.complete(ReminderPresentationTest.day(day,"本机提醒 · "+day+"\n这是合成布局样例，不是真实工作资料。\n## 待你拍板\n1. 确认下周访谈的日期\n2. 选定下一期的主题")),java.time.Instant.parse("2026-10-28T01:23:00Z").toEpochMilli(),LocalRemindersStore.Origin.VERIFIED_ONLINE,"seeded-synthetic-scope");
+        new LocalRemindersStore(RuntimeEnvironment.getApplication()).importCompleteDay(day,ModuleData.complete(ReminderPresentationTest.day(day,"本机提醒 · "+day+"\n先核对访谈提纲，再发出日程邀请。\n## 待你拍板\n1. 确认下周访谈的日期\n2. 选定下一期的主题")),java.time.Instant.parse("2026-10-28T01:23:00Z").toEpochMilli(),LocalRemindersStore.Origin.VERIFIED_ONLINE,"seeded-synthetic-scope");
         new LocalAiReportsStore(RuntimeEnvironment.getApplication()).importComplete(reportData(day),java.time.Instant.parse("2026-10-28T01:23:00Z").toEpochMilli(),LocalRemindersStore.Origin.VERIFIED_ONLINE,"seeded-synthetic-scope");
     }
     private NativeAiDailyActivity withLocal()throws Exception{seed(AIReportsReader.today());NativeAiDailyActivity activity=launch(null);ready(activity);return activity;}
-    private NativeAiDailyActivity launch(Bundle saved){controller=Robolectric.buildActivity(NativeAiDailyActivity.class);controller.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar);controller.create(saved).start().resume().visible();return controller.get();}
+    private NativeAiDailyActivity launch(Bundle saved){controller=Robolectric.buildActivity(NativeAiDailyActivity.class);controller.get().setTheme(xyz.haoduoyu.personal.R.style.AppTheme);controller.create(saved).start().resume().visible();return controller.get();}
     private void close()throws Exception{if(controller!=null){NativeAiDailyActivity old=controller.get();controller.pause().stop().destroy();controller=null;assertTrue(field(old,"localReader",ExecutorService.class).awaitTermination(10,TimeUnit.SECONDS));}}
     private static void stopRuntime()throws Exception{Field f=ModuleRuntime.class.getDeclaredField("instance");f.setAccessible(true);Object runtime=f.get(null);ExecutorService worker=runtime==null?null:field(runtime,"worker",ExecutorService.class);ModuleRuntime.resetForTests();if(worker!=null)assertTrue(worker.awaitTermination(10,TimeUnit.SECONDS));}
     private static void ready(NativeAiDailyActivity activity)throws Exception{waitFor(()->field(activity,"ready",Boolean.class));}
@@ -264,7 +287,7 @@ public final class NativeAiDailyActivityTest {
         root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));root.layout(0,0,width,height);shell.scroll.scrollTo(0,scroll);
         assertEquals(width,root.getWidth());assertEquals(height,root.getHeight());
         noOverflow(root);assertNull(activity.getActionBar());assertFalse(hasType(root,WebView.class));
-        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);root.draw(new Canvas(bitmap));File directory=new File("../../../validation/native-ai-daily-renders");assertTrue(directory.isDirectory()||directory.mkdirs());File image=new File(directory,name);try(FileOutputStream output=new FileOutputStream(image)){assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,output));}bitmap.recycle();assertTrue(image.length()>1024);
+        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);root.draw(new Canvas(bitmap));File directory=new File(name.endsWith("-daily.png") ? "../../../validation/polish" : "../../../validation/native-ai-daily-renders");assertTrue(directory.isDirectory()||directory.mkdirs());File image=new File(directory,name);try(FileOutputStream output=new FileOutputStream(image)){assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,output));}bitmap.recycle();assertTrue(image.length()>1024);
         JSONObject receipt=new JSONObject().put("image",name).put("width",width).put("height",height).put("api",35).put("scroll_y",shell.scroll.getScrollY()).put("renderer","Robolectric 4.14.1 native Android View.draw/Skia").put("historical_source","5044ed66af80f9593879453d23c88c3851a06f12:web/pages/ai-reports.mjs, public/style.css").put("actual_device_acceptance",false).put("synthetic_data_only",true).put("automatic_http_requests",0).put("webview_count",0).put("action_bar_present",activity.getActionBar()!=null)
                 .put("viewport","App content only; system-bar/cutout/IME insets explicitly zero. No crop. Report views may be natively scrolled as recorded.")
                 .put("limits","Historical device pixels, physical device acceptance and notification delivery unverified.");

@@ -62,8 +62,11 @@ jobs:
         shell: bash
         run: |
           for mode in light dark; do
-            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect notes-multiselect widget; do
+            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect notes-multiselect; do
               test -s "validation/p0/$mode-$page.png"
+            done
+            for page in ideas daily widget-2x2 widget-4x2; do
+              test -s "validation/polish/$mode-$page.png"
             done
             test -s "validation/native-current-review/$mode-review-360.png"
           done
@@ -74,6 +77,7 @@ jobs:
         with:
           name: android-visual-after
           path: |
+            validation/polish/*.png
             validation/p0/*.png
             validation/native-ai-daily-renders/ai-daily-reminders-360.png
             validation/native-current-review/*-review-360.png
@@ -99,30 +103,16 @@ jobs:
           path: .github/screenshots/stage2/
           if-no-files-found: error
 
-  stage4-reference:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: e28f822fef0034fe4abf680c344e5e1681efb756
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Render missing night references from stage four
-        working-directory: native-app/android
+      # Six original renders from run 46630354687; the two missing night views were
+      # rendered from the same unchanged phase-four APK source in run 46632552759.
+      - name: Verify phase-four references
+        working-directory: .github/screenshots/stage4
         run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          sed -i 's/w360dp-h800dp-port-mdpi/w360dp-h800dp-port-night-mdpi/g' $(find app/src/test -name NativeIdeasRenderTest.java -o -name NativeAiDailyActivityTest.java)
-          sed -i 's/android.R.style.Theme_Material_Light_NoActionBar/android.R.style.Theme_Material_NoActionBar/g' $(find app/src/test -name NativeAiDailyActivityTest.java)
-          gradle --console=plain :app:testCloudPreviewUnitTest --tests '*NativeIdeasRenderTest.rendersLocalIdeasAndConversionDialogWithoutWebsiteRequests' --tests '*NativeAiDailyActivityTest.firstNativeAiDailyRendersAt360'
-          mkdir -p "$RUNNER_TEMP/stage4-night"
-          cp ../../validation/p0/native-ideas-360x800.png "$RUNNER_TEMP/stage4-night/dark-ideas.png"
-          cp ../../validation/native-ai-daily-renders/ai-daily-reminders-360.png "$RUNNER_TEMP/stage4-night/dark-daily.png"
+          for mode in light dark; do
+            for page in ideas daily widget review; do test -s "$mode-$page.png"; done
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: stage4-night-reference
-          path: ${{ runner.temp }}/stage4-night
+          name: android-stage4-before
+          path: .github/screenshots/stage4/*.png
+          if-no-files-found: error

@@ -63,6 +63,8 @@ public final class WorkbenchTheme {
     public static Drawable icon(Context context,String name,int color) {
         int resource;
         switch (name) {
+            case "decision": resource=R.drawable.ic_decision; break;
+            case "more": resource=R.drawable.ic_more; break;
             case "search": resource=R.drawable.ic_search; break;
             case "sync": resource=R.drawable.ic_sync; break;
             case "offline": resource=R.drawable.ic_offline; break;

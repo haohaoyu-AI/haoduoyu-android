@@ -20,7 +20,7 @@ import xyz.haoduoyu.personal.modules.RemindersReader;
 import xyz.haoduoyu.personal.offline.OfflineRuntime;
 import xyz.haoduoyu.personal.offline.LocalRepository;
 
-public final class TodayWidget extends AppWidgetProvider {
+public class TodayWidget extends AppWidgetProvider {
     static final String QUICK_NOTE="xyz.haoduoyu.personal.QUICK_NOTE", QUICK_TODO="xyz.haoduoyu.personal.QUICK_TODO";
     private static final String COMPLETE="xyz.haoduoyu.personal.CHECK_TODAY";
     private static final ExecutorService tasks=Executors.newSingleThreadExecutor();
@@ -30,8 +30,8 @@ public final class TodayWidget extends AppWidgetProvider {
         return new Intent(c,NativeWorkbenchActivity.class).setAction(action)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
-    static RemoteViews views(Context c,JSONObject state,String date){
-        RemoteViews widget=new RemoteViews(c.getPackageName(),R.layout.today_widget);
+    static RemoteViews views(Context c,JSONObject state,String date,boolean wide){
+        RemoteViews widget=new RemoteViews(c.getPackageName(),wide ? R.layout.today_widget_wide : R.layout.today_widget);
         widget.removeAllViews(R.id.widget_tasks);
         widget.setOnClickPendingIntent(R.id.widget_note,PendingIntent.getActivity(c,1,capture(c,QUICK_NOTE),IMMUTABLE));
         widget.setOnClickPendingIntent(R.id.widget_title,PendingIntent.getActivity(c,2,
@@ -53,16 +53,20 @@ public final class TodayWidget extends AppWidgetProvider {
             for(int i=0;i<order.length();i++)positions.put(order.getString(i),i);
             rows.sort(Comparator.comparingInt(r->positions.getOrDefault(r.optString("entity_id"),Integer.MAX_VALUE)));
         }catch(org.json.JSONException ignored){/* Use the creation order for an older preference. */}
-        widget.setTextViewText(R.id.widget_title,rows.isEmpty()?"今日待办 · 暂无待处理":"今日待办　"+rows.size());
-        for(JSONObject row:rows.subList(0,Math.min(3,rows.size()))){
+        java.time.LocalDate day = java.time.LocalDate.parse(date);
+        widget.setTextViewText(R.id.widget_date, day.getMonthValue() + "月" + day.getDayOfMonth() + "日  周" +
+                "一二三四五六日".charAt(day.getDayOfWeek().getValue() - 1));
+        widget.setTextViewText(R.id.widget_title, rows.isEmpty() ? "今日待办 · 已清空" : "今日待办 · 余 " + rows.size() + " 项");
+        widget.setViewVisibility(R.id.widget_empty, rows.isEmpty() ? android.view.View.VISIBLE : android.view.View.GONE);
+        for (JSONObject row : rows.subList(0, Math.min(wide ? 2 : 1, rows.size()))) {
             String key=row.optString("entity_id");
             Intent check=new Intent(c,TodayWidget.class).setAction(COMPLETE)
                     .setData(new Uri.Builder().scheme("haoduoyu-widget").authority("complete").appendPath(date).appendPath(key)
                     .appendPath("scope-"+state.optString("scope_id")).appendPath(row.optString("updated_at")).build());
             RemoteViews task=new RemoteViews(c.getPackageName(),R.layout.widget_task);
-            task.setTextViewText(R.id.widget_task,"○　"+row.optString("text"));
-            task.setContentDescription(R.id.widget_task,"标记完成："+row.optString("text"));
-            task.setOnClickPendingIntent(R.id.widget_task,PendingIntent.getBroadcast(c,0,check,IMMUTABLE));
+            task.setTextViewText(R.id.widget_task,row.optString("text"));
+            task.setContentDescription(R.id.widget_check,"标记完成："+row.optString("text"));
+            task.setOnClickPendingIntent(R.id.widget_check,PendingIntent.getBroadcast(c,0,check,IMMUTABLE));
             widget.addView(R.id.widget_tasks,task);
         }
         return widget;
@@ -70,10 +74,15 @@ public final class TodayWidget extends AppWidgetProvider {
     public static void refresh(Context c) {
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
         if(manager==null)return;
-        int[] ids=manager.getAppWidgetIds(new ComponentName(c,TodayWidget.class));
-        if(ids.length==0)return;
-        try{manager.updateAppWidget(ids,views(c,OfflineRuntime.get(c).repository.snapshot(),
-                RemindersReader.today(System.currentTimeMillis())));}catch(Exception ignored){/* Next host update can retry. */}
+        int[] compact = manager.getAppWidgetIds(new ComponentName(c, TodayWidget.class));
+        int[] wide = manager.getAppWidgetIds(new ComponentName(c, WideTodayWidget.class));
+        if (compact.length == 0 && wide.length == 0) return;
+        try {
+            JSONObject state = OfflineRuntime.get(c).repository.snapshot();
+            String day = RemindersReader.today(System.currentTimeMillis());
+            if (compact.length > 0) manager.updateAppWidget(compact, views(c, state, day, false));
+            if (wide.length > 0) manager.updateAppWidget(wide, views(c, state, day, true));
+        } catch (Exception unavailable) { /* Next host update can retry. */ }
     }
     static boolean check(LocalRepository repository,List<String> parts,String today,boolean locked)throws Exception{
         if(locked||parts.size()!=4||!today.equals(parts.get(0)))return false;

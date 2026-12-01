@@ -45,6 +45,15 @@ import static org.junit.Assert.*;
 @Config(sdk = 35, qualifiers = "w360dp-h800dp-port-mdpi")
 public final class NativeIdeasRenderTest {
     @Test public void rendersLocalIdeasAndConversionDialogWithoutWebsiteRequests() throws Exception {
+        renderIdeas("light");
+    }
+
+    @Test @Config(qualifiers="w360dp-h800dp-port-night-mdpi")
+    public void nightIdeasCardsAreReadableAndLinkedActionsWork() throws Exception {
+        renderIdeas("dark");
+    }
+
+    private void renderIdeas(String mode) throws Exception {
         NativeWorkbenchActivityTest workbench = new NativeWorkbenchActivityTest();
         workbench.isolateLocalRuntime();
         try {
@@ -73,8 +82,8 @@ public final class NativeIdeasRenderTest {
             View ideas = root.findViewWithTag("native-ideas");
             assertNotNull(ideas);
             assertEquals(View.VISIBLE, ideas.getVisibility());
-            assertNotNull(button(ideas, "进行中\n2"));
-            assertNotNull(button(ideas, "已落地\n1"));
+            assertEquals("进行中，2 项", ideas.findViewWithTag("ideas-filter:open").getContentDescription());
+            assertEquals("已落地，1 项", ideas.findViewWithTag("ideas-filter:landed").getContentDescription());
             root.dispatchApplyWindowInsets(new WindowInsets.Builder()
                     .setInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime(),
                             Insets.NONE).build());
@@ -82,8 +91,19 @@ public final class NativeIdeasRenderTest {
             try{
                 View standalone=top.get().findViewById(android.R.id.content);
                 await(()->text(standalone,IdeaPool.title("想法：留一页读书摘录"))!=null);
-                write(standalone,"native-ideas-360x800.png",360,800,View.MeasureSpec.EXACTLY);
+                write(standalone,mode + "-ideas.png",360,800,View.MeasureSpec.EXACTLY);
+                if (mode.equals("light")) write(standalone,"native-ideas-360x800.png",360,800,View.MeasureSpec.EXACTLY);
             }finally{top.pause().stop().destroy();}
+            View linkedCard = (View) text(ideas, IdeaPool.title("想法：做一个周末选题索引")).getParent();
+            assertNull(button(linkedCard, "转成待办"));
+            assertNull(button(linkedCard, "在碎碎念里看"));
+            assertNull(button(linkedCard, "更改状态"));
+            assertTrue(button(linkedCard, "查看待办").performClick());
+            android.app.Dialog linkedSheet = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(containsText(linkedSheet.getWindow().getDecorView(), "整理第一批待选素材"));
+            assertTrue(button(linkedSheet.getWindow().getDecorView(), "打开未来待办").performClick());
+            assertTrue(Shadows.shadowOf(activity).getNextStartedActivity().getBooleanExtra("open_future_todos", false));
+            linkedSheet.dismiss();
             TextView ideaTitle = text(ideas, IdeaPool.title("想法：留一页读书摘录"));
             assertNotNull("The unconverted idea has a native card", ideaTitle);
             View card = (View) ideaTitle.getParent();
@@ -114,9 +134,9 @@ public final class NativeIdeasRenderTest {
             assertEquals(1, converted.todos.size());
             assertEquals("自拟待办 · 标注来源", converted.todos.get(0).getString("text"));
             assertEquals(today, converted.todos.get(0).getString("date"));
-            assertNotNull(button(ideas, "进行中\n2"));
-            assertNotNull(button(ideas, "已落地\n1"));
-            assertNotNull(button(ideas, "不做了\n0"));
+            assertEquals("进行中，2 项", ideas.findViewWithTag("ideas-filter:open").getContentDescription());
+            assertEquals("已落地，1 项", ideas.findViewWithTag("ideas-filter:landed").getContentDescription());
+            assertEquals("不做了，0 项", ideas.findViewWithTag("ideas-filter:dropped").getContentDescription());
             await(() -> containsText(ideas, "自拟待办 · 标注来源"));
             workbench.assertNoWebsiteRequests();
         } finally {
@@ -194,6 +214,7 @@ public final class NativeIdeasRenderTest {
         File folder = new File(System.getProperty("native.workbench.screenshotDir",
                 "build/idea-renders"));
         if(name.equals("native-ideas-360x800.png"))folder=new File("../../../validation/p0");
+        if (name.endsWith("-ideas.png")) folder=new File("../../../validation/polish");
         assertTrue(folder.isDirectory() || folder.mkdirs());
         File file = new File(folder, name);
         try (FileOutputStream stream = new FileOutputStream(file)) {

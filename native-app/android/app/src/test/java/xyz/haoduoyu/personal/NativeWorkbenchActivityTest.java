@@ -285,8 +285,7 @@ public final class NativeWorkbenchActivityTest {
             View root = ideas.getWindow().getDecorView();
             await("Local ideas were not displayed", () -> root.findViewWithTag("ideas-filter:open") != null);
             assertTrue(root.findViewWithTag("native_tab_ideas").isSelected());
-            assertTrue(findButton((ViewGroup)root, "本机").isSelected());
-            assertFalse(findButton((ViewGroup)root, "网站公开").isSelected());
+            assertEquals("来源 · 本机碎碎念", ((Button)root.findViewWithTag("ideas-source")).getText());
             ideas.onBackPressed();
             assertTrue(ideas.isFinishing());
         } finally { opened.pause().stop().destroy(); }
@@ -1999,10 +1998,8 @@ public final class NativeWorkbenchActivityTest {
         assertTrue(field(activity,"selectionMenu",Button.class).getText().toString().contains("2 项"));
         measureWorkbench(activity,360,800);captureView(activity,workbenchRoot(activity),mode+"-multiselect");
         activity.onBackPressed();measureWorkbench(activity,360,800);
-        android.widget.FrameLayout widgetHost=new android.widget.FrameLayout(activity);
-        View widget=TodayWidget.views(activity,runtime.repository.snapshot(),beijingToday()).apply(activity,widgetHost);
-        widgetHost.setBackgroundColor(activity.getColor(R.color.color_background));widgetHost.addView(widget,new android.widget.FrameLayout.LayoutParams(-1,-2));
-        captureView(activity,widgetHost,mode+"-widget");
+        renderWidget(activity, runtime.repository.snapshot(), mode, false);
+        renderWidget(activity, runtime.repository.snapshot(), mode, true);
         View first=list.findViewHolderForAdapterPosition(1).itemView;
         long down=android.os.SystemClock.uptimeMillis();
         float startX=40f, y=(first.getTop()+first.getBottom())/2f;
@@ -2080,6 +2077,40 @@ public final class NativeWorkbenchActivityTest {
         android.view.MotionEvent event=android.view.MotionEvent.obtain(down,down+elapsed,action,x,y,0);
         view.dispatchTouchEvent(event);
         event.recycle();
+    }
+
+    private static void renderWidget(NativeWorkbenchActivity activity, JSONObject state, String mode, boolean wide) throws Exception {
+        android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
+        View widget = TodayWidget.views(activity, state, beijingToday(), wide).apply(activity, host);
+        host.setBackgroundColor(activity.getColor(R.color.color_background));
+        int width = wide ? 336 : 160;
+        int height = 168;
+        android.widget.FrameLayout.LayoutParams bounds = new android.widget.FrameLayout.LayoutParams(width,height);
+        bounds.leftMargin = 8; bounds.topMargin = 8;
+        host.addView(widget, bounds);
+        host.measure(View.MeasureSpec.makeMeasureSpec(width+16,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height+16,View.MeasureSpec.EXACTLY));
+        host.layout(0,0,width+16,height+16);
+        TextView title = widget.findViewById(R.id.widget_title);
+        assertTrue(title.getText().toString(), title.getText().toString().contains("余 2 项"));
+        assertTrue(((TextView)widget.findViewById(R.id.widget_date)).getText().toString().contains("周"));
+        LinearLayout tasks = widget.findViewById(R.id.widget_tasks);
+        assertEquals(wide ? 2 : 1, tasks.getChildCount());
+        for (int i = 0; i < tasks.getChildCount(); i++) {
+            View check = tasks.getChildAt(i).findViewById(R.id.widget_check);
+            assertTrue(check.hasOnClickListeners());
+            assertTrue(check.getContentDescription().toString().startsWith("标记完成"));
+            assertTrue(check.getWidth() >= 48 && check.getHeight() >= 48);
+        }
+        assertTrue(widget.findViewById(R.id.widget_note).hasOnClickListeners());
+        assertTrue(widget.findViewById(R.id.widget_note).getBottom() <= height);
+        Bitmap bitmap = Bitmap.createBitmap(width+16,height+16,Bitmap.Config.ARGB_8888);
+        host.draw(new Canvas(bitmap));
+        File dir = new File("../../../validation/polish");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        try (FileOutputStream out = new FileOutputStream(new File(dir, mode+(wide ? "-widget-4x2.png" : "-widget-2x2.png")))) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));
+        } finally { bitmap.recycle(); }
     }
 
     private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {

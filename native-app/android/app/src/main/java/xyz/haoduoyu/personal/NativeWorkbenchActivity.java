@@ -618,6 +618,10 @@ public final class NativeWorkbenchActivity extends Activity {
             tab = "todo".equals(requested) ? "todo" : noteComposeCategory;
             requestedNoteSourceId = ""; navigationRequested = true;
         }
+        if ("todo".equals(requested) && intent.getBooleanExtra("open_future_todos", false)) {
+            todoPanel = "future";
+            intent.removeExtra("open_future_todos");
+        }
         String todoDate = intent.getStringExtra("open_todo_date");
         if (validDate(todoDate)) {
             date = todoDate; tab = "todo"; todoPanel = "daily"; requestedNoteSourceId = "";

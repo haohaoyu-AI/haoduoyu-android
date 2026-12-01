@@ -22,6 +22,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONObject;
 import java.time.YearMonth;
+import java.time.LocalDate;
+import xyz.haoduoyu.personal.WorkbenchChrome;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
@@ -40,6 +42,9 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private NativePageShell shell;
     private NativeReportCalendar calendar;
     private LinearLayout body,decisions;
+    private LinearLayout calendarChooser, week, weekDays;
+    private Button toggleMonth;
+    private boolean monthExpanded;
     private Button weeklyTab;
     private java.util.List<JSONObject> weekly=java.util.Collections.emptyList();
     private String weeklyError="",weeklyAccount="V字";
@@ -74,6 +79,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         visibleMonth=selectedDate.substring(0,7);
         if(saved!=null&&!opensToday(getIntent())){
             String month=saved.getString("aiDaily.month",visibleMonth);if(validCalendarDay(month+"-01"))visibleMonth=month;
+            monthExpanded=saved.getBoolean("aiDaily.monthExpanded");
             retryAt=saved.getLong("aiDaily.retryAt",0);
         }
         consumeToday();reminders=new LocalRemindersStore(this);reports=new LocalAiReportsStore(this);
@@ -82,34 +88,93 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     }
     private void buildPage(){
         decisions=card();decisions.setTag("pending_decisions");shell.content.addView(decisions,cardSpace());
-        LinearLayout tabs=row();tabs.setPadding(dp(4),dp(4),dp(4),dp(4));tabs.setBackground(WorkbenchTheme.surface(this,0x61ffffff,16,true));
+        LinearLayout tabs=row();
         remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("日报",()->selectTab("reports"));
         onePageTab=action("一页纸",()->selectTab("onepage"));weeklyTab=action("周报",()->selectTab("weekly"));
-        for(Button section:new Button[]{onePageTab,reportsTab,weeklyTab,remindersTab})
+        for (Button section : new Button[]{onePageTab,reportsTab,weeklyTab,remindersTab}) {
+            section.setPadding(dp(2),dp(6),dp(2),dp(6));
+            section.setTextSize(14);
             tabs.addView(section,new LinearLayout.LayoutParams(0,-2,1));
+        }
         shell.content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
+        calendarChooser = column();
+        LinearLayout controls = row();
+        Button previousWeek = action("‹", () -> shiftWeek(-1));
+        Button nextWeek = action("›", () -> shiftWeek(1));
+        previousWeek.setContentDescription("上一周");
+        nextWeek.setContentDescription("下一周");
+        toggleMonth = action("", () -> {
+            monthExpanded = !monthExpanded;
+            visibleMonth = selectedDate.substring(0, 7);
+            paintCalendar();
+        });
+        toggleMonth.setTag("ai_calendar_toggle");
+        controls.addView(previousWeek, new LinearLayout.LayoutParams(dp(48), -2));
+        controls.addView(toggleMonth, new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(nextWeek, new LinearLayout.LayoutParams(dp(48), -2));
+        calendarChooser.addView(controls);
+        week = column();
+        weekDays = row();
+        week.addView(weekDays);
+        calendarChooser.addView(week);
         calendar=new NativeReportCalendar(this,"ai_day_",this::moveMonth,this::selectDate);
         calendar.setContentDescription("AI 日报月日历");
         LinearLayout.LayoutParams calendarSpace=new LinearLayout.LayoutParams(-1,-2);
-        calendarSpace.topMargin=dp(16);
-        shell.content.addView(calendar,calendarSpace);
+        calendarSpace.topMargin=dp(8);
+        calendarChooser.addView(calendar);
+        shell.content.addView(calendarChooser,calendarSpace);
         status=text("正在读取本机记录…",13,WorkbenchTheme.MUTED);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-1,-2);statusSpace.topMargin=dp(16);shell.content.addView(status,statusSpace);
         offlineButton=action("查看上次离线副本",this::showOfflineChoice);offlineButton.setVisibility(View.GONE);shell.content.addView(offlineButton,new LinearLayout.LayoutParams(-1,dp(44)));
         body=column();body.setTag("ai_daily_body");body.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);shell.content.addView(body,new LinearLayout.LayoutParams(-1,-2));paintTabs();
     }
     private void paintTabs(){
-        for (Button button : new Button[]{remindersTab, reportsTab, onePageTab}) {
-            boolean active = button == ("reminders".equals(selectedTab) ? remindersTab : "reports".equals(selectedTab) ? reportsTab : onePageTab);
-            button.setSelected(active && !"weekly".equals(selectedTab));
-            button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),active && !"weekly".equals(selectedTab) ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
+        Button selected = "reports".equals(selectedTab) ? reportsTab : "weekly".equals(selectedTab) ? weeklyTab
+                : "onepage".equals(selectedTab) ? onePageTab : remindersTab;
+        for (Button button : new Button[]{remindersTab, reportsTab, onePageTab, weeklyTab}) {
+            boolean active = button == selected;
+            button.setSelected(active);
+            button.setTextColor(WorkbenchTheme.color(this, active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
+            button.setBackground(WorkbenchChrome.tab(this, active));
         }
-        weeklyTab.setSelected("weekly".equals(selectedTab));
-        calendar.setVisibility("weekly".equals(selectedTab)||"onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
+        updateCalendarVisibility();
+    }
+
+    private void updateCalendarVisibility() {
+        boolean dated = "reports".equals(selectedTab) || "reminders".equals(selectedTab);
+        calendarChooser.setVisibility(dated ? View.VISIBLE : View.GONE);
+        week.setVisibility(dated && !monthExpanded ? View.VISIBLE : View.GONE);
+        calendar.setVisibility(dated && monthExpanded ? View.VISIBLE : View.GONE);
     }
     private void selectTab(String tab){if(!"weekly".equals(tab)&&!"reminders".equals(tab)&&!"reports".equals(tab)&&!"onepage".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
     private void paintCalendar(){
+        LocalDate selected = LocalDate.parse(selectedDate);
+        LocalDate monday = selected.minusDays(selected.getDayOfWeek().getValue() - 1L);
+        String verb = monthExpanded ? "收起月历" : "展开月历";
+        toggleMonth.setText(monthExpanded ? verb + "  ▴" : selected.getYear() + " 年 " + selected.getMonthValue() + " 月  ▾");
+        toggleMonth.setContentDescription(verb);
+        LinearLayout controls = (LinearLayout) toggleMonth.getParent();
+        controls.getChildAt(0).setVisibility(monthExpanded ? View.INVISIBLE : View.VISIBLE);
+        controls.getChildAt(2).setVisibility(monthExpanded ? View.INVISIBLE : View.VISIBLE);
+        weekDays.removeAllViews();
+        for (int i = 0; i < 7; i++) {
+            LocalDate day = monday.plusDays(i);
+            String iso = day.toString();
+            Button choice = action("一二三四五六日".substring(i, i + 1) + "\n" + day.getDayOfMonth(), () -> selectDate(iso));
+            choice.setTag("ai_week_" + iso);
+            choice.setPadding(0, dp(6), 0, dp(6));
+            choice.setSelected(day.equals(selected));
+            choice.setContentDescription(iso + (day.equals(selected) ? "，已选择" : ""));
+            choice.setEnabled(validCalendarDay(iso));
+            if (day.equals(selected)) choice.setTextColor(WorkbenchTheme.color(this, WorkbenchTheme.ACCENT));
+            weekDays.addView(choice, new LinearLayout.LayoutParams(0, -2, 1));
+        }
         calendar.display(YearMonth.parse(visibleMonth),selectedDate,Collections.emptySet());
+        updateCalendarVisibility();
+    }
+
+    private void shiftWeek(int amount) {
+        selectDate(LocalDate.parse(selectedDate).plusWeeks(amount).toString());
     }
     private void moveMonth(int amount){
         try{String next=YearMonth.parse(visibleMonth).plusMonths(amount).toString();if(validCalendarDay(next+"-01")){visibleMonth=next;paintCalendar();}}catch(java.time.DateTimeException ignored){}
@@ -140,11 +205,29 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private void paintPanel(){
         body.removeAllViews();
         try{
-            decisions.removeAllViews();decisions.addView(text("待拍板",22,WorkbenchTheme.INK));
+            decisions.removeAllViews();
+            TextView heading = text("待拍板", 20, WorkbenchTheme.INK);
+            heading.setTypeface(null, Typeface.BOLD);
+            decisions.addView(heading);
             java.util.List<String> open=new java.util.ArrayList<>();
             if(reminderDay!=null)for(ReminderPresentation.Card row:ReminderPresentation.cards(reminderDay.data,selectedDate))open.addAll(ReportDetails.decisions(row.summary));
             if(open.isEmpty())decisions.addView(text(reminderDay==null?"尚未读取这天的提醒":"这天没有待拍板事项",14,WorkbenchTheme.MUTED));
-            else for(String item:open)decisions.addView(text("•　"+item,16,WorkbenchTheme.INK));
+            else {
+                decisions.addView(text("只读 · 在 Grok 对话里回复", 14, WorkbenchTheme.MUTED));
+                for (String item : open) {
+                    LinearLayout line = row();
+                    line.setGravity(Gravity.CENTER_VERTICAL);
+                    line.setMinimumHeight(dp(48));
+                    android.widget.ImageView marker = new android.widget.ImageView(this);
+                    marker.setImageDrawable(WorkbenchTheme.icon(this, "decision", WorkbenchTheme.MUTED));
+                    marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    line.addView(marker, new LinearLayout.LayoutParams(dp(20), dp(20)));
+                    LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0, -2, 1);
+                    space.leftMargin = dp(12);
+                    line.addView(text(item, 16, WorkbenchTheme.INK), space);
+                    decisions.addView(line);
+                }
+            }
             if("weekly".equals(selectedTab)){
                 setStatus(weeklyError.isEmpty()?(weeklySavedAt==0?"尚未读取这个账号的周报":"本机周报副本 · "+stamp(weeklySavedAt)+" 导入"):weeklyError);
                 if(weekly.isEmpty())body.addView(empty("本机暂无周报"));
@@ -318,8 +401,8 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     @Override public void onNavigate(String tab){if("ai-reports".equals(NativeModuleCatalog.normalize(tab)))return;cancelPending();generation++;NativeNavigation.open(this,tab);finish();}
     @Override protected void onResume(){super.onResume();alive=true;if(resumed)loadLocal();resumed=true;updateImportButtons();}
     @Override protected void onPause(){alive=false;generation++;cancelPending();ui.removeCallbacks(unlock);super.onPause();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(opensToday(intent)){selectedTab="reminders";selectedDate=AIReportsReader.today();visibleMonth=selectedDate.substring(0,7);paintTabs();paintCalendar();loadLocal();}consumeToday();}
-    @Override protected void onSaveInstanceState(Bundle out){out.putString("aiDaily.date",selectedDate);out.putString("aiDaily.month",visibleMonth);out.putString("aiDaily.tab",selectedTab);out.putString("aiDaily.sheet",sheetKind);out.putLong("aiDaily.retryAt",retryAt);super.onSaveInstanceState(out);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(opensToday(intent)){monthExpanded=false;selectedTab="reminders";selectedDate=AIReportsReader.today();visibleMonth=selectedDate.substring(0,7);paintTabs();paintCalendar();loadLocal();}consumeToday();}
+    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("aiDaily.monthExpanded",monthExpanded);out.putString("aiDaily.date",selectedDate);out.putString("aiDaily.month",visibleMonth);out.putString("aiDaily.tab",selectedTab);out.putString("aiDaily.sheet",sheetKind);out.putLong("aiDaily.retryAt",retryAt);super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){alive=false;generation++;cancelPending();dismissSheet();localReader.shutdownNow();ui.removeCallbacksAndMessages(null);super.onDestroy();}
     private static boolean opensToday(Intent intent){return intent!=null&&intent.getBooleanExtra(ReminderNotifications.EXTRA_OPEN_TODAY,false);}
     private void consumeToday(){if(getIntent()!=null)getIntent().removeExtra(ReminderNotifications.EXTRA_OPEN_TODAY);}
@@ -328,7 +411,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private static String message(Exception failure){if(failure instanceof ApiClient.TransportException)return "当前无法连接网络";String value=failure.getMessage();return value==null||value.isEmpty()?"请稍后再试":value.substring(0,Math.min(value.length(),180));}
     private void setStatus(String value){status.setText(value);status.setVisibility(value.isEmpty()?View.GONE:View.VISIBLE);}
     private TextView empty(String value){TextView result=text(value,14,WorkbenchTheme.MUTED);result.setPadding(0,dp(16),0,dp(16));return result;}
-    private LinearLayout card(){LinearLayout result=column();result.setPadding(dp(26),dp(26),dp(26),dp(26));result.setBackground(WorkbenchTheme.surface(this,0x91ffffff,20,true));result.setElevation(dp(1));return result;}
+    private LinearLayout card(){LinearLayout result=column();result.setPadding(dp(16),dp(12),dp(16),dp(12));result.setBackground(WorkbenchTheme.surface(this,WorkbenchTheme.SURFACE,16,true));return result;}
     private LinearLayout.LayoutParams cardSpace(){LinearLayout.LayoutParams result=new LinearLayout.LayoutParams(-1,-2);result.topMargin=dp(16);return result;}
     private int dp(int value){return WorkbenchTheme.dp(this,value);}
     private LinearLayout column(){LinearLayout result=new LinearLayout(this);result.setOrientation(LinearLayout.VERTICAL);return result;}
