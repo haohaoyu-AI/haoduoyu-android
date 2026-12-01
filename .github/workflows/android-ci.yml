@@ -1,8 +1,6 @@
 name: Android CI
 on:
   pull_request:
-env:
-  JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
 permissions:
   contents: read
 jobs:
@@ -64,6 +62,8 @@ jobs:
             validation/native-current-review/*-review-360.png
           if-no-files-found: error
   baseline:
+    env:
+      JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

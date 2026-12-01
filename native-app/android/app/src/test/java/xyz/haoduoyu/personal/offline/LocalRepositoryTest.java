@@ -51,6 +51,28 @@ public final class LocalRepositoryTest {
         return repository;
     }
 
+    @Test public void postponingIsAtomicAndCannotReplayAStaleSwipe() throws Exception {
+        MemoryStore store = new MemoryStore();
+        LocalRepository repo = new LocalRepository(store);
+        String key = repo.create("todo", null, "2026-12-31", note("Synthetic overnight handover"));
+        JSONObject shown = entry(repo,key).getJSONObject("local");
+        String before = store.persisted;
+        store.failNextWrite = true;
+        rejected(() -> repo.applyTodoAction(shown,true));
+        assertEquals(before,store.persisted);
+        repo.applyTodoAction(shown,true);
+        LocalRepository reopened = new LocalRepository(store);
+        assertFalse(entry(reopened,key).getJSONObject("local").isNull("deleted_at"));
+        JSONObject rows = reopened.snapshot().getJSONObject("entities");
+        int nextDay=0;
+        for (String id : JsonUtil.keys(rows)) {
+            JSONObject row=rows.getJSONObject(id).getJSONObject("local");
+            if ("2027-01-01".equals(row.optString("date")) && row.isNull("deleted_at")) nextDay++;
+        }
+        assertEquals(1,nextDay);
+        rejected(() -> reopened.applyTodoAction(shown,true));
+    }
+
     private static JSONObject windowIndex(String scope) throws Exception {
         return new JSONObject().put("complete", true).put("snapshot_format", SyncEngine.FORMAT_V2)
                 .put("scope_id", scope).put("manifest_hash", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");

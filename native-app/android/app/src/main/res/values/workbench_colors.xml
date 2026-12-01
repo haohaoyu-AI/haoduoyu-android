@@ -7,4 +7,5 @@
     <color name="color_primary_muted">#f7e2d7</color>
     <color name="color_outline">#d8cac3</color>
     <bool name="light_bars">true</bool>
+    <color name="color_on_primary">#ffffff</color>
 </resources>

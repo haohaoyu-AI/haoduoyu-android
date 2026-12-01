@@ -1870,6 +1870,32 @@ public final class NativeWorkbenchActivityTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-night-mdpi")
     public void captureP0Dark() throws Exception { captureP0("dark"); }
 
+    @Test @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
+    public void largeFontKeepsCaptureAndNavigationReachable() throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f);
+        try {
+            NativeWorkbenchActivity activity=launch(null);
+            ready(activity);
+            measureWorkbench(activity,360,800);
+            View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
+            assertTrue(fab.getWidth()>=48 && fab.getHeight()>=48);
+            LinearLayout tabs=field(activity,"tabs",LinearLayout.class);
+            for (int i=0; i<tabs.getChildCount(); i++) {
+                View item=tabs.getChildAt(i);
+                assertTrue(item.getHeight()>=100);
+                assertTrue(item.getContentDescription().length()>0);
+            }
+            fab.performClick();
+            QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
+            sheet.editor.setText("大字号草稿");
+            sheet.note.performClick();
+            assertEquals("大字号草稿",sheet.editor.getText().toString());
+            assertNotNull(findButton(sheet.dialog.getWindow().getDecorView(),"保存记录"));
+        } finally {
+            org.robolectric.RuntimeEnvironment.setFontScale(1f);
+        }
+    }
+
     private void captureP0(String mode) throws Exception {
         NativeWorkbenchActivity activity=launch(null);
         OfflineRuntime runtime=ready(activity);
@@ -1926,14 +1952,19 @@ public final class NativeWorkbenchActivityTest {
 
     private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {
         int width=360, height=800;
-        root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
-        root.layout(0,0,width,height);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        boolean alert=name.endsWith("-conflict");
+        int windowWidth=alert ? width-32 : width;
+        root.measure(View.MeasureSpec.makeMeasureSpec(windowWidth,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,alert ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY));
+        int windowHeight=root.getMeasuredHeight();
+        root.layout(0,0,windowWidth,windowHeight);
         Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(bitmap);
         if (root!=workbenchRoot(activity)) {
             workbenchRoot(activity).draw(canvas);
             canvas.drawColor(0x66000000);
+            if (alert) canvas.translate((width-windowWidth)/2f,(height-windowHeight)/2f);
         }
         root.draw(canvas);
         File dir=new File("../../../validation/p0");

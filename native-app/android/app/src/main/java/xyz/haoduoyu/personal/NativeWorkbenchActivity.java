@@ -334,7 +334,7 @@ public final class NativeWorkbenchActivity extends Activity {
                     && "todo".equals(tab) && !futurePanel() && target.equals(slot));
         });
         dateToolbar.addView(todoVoice, new LinearLayout.LayoutParams(dp(50), dp(48)));
-        save=button("添加");save.setTextSize(13);save.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(save.getContext(),Color.WHITE));save.setBackground(WorkbenchTheme.surface(this,ACCENT,12,false));save.setOnClickListener(v->saveComposer());
+        save=button("添加");save.setTextSize(13);save.setTextColor(getColor(R.color.color_on_primary));save.setBackground(WorkbenchTheme.surface(this,ACCENT,12,false));save.setOnClickListener(v->saveComposer());
         LinearLayout.LayoutParams saveLayout=new LinearLayout.LayoutParams(dp(66),dp(50));saveLayout.leftMargin=dp(8);composeBar.addView(save,saveLayout);pageControls.addView(composeBar,new LinearLayout.LayoutParams(-1,-2));
         quickChips=new LinearLayout(this);quickChips.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams chipsLayout=new LinearLayout.LayoutParams(-1,-2);chipsLayout.topMargin=dp(10);chipsLayout.bottomMargin=dp(18);pageControls.addView(quickChips,chipsLayout);
@@ -439,7 +439,7 @@ public final class NativeWorkbenchActivity extends Activity {
             for(int i=0;i<ordered.size();i++){
                 JSONObject template=ordered.get(i);String id=template.getString("id"),value=template.getString("text");boolean added=used.contains(id);
                 if(i%2==0){row=new LinearLayout(this);row.setGravity(Gravity.TOP);LinearLayout.LayoutParams rowLayout=new LinearLayout.LayoutParams(-1,-2);if(i>0)rowLayout.topMargin=dp(8);quickChips.addView(row,rowLayout);}
-                Button chip=button("");chip.setTextSize(14);chip.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);chip.setIncludeFontPadding(false);chip.setMinHeight(dp(44));chip.setMinimumHeight(dp(44));chip.setMaxLines(3);
+                Button chip=button("");chip.setTextSize(14);chip.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);chip.setIncludeFontPadding(false);chip.setMinHeight(dp(48));chip.setMinimumHeight(dp(48));chip.setMaxLines(3);
                 chip.setPadding(dp(12),dp(8),dp(12),dp(8));chip.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(chip.getContext(),added?MUTED:INK));chip.setBackground(WorkbenchTheme.surface(this,added?0x4dffffff:0x8affffff,14,true));
                 SpannableStringBuilder label=new SpannableStringBuilder(value);if(added){label.append("  ");int start=label.length();label.append("今日已添加");label.setSpan(new android.text.style.AbsoluteSizeSpan(11,true),start,label.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);label.setSpan(new android.text.style.ForegroundColorSpan(MUTED),start,label.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);label.setSpan(new ChipStatusSpan(),start,label.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}
                 chip.setText(label);chip.setTag("template:"+id);chip.setContentDescription("常用事项："+value+(added?"；今日已添加":"；加入当前日期"));
@@ -453,7 +453,7 @@ public final class NativeWorkbenchActivity extends Activity {
 
     /** The status is one unbroken unit, matching the old flex:none status span. */
     private final class ChipStatusSpan extends android.text.style.ReplacementSpan {
-        private android.graphics.Paint statusPaint(android.graphics.Paint source){android.graphics.Paint paint=new android.graphics.Paint(source);paint.setTextSize(11*getResources().getDisplayMetrics().scaledDensity);paint.setColor(MUTED);return paint;}
+        private android.graphics.Paint statusPaint(android.graphics.Paint source){android.graphics.Paint paint=new android.graphics.Paint(source);paint.setTextSize(11*getResources().getDisplayMetrics().scaledDensity);paint.setColor(getColor(R.color.color_text_secondary));return paint;}
         @Override public int getSize(android.graphics.Paint paint,CharSequence text,int start,int end,android.graphics.Paint.FontMetricsInt metrics){return (int)Math.ceil(statusPaint(paint).measureText(text,start,end));}
         @Override public void draw(android.graphics.Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,android.graphics.Paint paint){canvas.drawText(text,start,end,x,y,statusPaint(paint));}
     }
@@ -782,7 +782,7 @@ public final class NativeWorkbenchActivity extends Activity {
             boolean active = todoPanel.equals(item.getTag());
             item.setSelected(active);
             item.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(item.getContext(),active ? ACCENT : MUTED));
-            item.setBackground(active ? WorkbenchTheme.surface(this, 0xe0ffffff, 12, true)
+            item.setBackground(active ? WorkbenchTheme.surface(this, WorkbenchTheme.ACCENT_MUTED, 12, false)
                     : new ColorDrawable(Color.TRANSPARENT));
         }
         noteTabs.setVisibility(notesTab()?View.VISIBLE:View.GONE);
@@ -1655,7 +1655,39 @@ public final class NativeWorkbenchActivity extends Activity {
         JSONObject schedule = entry == null ? null : entry.optJSONObject("future_schedule_pending");
         if (schedule != null) message += "\n\n本机排期：" + futureScheduleSummary(schedule);
         if(futureTransition){JSONObject target=state.optJSONObject("entities").optJSONObject(transition.optString("target_key"));message+="\n\n本机目标日期："+transition.optString("date")+"\n"+readableRecord(target==null?null:target.optJSONObject("local"));JSONObject serverTarget=conflict==null?null:conflict.optJSONObject("transition_remote_target");if(serverTarget!=null)message+="\n\n工作台目标日期内容\n"+readableRecord(serverTarget);message+="\n\n处理将一并保留源记录、目标记录及目标后续本机操作的副本，不会把未知排期当作成功。";}
-        TextView comparison=text(message,16,INK);comparison.setPadding(dp(20),dp(12),dp(20),dp(12));comparison.setTextIsSelectable(true);ScrollView holder=new ScrollView(this);holder.addView(comparison);new AlertDialog.Builder(this).setTitle("保留双方内容").setView(holder).setPositiveButton(oldDateNote?"复制为今天":futureTransition?"另建未来事项并留副本":"另存新记录",(dialog,which)->local(()->{if(oldDateNote)runtime.repository.copyNoteToToday(id);else runtime.repository.resolveWithCopy(id);})).setNeutralButton("留副本并采用工作台",(dialog,which)->local(()->runtime.repository.resolveUsingServer(id))).setNegativeButton("稍后处理",null).show();
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        int inset = getResources().getDimensionPixelSize(R.dimen.space_section);
+        choices.setPadding(inset, inset, inset, dp(12));
+        TextView title = text("处理同步冲突",22,INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        if (Build.VERSION.SDK_INT>=28) title.setAccessibilityHeading(true);
+        choices.addView(title);
+        TextView comparison = text(message,16,INK);
+        comparison.setPadding(0,dp(12),0,dp(12));
+        comparison.setTextIsSelectable(true);
+        choices.addView(comparison);
+        Button keep = button(oldDateNote ? "复制为今天" : futureTransition ? "另建未来事项并留副本" : "保留本机内容为新记录");
+        keep.setBackground(WorkbenchTheme.surface(this,WorkbenchTheme.ACCENT_MUTED,12,false));
+        Button accept = button("采用网站内容并保留本机副本");
+        Button later = button("稍后处理");
+        choices.addView(keep);
+        choices.addView(accept);
+        choices.addView(later);
+        ScrollView holder = new ScrollView(this);
+        holder.addView(choices);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(holder).create();
+        keep.setOnClickListener(v -> {
+            dialog.dismiss();
+            local(() -> { if (oldDateNote) runtime.repository.copyNoteToToday(id); else runtime.repository.resolveWithCopy(id); });
+        });
+        accept.setOnClickListener(v -> { dialog.dismiss(); local(() -> runtime.repository.resolveUsingServer(id)); });
+        later.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+        dialog.getWindow().setBackgroundDrawable(WorkbenchTheme.surface(this,WorkbenchTheme.SURFACE,16,false));
+        android.graphics.Point screen=new android.graphics.Point();
+        getWindowManager().getDefaultDisplay().getSize(screen);
+        dialog.getWindow().setLayout(Math.min(dp(480), screen.x-dp(32)), ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
     private static String conflictLabels(JSONObject conflict,JSONObject local){
