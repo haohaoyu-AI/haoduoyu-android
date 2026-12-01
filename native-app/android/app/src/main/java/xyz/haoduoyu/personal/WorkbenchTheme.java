@@ -23,7 +23,15 @@ public final class WorkbenchTheme {
         GradientDrawable value=new GradientDrawable();value.setColor(color == SURFACE || (color & 0xffffff) == 0xffffff && color != 0x00ffffff ? context.getColor(R.color.color_surface) : color(context,color));value.setCornerRadius(radius==16 ? context.getResources().getDimension(R.dimen.radius_panel) : dp(context,radius));
         if(border)value.setStroke(dp(context,1),context.getColor(R.color.color_outline));return value;
     }
-    public static GradientDrawable input(Context context,int color){GradientDrawable value=surface(context,color,12,false);value.setStroke(dp(context,1),0x3d786256);return value;}
+    public static Drawable input(Context context,int fill) {
+        GradientDrawable normal=surface(context,fill,12,true);
+        GradientDrawable focus=surface(context,fill,12,false);
+        focus.setStroke(dp(context,2),context.getColor(R.color.color_primary));
+        StateListDrawable outline=new StateListDrawable();
+        outline.addState(new int[]{android.R.attr.state_focused},focus);
+        outline.addState(new int[]{},normal);
+        return outline;
+    }
     public static void button(Button view){
         Context context=view.getContext();view.setAllCaps(false);view.setTextColor(color(context,INK));view.setStateListAnimator(null);
         view.setMinWidth(0);view.setMinimumWidth(0);view.setMinHeight(dp(context,48));view.setMinimumHeight(dp(context,48));
@@ -47,7 +55,7 @@ public final class WorkbenchTheme {
     public static Drawable backdrop(Context context) {
         return new android.graphics.drawable.ColorDrawable(context.getColor(R.color.color_background));
     }
-    public static Drawable todoDivider(Context context){return new Drawable(){final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);@Override public void draw(Canvas c){Rect b=getBounds();paint.setColor(0x216b5649);paint.setStrokeWidth(dp(context,1));c.drawLine(b.left+dp(context,32),b.bottom-.5f,b.right-dp(context,32),b.bottom-.5f,paint);}@Override public void setAlpha(int alpha){}@Override public void setColorFilter(ColorFilter filter){}@Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}};}
+    public static Drawable todoDivider(Context context){return new Drawable(){final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);@Override public void draw(Canvas c){Rect b=getBounds();paint.setColor(context.getColor(R.color.color_outline));paint.setStrokeWidth(dp(context,1));c.drawLine(b.left+dp(context,32),b.bottom-.5f,b.right-dp(context,32),b.bottom-.5f,paint);}@Override public void setAlpha(int alpha){}@Override public void setColorFilter(ColorFilter filter){}@Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}};}
     public static Drawable checkbox(Context context,boolean complete) {
         Drawable icon = context.getDrawable(complete ? R.drawable.ic_task_complete : R.drawable.ic_task_open);
         return new android.graphics.drawable.InsetDrawable(icon, dp(context,12));

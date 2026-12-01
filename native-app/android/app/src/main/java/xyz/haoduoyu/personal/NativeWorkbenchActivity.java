@@ -77,7 +77,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private View headingSpace;
     private DailyPanelFrame pageSurface;
     private Button captureButton, completedToggle;
-    private boolean compact,searching,completedExpanded,canChangeDate;
+    private boolean compact,chromeBound,searching,completedExpanded,canChangeDate;
     private float downX,downY;
     private com.google.android.material.bottomsheet.BottomSheetDialog conflictSheet,dateSheet,statusSheet;
     private NativeNotesPanel nativeNotes;
@@ -347,9 +347,9 @@ public final class NativeWorkbenchActivity extends Activity {
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(32),0,dp(32),dp(20));
         empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));completedToggle=button("");completedToggle.setTextSize(14);completedToggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         completedToggle.setOnClickListener(v->{completedExpanded=!completedExpanded;render();});
-        footer.addView(completedToggle);footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
+        completedToggle.setPadding(dp(24),0,dp(16),0);footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
         empty.setCompoundDrawables(null,WorkbenchTheme.icon(this,"todo",MUTED),null,null);empty.setCompoundDrawablePadding(dp(12));
-        adapter=new RecordAdapter();list.bind(pageHeader,footer,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        adapter=new RecordAdapter();list.bind(pageHeader,footer,completedToggle,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
         nativeNotes=new NativeNotesPanel(this,new NativeNotesPanel.Host(){
             public void navigate(String category,String selectedDate){changeNotePage(category,selectedDate);}
             public void changed(){render();if(runtime!=null)runtime.requestSync();}
@@ -673,7 +673,7 @@ public final class NativeWorkbenchActivity extends Activity {
                 if(canChangeDate && !inHeader && !notesTab()){
                     int[] origin=new int[2];list.getLocationOnScreen(origin);View child=list.findChildViewUnder(x-origin[0],y-origin[1]);
                     int pos=child==null?-1:list.getChildAdapterPosition(child);
-                    canChangeDate=pos<=0 || pos>list.records.getCount();
+                    canChangeDate=list.recordIndex(pos)<0;
                 } else if(!inHeader && notesTab())canChangeDate=canChangeDate && nativeNotes.canSwipeDay();
             } else if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP && canChangeDate && Math.abs(x-downX)>dp(72)&&Math.abs(x-downX)>1.6*Math.abs(y-downY)){
                 android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event);cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
@@ -684,7 +684,8 @@ public final class NativeWorkbenchActivity extends Activity {
     }
 
     private void applyCompact(boolean value) {
-        if(compact==value && captureButton.getMinHeight()==dp(56))return;
+        if(chromeBound&&compact==value)return;
+        chromeBound=true;
         if(value!=compact){
             ((ViewGroup)heading.getParent()).removeView(heading);headingSpace.setVisibility(value?View.GONE:View.VISIBLE);
             if(value)headingRow.addView(heading,0,new LinearLayout.LayoutParams(0,-2,1));
@@ -907,9 +908,11 @@ public final class NativeWorkbenchActivity extends Activity {
         empty.setText(!query.isEmpty()?"没有找到匹配记录\n试试其他关键词":futurePanel()?"先把想到的事记下来\n确定日期后，再安排到每日待办":"todo".equals(tab)?"今天，从一件小事开始\n在下方记录你的待办":"memo".equals(tab)?"把重要的事留在这里\n分组整理，随时找回":"留一点此刻的想法\n保存后，断网也能继续记录");
         if(notesTab()&&!selectedNoteLabel.isEmpty()&&query.isEmpty())empty.setText("当前日期与分类下暂无已核实的匹配记录"+(unknownLabels==0?"":"\n仍有标签待核实，可从标签筛选中刷新"));
         if("todo".equals(tab)&&!futurePanel()&&hideCompleted&&hiddenCompleted>0&&visible.isEmpty())empty.setText("已完成的待办已隐藏\n可在设置 → 待办切换中切回划线显示");
+        int completedStart=-1;
         if(daily) {
             if(!hideCompleted)count.setText("待处理  "+(visible.size()-completed));
             if(!hideCompleted && completed>0) {
+                completedStart=visible.size()-completed;
                 completedToggle.setText((completedExpanded?"⌃  ":"⌄  ")+"已完成 ("+completed+")");
                 if(!completedExpanded)visible.removeIf(row->!row.optString("entity_id").equals(animateCompletedKey)&&row.optBoolean("completed",row.optInt("completed")==1));
                 else visible.sort(Comparator.comparing(row->row.optBoolean("completed",row.optInt("completed")==1)));
@@ -919,7 +922,7 @@ public final class NativeWorkbenchActivity extends Activity {
             if(query.isEmpty()&&hiddenCompleted==0)empty.setText(completed==0?(today().equals(date)?"今天":"这一天")+"还没有待办 · 点 + 添加":"");
         } else completedToggle.setVisibility(View.GONE);
         empty.setVisibility(visible.isEmpty()&&!empty.getText().toString().isEmpty()?View.VISIBLE:View.GONE);
-        adapter.submit(visible,state);
+        adapter.submit(visible,state);list.setCompletedStart(completedStart);
         if(activeLabelRefresh!=null)activeLabelRefresh.run();
     }
 

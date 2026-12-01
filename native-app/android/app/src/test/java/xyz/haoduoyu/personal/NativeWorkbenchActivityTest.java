@@ -2011,6 +2011,10 @@ public final class NativeWorkbenchActivityTest {
         drain(runtime);
         assertFalse("Cancelling a threshold swipe must retain the open task",runtime.repository.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local").optBoolean("completed"));
         assertEquals(2,list.records.getCount());
+        expandCompleted(activity);
+        assertEquals(3,list.records.getCount());
+        assertEquals(-1,list.recordIndex(3));assertEquals(2,list.recordIndex(4));
+        field(activity,"completedToggle",Button.class).performClick();
         View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
         fab.performClick();
         QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);

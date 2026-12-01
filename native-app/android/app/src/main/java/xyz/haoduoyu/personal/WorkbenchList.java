@@ -30,6 +30,21 @@ final class WorkbenchList extends RecyclerView {
     }
     final LinearLayoutManager layout;
     BaseAdapter records;
+    private int completedStart = -1;
+
+    void setCompletedStart(int index) {
+        if (index != completedStart) {
+            completedStart = index;
+            getAdapter().notifyDataSetChanged();
+        }
+    }
+
+    int recordIndex(int adapterPosition) {
+        if (adapterPosition <= 0 || completedStart >= 0 && adapterPosition == completedStart + 1) return -1;
+        int index = adapterPosition - 1;
+        if (completedStart >= 0 && index > completedStart) index--;
+        return index < records.getCount() ? index : -1;
+    }
 
     WorkbenchList(Context context) {
         super(context);
@@ -37,18 +52,20 @@ final class WorkbenchList extends RecyclerView {
         setLayoutManager(layout);
     }
 
-    void bind(View header, View footer, BaseAdapter source, Swipe swipe) {
+    void bind(View header, View footer, View completed, BaseAdapter source, Swipe swipe) {
         records = source;
         Adapter<ViewHolder> rows = new Adapter<ViewHolder>() {
-            @Override public int getItemCount() { return records.getCount() + 2; }
+            @Override public int getItemCount() { return records.getCount() + 2 + (completedStart < 0 ? 0 : 1); }
             @Override public int getItemViewType(int pos) {
-                return pos == 0 ? 1 : pos == getItemCount() - 1 ? 2 : 0;
+                if (pos == 0) return 1;
+                if (pos == getItemCount() - 1) return 2;
+                return completedStart >= 0 && pos == completedStart + 1 ? 3 : 0;
             }
             @Override public ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
                 FrameLayout box = new FrameLayout(getContext());
                 box.setLayoutParams(new LayoutParams(-1, -2));
                 if (type != 0) {
-                    View child = type == 1 ? header : footer;
+                    View child = type == 1 ? header : type == 2 ? footer : completed;
                     if (child.getParent() != null) ((ViewGroup)child.getParent()).removeView(child);
                     box.addView(child);
                 }
@@ -58,7 +75,7 @@ final class WorkbenchList extends RecyclerView {
                 if (getItemViewType(position) != 0) return;
                 FrameLayout box = (FrameLayout)holder.itemView;
                 View existing = box.getChildAt(0);
-                View row = records.getView(position - 1, existing, box);
+                View row = records.getView(recordIndex(position), existing, box);
                 if (existing == null) box.addView(row);
             }
         };
@@ -74,7 +91,7 @@ final class WorkbenchList extends RecyclerView {
                 return item.optBoolean("completed", item.optInt("completed") == 1) ? ItemTouchHelper.LEFT : super.getSwipeDirs(view, holder);
             }
             private JSONObject record(ViewHolder holder) {
-                int i = holder.getBindingAdapterPosition() - 1;
+                int i = recordIndex(holder.getBindingAdapterPosition());
                 return i >= 0 && i < records.getCount() ? (JSONObject) records.getItem(i) : null;
             }
             private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
