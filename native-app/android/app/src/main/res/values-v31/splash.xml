@@ -1,0 +1,6 @@
+<resources>
+    <style name="ShellTheme" parent="AppTheme">
+        <item name="android:windowSplashScreenBackground">#EEE7E2</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_fish</item>
+    </style>
+</resources>

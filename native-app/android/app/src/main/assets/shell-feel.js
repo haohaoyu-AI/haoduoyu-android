@@ -1,5 +1,6 @@
 (() => {
   if (window !== top || location.origin !== 'https://haoduoyu.xyz') return false;
+  if (!document.head || !document.body) return false;
   if (window.hdyRefreshPage) return true;
   const controls = 'button,summary,a[href],[role=tab],[role=button],[role=checkbox],input[type=checkbox],[data-action],[data-nav]';
   const routes = '[data-nav],[role=tab],[data-ai-daily-tab],[data-action=todo-panel]';
@@ -30,13 +31,20 @@
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return fetchSite.apply(this, args);
     pending++;
     bar.hidden = false;
-    try { return await fetchSite.apply(this, args); }
+    try {
+      const response = await fetchSite.apply(this, args);
+      if (response.status >= 500) feedback?.postMessage('network-error');
+      return response;
+    } catch (error) {
+      if (error.name !== 'AbortError') feedback?.postMessage('network-error');
+      throw error;
+    }
     finally { if (--pending === 0) bar.hidden = true; }
   };
 
   let feedback;
   window.addEventListener('message', event => {
-    if (event.data === 'shell-feedback' && event.ports.length === 1 && !event.source) {
+    if (event.data === 'shell-feedback' && event.ports.length === 1 && (!event.source || event.source === window)) {
       feedback?.close();
       feedback = event.ports[0];
     }
@@ -89,14 +97,19 @@
     }
     if (edited.size || document.activeElement?.matches('input,textarea,[contenteditable=true]')) return;
     const x = scrollX, y = scrollY;
+    const main = document.querySelector('#main');
+    const innerY = main?.scrollTop || 0;
+    const route = location.href;
     // Use the website's current-route reader. Its popstate handler refreshes without adding history.
     window.dispatchEvent(new PopStateEvent('popstate', {state:history.state}));
     const page = document.querySelector('#page-content');
-    if (!page || !y) return;
+    if (!page || (!y && !innerY)) return;
     const restore = () => {
       if (page.getAttribute('aria-busy') === 'true') return;
       observer.disconnect();
+      if (route !== location.href) return;
       window.scrollTo(x, y);
+      if (main) main.scrollTop = innerY;
     };
     const observer = new MutationObserver(restore);
     observer.observe(page, {attributes:true, attributeFilter:['aria-busy']});

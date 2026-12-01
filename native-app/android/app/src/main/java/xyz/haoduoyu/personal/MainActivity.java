@@ -55,7 +55,7 @@ import xyz.haoduoyu.personal.offline.LegacyRecoveryRuntime;
 import xyz.haoduoyu.personal.offline.LegacyMigrationCoordinator;
 
 public final class MainActivity extends Activity {
-    /** Web storage from 3.x remains available only through an explicit user-selected entry. */
+    /** Retained for older internal recovery intents. */
     public static final String EXPLICIT_WEB_EXTRA = "xyz.haoduoyu.personal.explicit_web_workspace";
     private int nextFileRequest = 1000;
     private int activeFileRequest;
@@ -73,6 +73,7 @@ public final class MainActivity extends Activity {
     private TextView errorText;
     private Button continueButton;
     private ProgressBar progress;
+    private Button networkRetry;
     private ValueCallback<Uri[]> fileCallback;
     private String fileDocumentUrl;
     private int documentGeneration;
@@ -144,6 +145,15 @@ public final class MainActivity extends Activity {
         progress.setMax(100);
         progress.setVisibility(View.GONE);
         webFrame.addView(progress, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
+
+        networkRetry = new Button(this);
+        networkRetry.setText("数据未能加载 · 重试");
+        networkRetry.setVisibility(View.GONE);
+        networkRetry.setOnClickListener(v -> {
+            networkRetry.setVisibility(View.GONE);
+            emitNative("window.hdyRefreshPage?.()");
+        });
+        webFrame.addView(networkRetry, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         errorPanel = new LinearLayout(this);
         errorPanel.setOrientation(LinearLayout.VERTICAL);
@@ -334,6 +344,10 @@ public final class MainActivity extends Activity {
                     showError("页面加载较慢，可继续等待或手动重新加载。");
                 }
             }, 30000);
+        }
+
+        @Override public void onPageCommitVisible(WebView view, String url) {
+            if (web == view && !failed && UrlPolicy.isTrustedWebsite(url)) connectDocument(view);
         }
 
         @Override public void onPageFinished(WebView view, String url) {
@@ -558,6 +572,7 @@ public final class MainActivity extends Activity {
     }
 
     private void closeDocument() {
+        networkRetry.setVisibility(View.GONE);
         if (microphone != null) { microphone.deny(); microphone = null; }
         if (feedbackPort != null) { feedbackPort.close(); feedbackPort = null; }
     }
@@ -566,12 +581,15 @@ public final class MainActivity extends Activity {
         final int generation = documentGeneration;
         view.evaluateJavascript(feelScript, ready -> {
             if (!"true".equals(ready) || generation != documentGeneration || view != web || failed) return;
-            if (feedbackPort != null) feedbackPort.close();
+            if (feedbackPort != null) return;
             android.webkit.WebMessagePort[] ports = view.createWebMessageChannel();
             feedbackPort = ports[0];
             feedbackPort.setWebMessageCallback(new android.webkit.WebMessagePort.WebMessageCallback() {
                 @Override public void onMessage(android.webkit.WebMessagePort port, android.webkit.WebMessage msg) {
-                    if (port == feedbackPort && foreground && "tap".equals(msg.getData()))
+                    if (port != feedbackPort || !foreground) return;
+                    if ("network-error".equals(msg.getData())) {
+                        if (errorPanel.getVisibility() != View.VISIBLE) networkRetry.setVisibility(View.VISIBLE);
+                    } else if ("tap".equals(msg.getData()))
                         view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 }
             });
@@ -636,6 +654,13 @@ public final class MainActivity extends Activity {
 
     private void backOrMinimize() {
         if (web != null && web.canGoBack()) { lastBack = 0; web.goBack(); return; }
+        if (!failed && web != null && UrlPolicy.isTrustedWebsite(web.getUrl())
+                && !"todos".equals(Uri.parse(web.getUrl()).getQueryParameter("page"))) {
+            lastBack = 0;
+            web.evaluateJavascript("history.replaceState({}, '', '/?page=todos');"
+                    + "window.dispatchEvent(new PopStateEvent('popstate',{state:history.state}))", null);
+            return;
+        }
         if (getIntent().getBooleanExtra("legacyRecoveryPending", false)) {
             recoveryPromptShown = false; showPendingRecoveryIfNeeded(); return;
         }
