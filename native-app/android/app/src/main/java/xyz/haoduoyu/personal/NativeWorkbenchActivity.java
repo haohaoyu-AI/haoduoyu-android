@@ -667,12 +667,14 @@ public final class NativeWorkbenchActivity extends Activity {
             if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN){
                 downX=x;downY=y;
                 android.graphics.Rect bounds=new android.graphics.Rect();pageSurface.getGlobalVisibleRect(bounds);
-                canChangeDate=bounds.contains((int)x,(int)y);
-                if(canChangeDate&&!notesTab()){
+                android.graphics.Rect headerBounds=new android.graphics.Rect();appBar.getGlobalVisibleRect(headerBounds);
+                boolean inHeader=headerBounds.contains((int)x,(int)y);
+                canChangeDate=inHeader||bounds.contains((int)x,(int)y);
+                if(canChangeDate && !inHeader && !notesTab()){
                     int[] origin=new int[2];list.getLocationOnScreen(origin);View child=list.findChildViewUnder(x-origin[0],y-origin[1]);
                     int pos=child==null?-1:list.getChildAdapterPosition(child);
                     canChangeDate=pos<=0 || pos>list.records.getCount();
-                } else if(notesTab())canChangeDate=canChangeDate && nativeNotes.canSwipeDay();
+                } else if(!inHeader && notesTab())canChangeDate=canChangeDate && nativeNotes.canSwipeDay();
             } else if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP && canChangeDate && Math.abs(x-downX)>dp(72)&&Math.abs(x-downX)>1.6*Math.abs(y-downY)){
                 android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event);cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
                 navigateDay(LocalDate.parse(date).plusDays(x<downX?1:-1));return true;
@@ -825,7 +827,7 @@ public final class NativeWorkbenchActivity extends Activity {
         search.setVisibility(searching?View.VISIBLE:View.GONE);composeBar.setVisibility("memo".equals(tab)?View.VISIBLE:View.GONE);
         ((View)memoGroupButton.getParent()).setVisibility("memo".equals(tab)?View.VISIBLE:View.GONE);
         count.setVisibility(View.VISIBLE);
-        quickChips.setVisibility(daily?View.VISIBLE:View.GONE);
+        quickChips.setVisibility(daily&&quickChips.getChildCount()>0?View.VISIBLE:View.GONE);
         updateWebsiteConnectionEntry();pageSurface.invalidate();
         refreshLocalTodoControls(daily);
         for (int i = 0; i < todoPanels.getChildCount(); i++) {
@@ -1654,7 +1656,7 @@ public final class NativeWorkbenchActivity extends Activity {
             LinearLayout panel=WorkbenchChrome.panel(this,"同步状态");
             panel.addView(text(detail,16,INK));
             TextView explanation=text(syncDetailText,14,MUTED);explanation.setPadding(0,dp(8),0,dp(16));panel.addView(explanation);
-            Button action=button(needsResolution?"处理冲突":"从网页版读取数据");
+            Button action=button(needsResolution?"处理冲突":"从网页版读取数据");action.setTag("sync_status_action");
             action.setOnClickListener(click->{statusSheet.dismiss();if(needsResolution)showConflicts();else showWebsiteRead();});panel.addView(action);
             Button details=button("同步详情");details.setOnClickListener(click->{statusSheet.dismiss();showSyncDetails();});panel.addView(details);
             statusSheet=WorkbenchChrome.sheet(this,panel,"同步状态");statusSheet.show();

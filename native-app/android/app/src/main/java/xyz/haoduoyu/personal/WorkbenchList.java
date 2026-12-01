@@ -21,8 +21,10 @@ final class WorkbenchList extends RecyclerView {
         return -dx >= width*.65f ? Action.DELETE : Action.POSTPONE;
     }
     private float touchStart, travel;
+    private boolean cancelled;
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN) touchStart=event.getX();
+        if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN){touchStart=event.getX();cancelled=false;}
+        if(event.getActionMasked()==android.view.MotionEvent.ACTION_CANCEL)cancelled=true;
         travel=event.getX()-touchStart;
         return super.dispatchTouchEvent(event);
     }
@@ -84,7 +86,7 @@ final class WorkbenchList extends RecyclerView {
             @Override public void onSelectedChanged(ViewHolder holder,int action) {
                 if (dragging!=null && holder!=dragging) {
                     JSONObject item=record(dragging);
-                    if(item!=null)releases.put(item.optString("entity_id"),gesture(travel,getWidth()));
+                    if(item!=null)releases.put(item.optString("entity_id"),cancelled?Action.NONE:gesture(travel,getWidth()));
                 }
                 armed=Action.NONE;
                 dragging=action==ItemTouchHelper.ACTION_STATE_SWIPE?holder:null;

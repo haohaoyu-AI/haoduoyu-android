@@ -418,7 +418,7 @@ public final class OfflineRuntimeLocalFirstTest {
         return repository.create("note_entry", "life", LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(), new JSONObject().put("text", text));
     }
     private NativeWorkbenchActivity launch() throws Exception {
-        activity = Robolectric.buildActivity(NativeWorkbenchActivity.class).setup();
+        activity = Robolectric.buildActivity(NativeWorkbenchActivity.class);activity.get().setTheme(xyz.haoduoyu.personal.R.style.AppTheme);activity.setup();
         NativeWorkbenchActivity screen = activity.get();
         await(() -> member(screen, "runtime", OfflineRuntime.class) != null && member(screen, "save", Button.class).isEnabled());
         runtime = member(screen, "runtime", OfflineRuntime.class);
@@ -481,6 +481,8 @@ public final class OfflineRuntimeLocalFirstTest {
         String selectedDate = member(screen,"date",String.class);
         EditText input = member(screen,"composer",EditText.class); input.setText("连接时仍在输入");
         assertTrue(member(screen,"status",View.class).performClick());
+        android.app.Dialog summary=member(screen,"statusSheet",android.app.Dialog.class);
+        assertTrue(summary.getWindow().getDecorView().findViewWithTag("sync_status_action").performClick());
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog(); assertNotNull(dialog);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
@@ -506,7 +508,7 @@ public final class OfflineRuntimeLocalFirstTest {
         member(screen,"composer",EditText.class).setText("旋转前输入");String date=member(screen,"date",String.class);
         runtime.requestWebsiteRead();assertTrue(entered.await(5,TimeUnit.SECONDS));
         android.os.Bundle saved=new android.os.Bundle();activity.saveInstanceState(saved);destroyActivity();
-        activity=Robolectric.buildActivity(NativeWorkbenchActivity.class).create(saved).start().resume().visible();
+        activity=Robolectric.buildActivity(NativeWorkbenchActivity.class);activity.get().setTheme(xyz.haoduoyu.personal.R.style.AppTheme);activity.create(saved).start().resume().visible();
         NativeWorkbenchActivity recreated=activity.get();
         await(()->member(recreated,"runtime",OfflineRuntime.class)!=null&&member(recreated,"save",Button.class).isEnabled());
         assertTrue(runtime.websiteReadRunning());runtime.requestWebsiteRead();release.countDown();drain();

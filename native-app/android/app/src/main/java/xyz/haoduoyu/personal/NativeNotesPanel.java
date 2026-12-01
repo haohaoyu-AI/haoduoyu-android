@@ -199,8 +199,8 @@ final class NativeNotesPanel extends ScrollView {
         LinearLayout.LayoutParams editorLayout = new LinearLayout.LayoutParams(-1, -2); editorLayout.topMargin = 0; editorLayout.bottomMargin = dp(16); todayPane.addView(editorBox, editorLayout);
         empty = label("这一天还没有记录。", 14, WorkbenchTheme.MUTED); empty.setGravity(Gravity.CENTER); empty.setPadding(0, dp(80), 0, dp(80)); empty.setCompoundDrawables(null,WorkbenchTheme.icon(activity,"notes",WorkbenchTheme.MUTED),null,null);
         empty.setCompoundDrawablePadding(dp(12));todayPane.addView(empty, new LinearLayout.LayoutParams(-1, -2));
-        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-2,-2));
         savedList = column(); todayPane.addView(savedList, new LinearLayout.LayoutParams(-1, -2));
+        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-2,-2));
         if (saved != null) {
             String previous = saved.getString("notes.view", "today");
             if ("history".equals(previous) || "labels".equals(previous) || "ideas".equals(previous)) selectedView = previous;

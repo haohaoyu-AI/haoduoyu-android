@@ -221,10 +221,13 @@ public final class NativeAiDiagnosisActivityTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = 35, qualifiers = "w360dp-h800dp-port-mdpi")
     public void draw360CloudNativeHelpCalendarAndReport() throws Exception {
         seed(row(1, "# 下一轮内容建议\n\n这是一份合成测试诊断报告，不含用户真实资料。\n\n**先核对观察窗口**，再比较文章表现。\n\n- 记录指标采集时间\n- 不把缺失数据当作零\n- 根据样本量决定下一轮实验"));
-        launch("help"); render("diagnosis-help-360.png", 360, 800); int[] fixedHeader = headerPixels();
+        launch("help"); render("diagnosis-help-360.png", 360, 800); float expandedSize=shell().heading.getTextSize();
         tap("diagnosis_tab_reports"); render("diagnosis-reports-calendar-360.png", 360, 800);
         shell().scroll.scrollTo(0, 365); render("diagnosis-report-360.png", 360, 800);
-        assertArrayEquals("Normal native scrolling cannot paint into the fixed 64px header", fixedHeader, headerPixels());
+        assertTrue(shell().heading.getTextSize()<expandedSize);
+        int[] collapsed=headerPixels();
+        shell().scroll.scrollBy(0,64);render("diagnosis-report-360.png",360,800);
+        assertArrayEquals("Content stays below the collapsed app bar",collapsed,headerPixels());
         assertEquals(0, opened.get());
     }
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = 35, qualifiers = "w320dp-h800dp-port-mdpi")
@@ -255,7 +258,7 @@ public final class NativeAiDiagnosisActivityTest {
     }
     private int[] headerPixels() {
         View root = shell().host; Bitmap bitmap = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
-        root.draw(new Canvas(bitmap)); int[] pixels = new int[root.getWidth() * 64]; bitmap.getPixels(pixels, 0, root.getWidth(), 0, 0, root.getWidth(), 64); bitmap.recycle(); return pixels;
+        root.draw(new Canvas(bitmap)); int height=shell().headingRow.getHeight();int[] pixels = new int[root.getWidth() * height]; bitmap.getPixels(pixels, 0, root.getWidth(), 0, 0, root.getWidth(), height); bitmap.recycle(); return pixels;
     }
     private static int webViews(View view) { int count = view instanceof WebView ? 1 : 0; if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) count += webViews(((ViewGroup) view).getChildAt(i)); return count; }
     private static CheckBox findCheckBox(ViewGroup group) { for (int i = 0; i < group.getChildCount(); i++) { View view = group.getChildAt(i); if (view instanceof CheckBox) return (CheckBox) view; if (view instanceof ViewGroup) { CheckBox child = findCheckBox((ViewGroup) view); if (child != null) return child; } } return null; }

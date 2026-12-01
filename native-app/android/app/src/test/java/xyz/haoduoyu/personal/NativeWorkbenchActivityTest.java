@@ -387,7 +387,8 @@ public final class NativeWorkbenchActivityTest {
                 .setVisible(WindowInsets.Type.ime(),true).build();
         assertTrue(root.dispatchApplyWindowInsets(keyboard).isConsumed());
         assertEquals(260,root.getPaddingBottom());assertEquals(View.GONE,navigation.getVisibility());
-        assertEquals(View.VISIBLE,field(activity,"composeBar",LinearLayout.class).getVisibility());
+        assertEquals(View.GONE,field(activity,"composeBar",LinearLayout.class).getVisibility());
+        assertNotNull(workbenchRoot(activity).findViewWithTag("quick_capture"));
         assertTrue(input.isEnabled());assertEquals("Keep typing while IME changes",input.getText().toString());
         root.dispatchApplyWindowInsets(bars);assertEquals(View.VISIBLE,navigation.getVisibility());assertEquals(20,root.getPaddingBottom());
         assertEquals("Keep typing while IME changes",input.getText().toString());
@@ -748,7 +749,8 @@ public final class NativeWorkbenchActivityTest {
             String done=features.useTemplate(headline,beijingToday());runtime.repository.setComplete(done,true);
             features.useTemplate(diary,beijingToday());features.useTemplate(zhihu,beijingToday());features.useTemplate(tech,beijingToday());return null;
         }).get(5,TimeUnit.SECONDS);
-        runtime.changed();WorkbenchList records=field(activity,"list",WorkbenchList.class);await("Synthetic daily fixture missing",()->recordAdapter(records).getCount()==4);
+        runtime.changed();WorkbenchList records=field(activity,"list",WorkbenchList.class);await("Three pending tasks should remain visible with completed folded",()->recordAdapter(records).getCount()==3);
+        assertTrue(field(activity,"completedToggle",Button.class).getText().toString().contains("(1)"));
         drain(runtime);field(activity,"composer",EditText.class).setText("");records.setSelection(0);
         assertNull("Production theme has no native ActionBar",activity.getActionBar());
         workbenchRoot(activity).dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).build());
@@ -778,7 +780,7 @@ public final class NativeWorkbenchActivityTest {
         }).get(5,TimeUnit.SECONDS);
         button(activity,"碎碎念").performClick();NativeNotesPanel notes=field(activity,"nativeNotes",NativeNotesPanel.class);
         await("Native notes not bound",()->notes.getVisibility()==View.VISIBLE&&viewText(notes).contains("傍晚散步"));
-        assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());assertFalse(notes.next.isEnabled());
+        assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());assertFalse(dateAction(activity,"后一天").isEnabled());field(activity,"dateSheet",android.app.Dialog.class).dismiss();
         assertNull(findButton(notes, "生活碎碎念"));
         assertNull(findButton(notes, "工作碎碎念"));
         assertNotNull(findAction(notes, "编辑碎碎念：先把手头"));
@@ -1976,6 +1978,9 @@ public final class NativeWorkbenchActivityTest {
         assertTrue("Delete threshold should be crossed",first.getTranslationX()<=-list.getWidth()*.65f);
         dispatchSwipeEvent(list,down,100,android.view.MotionEvent.ACTION_CANCEL,40,y);
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,TimeUnit.MILLISECONDS);
+        drain(runtime);
+        assertFalse("Cancelling a threshold swipe must retain the open task",runtime.repository.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local").optBoolean("completed"));
+        assertEquals(2,list.records.getCount());
         View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
         fab.performClick();
         QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
