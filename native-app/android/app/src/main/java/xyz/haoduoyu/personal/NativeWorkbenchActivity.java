@@ -132,7 +132,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private Button selectionMenu;
     private final java.util.LinkedHashMap<String,JSONObject> selection = new java.util.LinkedHashMap<>();
     private String selectionScope = "";
-    private androidx.swiperefreshlayout.widget.SwipeRefreshLayout pull;
+    private androidx.swiperefreshlayout.widget.SwipeRefreshLayout pull,notePull;
     private String todoOrderSlot(JSONObject state) {
         JSONObject workspace = state.optJSONObject("workspace");
         return "todo-order:" + (workspace == null ? "" : workspace.optString("scope_id")) + ":" + date;
@@ -430,7 +430,10 @@ public final class NativeWorkbenchActivity extends Activity {
             public void capture(){openQuickCapture(false,null);} public void message(String value){error(value);}
             public void resolveConflicts(){showConflicts();}
             public void exportDraft(String slot){exportNoteDraft(slot);}
-        },saved);nativeNotes.setVisibility(View.GONE);pageSurface.addView(nativeNotes,new FrameLayout.LayoutParams(-1,-1));
+        },saved);nativeNotes.setVisibility(View.GONE);
+        notePull=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);notePull.addView(nativeNotes);
+        notePull.setVisibility(View.GONE);pageSurface.addView(notePull,new FrameLayout.LayoutParams(-1,-1));
+        notePull.setOnRefreshListener(()->{if(runtime!=null){runtime.requestWebsiteRead(date);render();}notePull.setRefreshing(runtime!=null&&runtime.websiteReadRunning());});
         captureButton=button("");captureButton.setTag("quick_capture");
         captureButton.setContentDescription("快速记录，长按开始录音");captureButton.setElevation(dp(4));
         FrameLayout.LayoutParams quickPosition=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
@@ -868,7 +871,7 @@ public final class NativeWorkbenchActivity extends Activity {
         runtime.local.execute(()->{JSONObject state=runtime.repository.snapshot();main.post(()->{if(alive&&generation==renderGeneration)renderState(state);});});
     }
     private void renderState(JSONObject state){
-        if(pull.isRefreshing()&&!runtime.websiteReadRunning())pull.setRefreshing(false);
+        if(!runtime.websiteReadRunning()){if(pull.isRefreshing())pull.setRefreshing(false);if(notePull.isRefreshing())notePull.setRefreshing(false);}
         if(displayedState!=state&&labelRepository!=null){
             labelRegistryView=labelRepository.registry(state);noteLabelViews.clear();JSONObject rows=state.optJSONObject("entities");
             if(rows!=null)for(Iterator<String> it=rows.keys();it.hasNext();){String key=it.next();JSONObject entry=rows.optJSONObject(key),row=entry==null?null:entry.optJSONObject("local");if(row!=null){if("note_entry".equals(row.optString("source")))noteLabelViews.put(key,labelRepository.labelsForNote(state,key));else if("legacy_daily_note".equals(row.optString("source")))noteLabelViews.put(key,legacyLabelInfo(row));}}
@@ -895,11 +898,11 @@ public final class NativeWorkbenchActivity extends Activity {
         dateButton.setVisibility(compact||"memo".equals(tab)?View.GONE:View.VISIBLE);
         if(notesTab()){
             nativeNotes.query=search.getText().toString().trim();
-            selection.clear();refreshSelection();pull.setVisibility(View.GONE);list.setVisibility(View.GONE);nativeNotes.setVisibility(View.VISIBLE);
+            selection.clear();refreshSelection();pull.setVisibility(View.GONE);list.setVisibility(View.GONE);notePull.setVisibility(View.VISIBLE);nativeNotes.setVisibility(View.VISIBLE);
             heading.setText("碎碎念");
             if(resumed)nativeNotes.resume();nativeNotes.bind(runtime,state,composeCategory(),date);updateWebsiteConnectionEntry();pageSurface.invalidate();return;
         }
-        nativeNotes.pause();nativeNotes.setVisibility(View.GONE);pull.setVisibility(View.VISIBLE);list.setVisibility(View.VISIBLE);
+        nativeNotes.pause();notePull.setVisibility(View.GONE);nativeNotes.setVisibility(View.GONE);pull.setVisibility(View.VISIBLE);list.setVisibility(View.VISIBLE);
         boolean daily="todo".equals(tab)&&!futurePanel();
         todoPanels.setVisibility("todo".equals(tab)?View.VISIBLE:View.GONE);
         int inset = getResources().getDimensionPixelSize(R.dimen.space_page);
@@ -2100,6 +2103,7 @@ public final class NativeWorkbenchActivity extends Activity {
     }
 
     private void handleBack() {
+        if(notesTab()&&nativeNotes!=null&&nativeNotes.cancelSelection())return;
         if(!selection.isEmpty()){selection.clear();refreshSelection();return;}
         if(settingsSheet!=null&&settingsSheet.handleBack())return;
         if(todoRemarkEditor!=null&&todoRemarkEditor.requestClose())return;

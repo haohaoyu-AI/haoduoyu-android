@@ -152,6 +152,16 @@ final class NativeNotesHistoryPanel extends LinearLayout {
                 for (int tag = 0; tag < names.length(); tag++) available.add(names.optString(tag));
             }
         }
+        if(runtime!=null){
+            try{
+                JSONArray local=new xyz.haoduoyu.personal.offline.LocalFeatureRepository(runtime.repository).availableLabelNames();
+                for(int i=0;i<local.length();i++)available.add(local.getString(i));
+                JSONObject registry=new xyz.haoduoyu.personal.offline.LabelRepository(runtime.repository).registry();
+                if(registry.optBoolean("known")){JSONArray names=xyz.haoduoyu.personal.offline.NoteLabelsProtocol.availableNames(registry);
+                    for(int i=0;i<names.length();i++)available.add(names.getString(i));}
+            }catch(Exception ignored){/* The history still exposes labels from the displayed records. */}
+            available.add("大小便记录");
+        }
         if (!filter.isEmpty()) available.add(filter);
         List<String> values = new ArrayList<>(available);
         values.add(0, "");

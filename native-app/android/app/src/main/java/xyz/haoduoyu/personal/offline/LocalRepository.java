@@ -986,6 +986,17 @@ public final class LocalRepository {
         });
     }
 
+    public synchronized void removeSelectedNotes(java.util.List<JSONObject> shown) throws Exception {
+        change(candidate->{
+            for(JSONObject note:shown){
+                String key=note.getString("entity_id");JSONObject local=editableEntry(candidate,key).getJSONObject("local");
+                if(!"note_entry".equals(local.optString("source"))||deleted(local)||!JsonUtil.equal(local,note)||hasFrozen(candidate,key))
+                    throw new IllegalStateException("所选碎碎念中有记录已经变化，请重新核对");
+                removeIn(candidate,key);
+            }
+        });
+    }
+
     public synchronized void remove(String key) throws Exception {
         change(candidate -> removeIn(candidate, key));
     }

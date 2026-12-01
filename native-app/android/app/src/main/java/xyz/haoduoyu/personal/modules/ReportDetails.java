@@ -33,7 +33,17 @@ final class ReportDetails {
         for(String name:names)if(!row.isNull(name))return row.opt(name);
         return null;
     }
+    static final class Share {
+        final String label; final double at,value;
+        Share(String label,double at,double value){this.label=label;this.at=at;this.value=value;}
+    }
     static List<String> percentages(Object encoded,boolean curve){
+        List<String> lines=new ArrayList<>();
+        for(Share p:shares(encoded,curve))lines.add(curve?String.format(Locale.CHINA,"读到 %.1f%%　剩余 %.1f%%",p.at,p.value)
+                :String.format(Locale.CHINA,"%s　%.1f%%",p.label,p.value));
+        return lines;
+    }
+    static List<Share> shares(Object encoded,boolean curve){
         Object data=parsed(encoded);List<double[]> pairs=new ArrayList<>();List<String> names=new ArrayList<>();
         if(!curve && data instanceof JSONObject){
             JSONObject map=(JSONObject)data;for(Iterator<String> it=map.keys();it.hasNext();){String k=it.next(); names.add(k);pairs.add(new double[]{0,number(map.opt(k))});}
@@ -49,9 +59,9 @@ final class ReportDetails {
         List<Integer> ids=new ArrayList<>();
         for(int i=0;i<pairs.size();i++){double[] p=pairs.get(i);if(p[0]*xScale<=100&&p[1]*yScale<=100 && (curve||!names.get(i).trim().isEmpty()))ids.add(i);}
         ids.sort(Comparator.comparingDouble(i->curve?pairs.get(i)[0]:-pairs.get(i)[1]));
-        List<String> lines=new ArrayList<>();if(curve&&ids.size()<2)return lines;
-        for(int i:ids){double[] p=pairs.get(i);lines.add(String.format(Locale.CHINA,curve?"读到 %.1f%%　剩余 %.1f%%":"%s　%.1f%%",curve?p[0]*xScale:names.get(i),p[1]*yScale));}
-        return lines;
+        List<Share> result=new ArrayList<>();if(curve&&ids.size()<2)return result;
+        for(int i:ids){double[] p=pairs.get(i);result.add(new Share(names.get(i),p[0]*xScale,p[1]*yScale));}
+        return result;
     }
     static List<String> remarks(JSONArray notes,String id){
         List<JSONObject> matches=new ArrayList<>();
