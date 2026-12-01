@@ -1,0 +1,39 @@
+name: Android CI
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  preview:
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Use the Maven Central mirror on CI runners
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build and verify shell
+        working-directory: native-app/android
+        run: |
+          gradle --console=plain :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='xyz.haoduoyu.personal.shellpreview' versionCode='31001' versionName='3.1.0-shell-preview.1'" "$RUNNER_TEMP/badging"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          cd "$(dirname "$apk")"
+          sha256sum app-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell-preview
+          path: native-app/android/app/build/outputs/apk/debug/*
+      - name: Run shell regression tests
+        working-directory: native-app/android
+        run: gradle --console=plain :app:testDebugUnitTest --tests '*UnifiedShellTest' --tests '*UrlPolicyTest'
