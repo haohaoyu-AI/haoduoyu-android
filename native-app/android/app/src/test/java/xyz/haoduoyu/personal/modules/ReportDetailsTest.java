@@ -10,6 +10,11 @@ public class ReportDetailsTest {
         assertEquals(Arrays.asList("确认日期","选取资料"),ReportDetails.decisions("## 待你拍板\n1. 确认日期\n2. 发旧版【已采纳】\n- 选取资料\n## 已执行\n- 上期内容"));
         assertTrue(ReportDetails.decisions("## 待你拍板\n今天没有要你拍板的事。").isEmpty());
     }
+    @Test public void condensedReminderKeepsSectionsBeforeAndAfterTheDecisions() {
+        String original = "约好下周访谈。\n## 待你拍板\n1. 确认日期\n2. 确认地点【已采纳】\n## 已执行\n稿件已发。";
+        assertEquals("约好下周访谈。\n## 已执行\n稿件已发。", ReportDetails.withoutDecisionSection(original));
+        assertEquals("保留\n原文。", ReportDetails.withoutDecisionSection("保留\n原文。"));
+    }
     @Test public void wholeSeriesSetsPercentageScaleAndMissingValuesRemainAbsent()throws Exception{
         JSONObject sources=new JSONObject().put("推荐",0.8).put("其他",0.2).put("空",JSONObject.NULL);
         assertEquals(Arrays.asList("推荐　80.0%","其他　20.0%"),ReportDetails.percentages(sources,false));

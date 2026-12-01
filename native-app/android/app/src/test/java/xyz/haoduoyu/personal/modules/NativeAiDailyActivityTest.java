@@ -168,6 +168,12 @@ public final class NativeAiDailyActivityTest {
         assertFalse(exact(root(),"确认下周访谈的日期").isClickable());
         assertTrue(text(root()).contains("在 Grok 对话里回复"));
         render(activity,"dark-daily.png",360,800,0);
+        TextView prose = (TextView) byTag(root(),"ai_reminder_summary");
+        assertFalse(prose.getText().toString().contains("确认下周访谈的日期"));
+        button(root(),"查看提醒原文").performClick();
+        assertTrue(prose.getText().toString().contains("确认下周访谈的日期"));
+        button(root(),"收起提醒原文").performClick();
+        assertTrue(prose.getText().toString().contains("先核对访谈提纲"));
         byTag(root(),"ai_week_2026-11-01").performClick();
         ready(activity);
         assertEquals("2026-11-01",field(activity,"selectedDate",String.class));

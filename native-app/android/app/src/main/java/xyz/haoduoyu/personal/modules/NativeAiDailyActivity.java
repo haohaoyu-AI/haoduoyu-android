@@ -282,7 +282,31 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         if(new ReminderNotifications(this).done(selectedDate))body.addView(text("这天的通知已在本机标记完成",14,WorkbenchTheme.MUTED));
         List<ReminderPresentation.Card> cards=ReminderPresentation.cards(data,selectedDate);
         if(cards.isEmpty()){body.addView(empty(local?"本机暂无工作提醒":"暂无工作提醒"));return;}
-        for(ReminderPresentation.Card reminder:cards){LinearLayout card=card();TextView summary=text("",14,WorkbenchTheme.INK);summary.setText(ReportsActivity.markdown(reminder.summary));summary.setTextIsSelectable(true);cssLineHeight(summary,1.8f);summary.setTag("ai_reminder_summary");card.addView(summary);body.addView(card,cardSpace());}
+        for (ReminderPresentation.Card reminder : cards) {
+            LinearLayout card = card();
+            String original = reminder.summary;
+            boolean listedAbove = local && !ReportDetails.decisions(original).isEmpty();
+            String preview = listedAbove ? ReportDetails.withoutDecisionSection(original) : original;
+            TextView summary = text("", 14, WorkbenchTheme.INK);
+            summary.setText(ReportsActivity.markdown(preview));
+            summary.setVisibility(preview.isEmpty() ? View.GONE : View.VISIBLE);
+            summary.setTextIsSelectable(true);
+            cssLineHeight(summary, 1.8f);
+            summary.setTag("ai_reminder_summary");
+            card.addView(summary);
+            if (listedAbove) {
+                Button originalText = shell.button("查看提醒原文");
+                originalText.setOnClickListener(v -> {
+                    boolean expand = !originalText.isSelected();
+                    originalText.setSelected(expand);
+                    originalText.setText(expand ? "收起提醒原文" : "查看提醒原文");
+                    summary.setVisibility(expand || !preview.isEmpty() ? View.VISIBLE : View.GONE);
+                    summary.setText(ReportsActivity.markdown(expand ? original : preview));
+                });
+                card.addView(originalText, new LinearLayout.LayoutParams(-2, -2));
+            }
+            body.addView(card, cardSpace());
+        }
     }
     private void paintReports(ModuleData data,boolean local)throws Exception{
         if ("onepage".equals(selectedTab)) {

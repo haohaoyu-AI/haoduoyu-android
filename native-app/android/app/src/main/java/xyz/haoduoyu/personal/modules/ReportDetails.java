@@ -5,14 +5,37 @@ import java.util.*;
 
 final class ReportDetails {
     private ReportDetails() {}
+    // The same section boundaries drive both the checklist and the collapsed reminder text.
+    private static int[] decisionRange(String[] lines) {
+        int start = -1;
+        for (int i = 0; i < lines.length; i++) {
+            String line=lines[i].trim(),plain=line.replaceAll("^[\\s#>*_]+|[\\s*_:：]+$","").trim();
+            boolean heading=line.matches("^#{1,6}\\s.*|^\\*\\*[^*]+\\*\\*[:：]?$|^[^\\s\\d-].{0,12}[:：]$");
+            if (start < 0) {
+                if (plain.contains("待你拍板") && (heading || plain.length() <= 12)) start = i;
+            } else if (heading || plain.startsWith("已按你的决定执行") || plain.startsWith("已执行")) {
+                return new int[]{start, i};
+            }
+        }
+        return new int[]{start, lines.length};
+    }
+
+    static String withoutDecisionSection(String summary) {
+        String[] lines = summary.split("\\r?\\n", -1);
+        int[] range = decisionRange(lines);
+        if (range[0] < 0) return summary;
+        List<String> remainder = new ArrayList<>(Arrays.asList(lines));
+        remainder.subList(range[0], range[1]).clear();
+        return String.join("\n", remainder).trim();
+    }
+
     static List<String> decisions(String summary){
         List<String> result=new ArrayList<>();
-        boolean inside=false;
-        for(String raw:summary.split("\\r?\\n")){
-            String line=raw.trim(),plain=line.replaceAll("^[\\s#>*_]+|[\\s*_:：]+$","").trim();
-            boolean heading=line.matches("^#{1,6}\\s.*|^\\*\\*[^*]+\\*\\*[:：]?$|^[^\\s\\d-].{0,12}[:：]$");
-            if(!inside){inside=plain.contains("待你拍板")&&(heading||plain.length()<=12);continue;}
-            if(heading||plain.startsWith("已按你的决定执行")||plain.startsWith("已执行"))break;
+        String[] lines = summary.split("\\r?\\n");
+        int[] range = decisionRange(lines);
+        if (range[0] < 0) return result;
+        for (int i = range[0] + 1; i < range[1]; i++) {
+            String line = lines[i].trim();
             String item=line.replaceFirst("^(?:\\d{1,2}[.、)]|[-*•])\\s+","");
             if(item.isEmpty()||item.matches("(?:今天|今日|目前|暂时|这次)?[，, ]*(?:没有|无|暂无)(?:需要|要)?你?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*"))continue;
             if(!line.equals(item)||result.isEmpty())result.add(item);
