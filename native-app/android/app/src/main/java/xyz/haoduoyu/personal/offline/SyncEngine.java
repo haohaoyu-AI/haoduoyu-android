@@ -246,7 +246,7 @@ public final class SyncEngine {
 
     private void syncIdeaLinks() throws Exception {
         new IdeaPool(repository).flushLinks((noteId, todoId) ->
-            request("POST", "/ideas/" + noteId + "/todos", new JSONObject().put("todo_id", todoId)));
+            request("POST", ApiClient.PREFIX + "/ideas/" + noteId + "/todos", new JSONObject().put("todo_id", todoId)));
     }
 
     private long retryAt(long requestedDelay) throws Exception {

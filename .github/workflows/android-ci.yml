@@ -35,3 +35,31 @@ jobs:
             validation/p0/*.png
             validation/native-current-review/*-review-360.png
           if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f503acd7cffd81db8f44f3c89184a56d2bd91d13
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Render the original workbench before P0
+        working-directory: native-app/android
+        run: >-
+          gradle :app:testCloudPreviewUnitTest
+          --tests '*.NativeWorkbenchActivityTest.rendersWarmNativeWidgetsWithSyntheticDataForVisualReview'
+          --tests '*.NativeWorkbenchActivityTest.renders302NotesViewsWithMergedRecordsAndLabelHistory'
+          --tests '*.NativeContentReviewRenderTest.renderCurrentReview360'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshots-before
+          path: |
+            validation/native-r26-current-renders/r26-todo-360x800.png
+            validation/native-r26-current-renders/r26-notes-saved-360x800.png
+            validation/native-current-review/content-review-360.png
+          if-no-files-found: error

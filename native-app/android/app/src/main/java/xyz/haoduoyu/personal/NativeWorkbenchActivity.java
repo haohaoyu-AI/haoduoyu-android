@@ -126,6 +126,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private int renderGeneration;
     private final Map<String,String> latestDrafts = new HashMap<>();
     private long lastBack;
+    private String animateCompletedKey="";
     private final java.util.Set<String> pendingRecordWrites=new java.util.HashSet<>();
     private android.window.OnBackInvokedCallback backCallback;
     private static final int EXPORT_DOCUMENT = 4001, EXPORT_DRAFT_DOCUMENT = 4002;
@@ -254,7 +255,7 @@ public final class NativeWorkbenchActivity extends Activity {
             });root.requestApplyInsets();
         }else root.setFitsSystemWindows(true);
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);headingRow.setPadding(dp(16),dp(8),dp(16),dp(8));
-        heading=text("每日待办",22,INK);heading.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));heading.setIncludeFontPadding(false);
+        heading=text("每日待办",22,INK);heading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,getResources().getDimension(R.dimen.type_heading));heading.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));heading.setIncludeFontPadding(false);
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setMinHeight(dp(48));
         headingRow.addView(heading,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
@@ -336,11 +337,9 @@ public final class NativeWorkbenchActivity extends Activity {
         LinearLayout.LayoutParams saveLayout=new LinearLayout.LayoutParams(dp(66),dp(50));saveLayout.leftMargin=dp(8);composeBar.addView(save,saveLayout);pageControls.addView(composeBar,new LinearLayout.LayoutParams(-1,-2));
         quickChips=new LinearLayout(this);quickChips.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams chipsLayout=new LinearLayout.LayoutParams(-1,-2);chipsLayout.topMargin=dp(10);chipsLayout.bottomMargin=dp(18);pageControls.addView(quickChips,chipsLayout);
-        // Retained historical spacing; the corresponding 3.0.2 webpage geometry is not yet verified.
-        View feedbackSpace=new View(this);feedbackSpace.setTag("todo-feedback-space");pageControls.addView(feedbackSpace,new LinearLayout.LayoutParams(-1,dp(30)));
-        View historySpace=new View(this);historySpace.setTag("todo-history-empty-space");pageControls.addView(historySpace,new LinearLayout.LayoutParams(-1,dp(30)));
+
         count=text("",12,MUTED);count.setPadding(0,dp(8),0,dp(8));pageControls.addView(count);
-        
+
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(32),0,dp(32),dp(20));
         empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
         adapter=new RecordAdapter();list.bind(pageHeader,footer,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
@@ -770,12 +769,11 @@ public final class NativeWorkbenchActivity extends Activity {
         previousDay.setVisibility(daily ? View.VISIBLE : View.GONE);
         nextDay.setVisibility(daily ? View.VISIBLE : View.GONE);
         todoVoice.setVisibility(daily ? View.VISIBLE : View.GONE);
-        pageControls.setPadding(dp(daily?32:16),dp(daily?20:0),dp(daily?32:16),0);
+        int inset = getResources().getDimensionPixelSize(R.dimen.space_page);
+        pageControls.setPadding(inset,daily?inset:0,inset,0);
         search.setVisibility(daily?View.GONE:View.VISIBLE);
         count.setVisibility(daily?View.GONE:View.VISIBLE);
         quickChips.setVisibility(daily?View.VISIBLE:View.GONE);
-        pageControls.findViewWithTag("todo-feedback-space").setVisibility(daily?View.VISIBLE:View.GONE);
-        pageControls.findViewWithTag("todo-history-empty-space").setVisibility(daily?View.VISIBLE:View.GONE);
         updateWebsiteConnectionEntry();pageSurface.invalidate();
         refreshLocalTodoControls(daily);
         for (int i = 0; i < todoPanels.getChildCount(); i++) {
@@ -1012,8 +1010,17 @@ public final class NativeWorkbenchActivity extends Activity {
         }
         String value = group == null ? row.optString("text", row.optString("body", row.optString("summary", row.optString("title")))) : group.text;
         holder.title.setVisibility("memo_note".equals(source)?View.VISIBLE:View.GONE);holder.title.setText(row.optString("title"));
-        TextView valueView=holder.value;valueView.setTextSize(dailyRow?15:16);valueView.setMaxLines(dailyRow?Integer.MAX_VALUE:5);valueView.setIncludeFontPadding(!dailyRow);valueView.setLineSpacing(dp(dailyRow?7:3),1);valueView.setText(value);valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),INK));valueView.setPaintFlags(valueView.getPaintFlags()&~Paint.STRIKE_THRU_TEXT_FLAG);
+        TextView valueView=holder.value;valueView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,getResources().getDimension(R.dimen.type_body));valueView.setMaxLines(dailyRow?Integer.MAX_VALUE:5);valueView.setIncludeFontPadding(!dailyRow);valueView.setLineSpacing(dp(dailyRow?7:3),1);valueView.setText(value);valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),INK));valueView.setPaintFlags(valueView.getPaintFlags()&~Paint.STRIKE_THRU_TEXT_FLAG);
         if (group == null && ("todo".equals(source)||future) && row.optBoolean("completed",row.optInt("completed")==1)) { valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),MUTED)); valueView.setPaintFlags(valueView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG); }
+        if (key.equals(animateCompletedKey)) {
+            animateCompletedKey="";
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                valueView.setAlpha(.55f);
+                valueView.animate().alpha(1f).setDuration(180).start();
+                holder.circle.setScaleX(.84f); holder.circle.setScaleY(.84f);
+                holder.circle.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+            }
+        }
         String remark=dailyRow?TodoRemarkPresentation.display(state,key,row.optString("date")):"";
         holder.remark.setText(remark);holder.remark.setVisibility(remark.isEmpty()?View.GONE:View.VISIBLE);
         String detail = pendingFuture?transitionLabel(entry,state):entry!=null&&!entry.optString("transition_source").isEmpty()?"由未来待办安排 · 同步结果待确认":entry!=null&&entry.optBoolean("local_only_retained")?"仅本机 · 原日期保留":entry != null && entry.optBoolean("dirty") ? "已存本机 · 待同步" : "legacy_daily_note".equals(source) ? "历史记录" : "已与工作台同步";
@@ -1043,7 +1050,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if (complete) list.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         adapter.notifyDataSetChanged();
         runtime.local.execute(()->{
-            try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);render();runtime.requestSync();}});}
+            try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);if(complete)animateCompletedKey=key;render();runtime.requestSync();}});}
             catch(Exception failure){main.post(()->{if(alive){pendingRecordWrites.remove(key);adapter.notifyDataSetChanged();error("未完成保存："+safeMessage(failure));}});}
         });
     }

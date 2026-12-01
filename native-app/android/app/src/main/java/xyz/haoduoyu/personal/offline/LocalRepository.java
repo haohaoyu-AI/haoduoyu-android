@@ -707,17 +707,20 @@ public final class LocalRepository {
             if (due.equals(detail.optString("due_date"))) return;
             JSONObject intent = new JSONObject().put("period", detail.optString("period"))
                     .put("recurrence", detail.optString("recurrence")).put("due_date", due);
-            entry.put("dirty", true).put("future_schedule_pending", intent);
-            JSONObject payload = JsonUtil.copy(entry.getJSONObject("local"));
-            for (String field : new String[]{"period", "recurrence", "due_date"}) payload.put(field, intent.get(field));
-            enqueue(candidate, payload, "schedule");
+            queueFutureSchedule(candidate,key,intent);
         });
     }
 
     private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
+        queueFutureSchedule(candidate,key,new JSONObject().put("period",period).put("recurrence",repeat));
+    }
+
+    private static void queueFutureSchedule(JSONObject candidate,String key,JSONObject schedule) throws Exception {
         JSONObject entry = candidate.getJSONObject("entities").getJSONObject(key);
-        entry.put("dirty", true).put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
-        JSONObject payload = JsonUtil.copy(entry.getJSONObject("local")).put("period", period).put("recurrence", repeat);
+        entry.put("dirty",true).put("future_schedule_pending",schedule);
+        JSONObject payload=JsonUtil.copy(entry.getJSONObject("local"));
+        for(String field : new String[]{"period","recurrence","due_date"})
+            if(schedule.has(field)) payload.put(field,schedule.get(field));
         enqueue(candidate, payload, "schedule");
     }
 
@@ -982,6 +985,7 @@ public final class LocalRepository {
                 if ("unscheduled_todo".equals(source) && schedule != null) {
                     JSONObject payload = JsonUtil.copy(createPayload).put("period", schedule.getString("period"))
                             .put("recurrence", schedule.getString("recurrence"));
+                    if (schedule.has("due_date")) payload.put("due_date",schedule.getString("due_date"));
                     enqueue(candidate, payload, "schedule");
                 }
                 if (todo && completed(restored)) enqueue(candidate, restored, "complete");
@@ -1294,7 +1298,7 @@ public final class LocalRepository {
                     desired.isNull("date") ? null : desired.optString("date", null), content);
             JSONObject schedule = conflict.optJSONObject("local_schedule");
             if ("unscheduled_todo".equals(source) && schedule != null)
-                queueFutureSchedule(candidate, result[0], schedule.getString("period"), schedule.getString("recurrence"));
+                queueFutureSchedule(candidate,result[0],schedule);
             conflict.put("resolution", "new_identity_with_local_archive").put("copy_entity_id", result[0]);
             if ("todo".equals(source) && completed(desired)) {
                 JSONObject entry = candidate.getJSONObject("entities").getJSONObject(result[0]);
