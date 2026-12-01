@@ -2044,6 +2044,18 @@ public final class NativeWorkbenchActivityTest {
         await("Saved note not visible",()->viewText(workbenchRoot(activity)).contains("读完访谈后"));
         measureWorkbench(activity,360,800);
         captureView(activity,workbenchRoot(activity),mode+"-notes");
+        NativeNotesPanel timeline=field(activity,"nativeNotes",NativeNotesPanel.class);
+        assertTrue(findButton(timeline,"读完访谈后，先整理三个问题").performLongClick());
+        assertTrue(findButton(timeline,"傍晚散步时，记下了一个新的选题。").performClick());
+        assertTrue(field(timeline,"selectionBar",Button.class).getText().toString().contains("2 条"));
+        captureView(activity,workbenchRoot(activity),mode+"-notes-multiselect");
+        String secondNote=(String)field(timeline,"noteOrder",List.class).get(1);
+        findButton(timeline,"☰").performClick();
+        AlertDialog orderMenu=ShadowAlertDialog.getLatestAlertDialog();
+        orderMenu.getListView().performItemClick(null,1,1);
+        String orderKey="note-order:"+runtime.repository.snapshot().optString("scope_id")+":"+beijingToday();
+        await("本机时间轴顺序应写入并保留",()->runtime.repository.uiState(orderKey,"").startsWith("[\""+secondNote+"\""));
+        activity.onBackPressed();
         JSONObject state=runtime.repository.snapshot();
         JSONObject op=state.getJSONArray("operations").getJSONObject(0);
         JSONObject remote=new JSONObject(state.getJSONObject("entities").getJSONObject(key).getJSONObject("local").toString());

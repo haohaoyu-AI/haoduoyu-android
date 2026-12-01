@@ -144,7 +144,7 @@ public final class NativeWorkbenchActivity extends Activity {
     }
     private void refreshSelection() {
         selectionMenu.setVisibility(selection.isEmpty() ? View.GONE : View.VISIBLE);
-        selectionMenu.setText("已选 "+selection.size()+" 项　·　批量操作 ▾");
+        selectionMenu.setText("已选 "+selection.size()+" 项 · 批量操作 ▾\n手柄排序仅本机");
         selectionMenu.setContentDescription("已选 "+selection.size()+" 项，批量操作；手柄拖动排序，仅在本机生效");
         adapter.notifyDataSetChanged();
     }

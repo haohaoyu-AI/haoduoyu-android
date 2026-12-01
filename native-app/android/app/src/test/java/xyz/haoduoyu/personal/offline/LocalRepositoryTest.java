@@ -24,6 +24,16 @@ public final class LocalRepositoryTest {
         repo.applyTodoBatch(selected,"complete");JSONObject done=new LocalRepository(store).snapshot().getJSONObject("entities");
         assertTrue(done.getJSONObject(a).getJSONObject("local").getBoolean("completed"));assertTrue(done.getJSONObject(b).getJSONObject("local").getBoolean("completed"));
     }
+    @Test public void noteSelectionRechecksEveryRevisionBeforeDeletingAnyNote()throws Exception{
+        LocalRepository repo=new LocalRepository(new MemoryStore());
+        String a=repo.create("note_entry","life",DATE,new JSONObject().put("text","合成一"));
+        String b=repo.create("note_entry","work",DATE,new JSONObject().put("text","合成二"));
+        JSONObject rows=repo.snapshot().getJSONObject("entities");java.util.List<JSONObject> picked=java.util.Arrays.asList(rows.getJSONObject(a).getJSONObject("local"),rows.getJSONObject(b).getJSONObject("local"));
+        repo.edit(b,new JSONObject().put("text","新修订"));assertThrows(IllegalStateException.class,()->repo.removeSelectedNotes(picked));
+        assertTrue(repo.snapshot().getJSONObject("entities").getJSONObject(a).getJSONObject("local").isNull("deleted_at"));
+        picked.set(1,repo.snapshot().getJSONObject("entities").getJSONObject(b).getJSONObject("local"));repo.removeSelectedNotes(picked);
+        rows=repo.snapshot().getJSONObject("entities");assertFalse(rows.getJSONObject(a).getJSONObject("local").isNull("deleted_at"));assertFalse(rows.getJSONObject(b).getJSONObject("local").isNull("deleted_at"));
+    }
     @Test public void confirmedModelCommandUsesExactCandidateAndPreservesChangedDraft() throws Exception {
         LocalRepository repo=new LocalRepository(new MemoryStore());
         String key=repo.create("todo",null,DATE,new JSONObject().put("text","合成候选"));

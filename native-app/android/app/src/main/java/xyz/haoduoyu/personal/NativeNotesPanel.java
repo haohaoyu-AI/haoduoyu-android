@@ -615,7 +615,7 @@ final class NativeNotesPanel extends ScrollView {
         }catch(org.json.JSONException ignored){/* Fall back to chronological order. */}
         noteOrder.clear();for(JSONObject n:notes)noteOrder.add(n.optString("entity_id"));
         selection.keySet().retainAll(noteOrder);
-        selectionBar.setText("已选 "+selection.size()+" 条 · 批量操作 ▾");
+        selectionBar.setText("已选 "+selection.size()+" 条 · 批量操作 ▾\n手柄排序仅本机");
         selectionBar.setVisibility(selection.isEmpty()?GONE:VISIBLE);
         notes.addAll(legacy);
         List<String> tags = new ArrayList<>();

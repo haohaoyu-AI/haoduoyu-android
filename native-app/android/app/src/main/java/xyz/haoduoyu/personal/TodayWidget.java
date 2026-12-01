@@ -46,6 +46,13 @@ public final class TodayWidget extends AppWidgetProvider {
                     && !row.optBoolean("completed",row.optInt("completed")==1))rows.add(row);
         }
         rows.sort(Comparator.comparing((JSONObject r)->r.optString("created_at")).thenComparing(r->r.optString("entity_id")));
+        JSONObject ui=state.optJSONObject("ui");
+        if(ui!=null)try{
+            org.json.JSONArray order=new org.json.JSONArray(ui.optString("todo-order:"+state.optString("scope_id")+":"+date,"[]"));
+            java.util.Map<String,Integer> positions=new java.util.HashMap<>();
+            for(int i=0;i<order.length();i++)positions.put(order.getString(i),i);
+            rows.sort(Comparator.comparingInt(r->positions.getOrDefault(r.optString("entity_id"),Integer.MAX_VALUE)));
+        }catch(org.json.JSONException ignored){/* Use the creation order for an older preference. */}
         widget.setTextViewText(R.id.widget_title,rows.isEmpty()?"今日待办 · 暂无待处理":"今日待办　"+rows.size());
         for(JSONObject row:rows.subList(0,Math.min(3,rows.size()))){
             String key=row.optString("entity_id");

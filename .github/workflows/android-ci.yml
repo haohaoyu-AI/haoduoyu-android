@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           for mode in light dark; do
-            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect widget; do
+            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect notes-multiselect widget; do
               test -s "validation/p0/$mode-$page.png"
             done
             test -s "validation/native-current-review/$mode-review-360.png"
