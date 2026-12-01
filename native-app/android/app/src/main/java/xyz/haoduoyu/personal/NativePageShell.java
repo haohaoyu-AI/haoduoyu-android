@@ -64,7 +64,7 @@ public final class NativePageShell {
             tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,dp(68),1));
         }
         root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(76)));
-        fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(0xfff4f1ed);fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
+        fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(activity.getColor(R.color.color_background));fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
         if(Build.VERSION.SDK_INT>=30){activity.getWindow().setDecorFitsSystemWindows(false);host.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());insetLeft=bars.left;insetTop=bars.top;insetRight=bars.right;insetBottom=bars.bottom;imeBottom=insets.getInsets(WindowInsets.Type.ime()).bottom;
             setKeyboardVisible(insets.isVisible(WindowInsets.Type.ime()));applyInsets();return insets;

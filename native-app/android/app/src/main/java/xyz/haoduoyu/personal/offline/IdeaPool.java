@@ -231,6 +231,8 @@ public final class IdeaPool {
                 if (!link.optBoolean("pending_link")) continue;
                 String todoKey = link.getString("todo_key");
                 JSONObject note = core.confirmed(key), todo = core.confirmed(todoKey);
+                if (!live(todo) && todoKey.startsWith("unscheduled_todo:"))
+                    todo = core.confirmed("todo:" + todoKey.substring("unscheduled_todo:".length()));
                 if (!live(note) || !live(todo)) continue;
                 String noteId = note.getString("source_id"), todoId = todo.getString("source_id");
                 if (!UUID_PATTERN.matcher(noteId).matches() || !UUID_PATTERN.matcher(todoId).matches())

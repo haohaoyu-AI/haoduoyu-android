@@ -1,10 +1,13 @@
 name: Android CI
 on:
   pull_request:
+env:
+  JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
 permissions:
   contents: read
 jobs:
   preview:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,6 +15,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-4.14.1-api28-api35-i7
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -28,7 +35,17 @@ jobs:
           name: cloud-preview
           path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
           if-no-files-found: error
+      - name: Verify requested screenshots
+        shell: bash
+        run: |
+          for mode in light dark; do
+            for page in today capture notes conflict; do
+              test -s "validation/p0/$mode-$page.png"
+            done
+            test -s "validation/native-current-review/$mode-review-360.png"
+          done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: android-screenshots
           path: |
@@ -45,6 +62,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-4.14.1-api28-api35-i7
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

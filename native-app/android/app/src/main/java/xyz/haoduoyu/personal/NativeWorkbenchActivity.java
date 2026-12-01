@@ -338,7 +338,7 @@ public final class NativeWorkbenchActivity extends Activity {
         quickChips=new LinearLayout(this);quickChips.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams chipsLayout=new LinearLayout.LayoutParams(-1,-2);chipsLayout.topMargin=dp(10);chipsLayout.bottomMargin=dp(18);pageControls.addView(quickChips,chipsLayout);
 
-        count=text("",12,MUTED);count.setPadding(0,dp(8),0,dp(8));pageControls.addView(count);
+        count=text("",14,INK);count.setTypeface(null,Typeface.BOLD);count.setPadding(0,dp(8),0,dp(8));pageControls.addView(count);
 
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(32),0,dp(32),dp(20));
         empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
@@ -772,7 +772,7 @@ public final class NativeWorkbenchActivity extends Activity {
         int inset = getResources().getDimensionPixelSize(R.dimen.space_page);
         pageControls.setPadding(inset,daily?inset:0,inset,0);
         search.setVisibility(daily?View.GONE:View.VISIBLE);
-        count.setVisibility(daily?View.GONE:View.VISIBLE);
+        count.setVisibility(View.VISIBLE);
         quickChips.setVisibility(daily?View.VISIBLE:View.GONE);
         updateWebsiteConnectionEntry();pageSurface.invalidate();
         refreshLocalTodoControls(daily);
@@ -1509,7 +1509,7 @@ public final class NativeWorkbenchActivity extends Activity {
     }
     private void updateWebsiteConnectionEntry() {
         boolean reading=runtime.websiteReadRunning(), visible=reading||!hasWebsiteReadReceipt();
-        status.setMaxLines(1);status.setEllipsize(TextUtils.TruncateAt.END);status.setVisibility(View.VISIBLE);
+        status.setMaxLines(getResources().getConfiguration().fontScale>=1.5f?2:1);status.setEllipsize(TextUtils.TruncateAt.END);status.setVisibility(View.VISIBLE);
         status.setMinHeight(dp(48));
         JSONObject state = displayedState;
         JSONArray operations = state == null ? null : state.optJSONArray("operations");
@@ -1520,10 +1520,10 @@ public final class NativeWorkbenchActivity extends Activity {
         String code = sync == null ? "" : sync.optString("code");
         String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
                 code.startsWith("synced") ? "已同步" : "离线 · 本机记录";
-        status.setText(summary+" · "+status.getText());
+        if(!visible || conflict)status.setText(summary+" · "+status.getText());
         if(conflict)status.setOnClickListener(v->showConflicts());
         else if(!visible)status.setOnClickListener(v->showSyncDetails());
-        if(visible && !conflict)status.setText((reading?runtime.repository.websiteReadState().optString("message","正在读取网页版…"):"从网页版读取数据 · 点此连接")+"\n"+status.getText());
+        if(visible && !conflict)status.setText(summary+" · "+(reading?"读取中":"从网页版读取数据")+"\n"+status.getText());
     }
 
     private void showWebsiteRead() {

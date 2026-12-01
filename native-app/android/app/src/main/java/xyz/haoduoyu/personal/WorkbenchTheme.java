@@ -4,21 +4,17 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.widget.Button;
 
-/** Native theme originally reconstructed from b242/3.0.1 CSS; historical 3.0.2 page appearance remains unverified. */
+/** Website palette roles resolve to the current Android surface and text resources. */
 public final class WorkbenchTheme {
     public static final int BACKGROUND=0xffeee7e2, INK=0xff24323f, MUTED=0xff62646b;
     public static final int ACCENT=0xffa44e38, ACCENT_MUTED=0xfff7e2d7, SURFACE=0xe8fffcfa;
@@ -39,6 +35,7 @@ public final class WorkbenchTheme {
     public static int color(Context context, int original) {
         int id;
         switch (original) {
+            case 0xebfffaf5: case 0xfff8f4f0: case SURFACE: id=R.color.color_surface; break;
             case BACKGROUND: id=R.color.color_background; break;
             case INK: id=R.color.color_text; break;
             case MUTED: id=R.color.color_text_secondary; break;

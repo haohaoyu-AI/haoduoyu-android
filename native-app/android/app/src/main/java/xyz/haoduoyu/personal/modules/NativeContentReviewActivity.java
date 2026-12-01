@@ -427,7 +427,7 @@ public final class NativeContentReviewActivity extends Activity {
         collapseDock = column();
         collapseDock.setTag("review_collapse_dock");
         collapseDock.setPadding(dp(16), dp(8), dp(16), dp(8));
-        collapseDock.setBackgroundColor(WorkbenchTheme.SURFACE);
+        collapseDock.setBackgroundColor(getColor(xyz.haoduoyu.personal.R.color.color_surface));
         collapseDock.addView(button("收起文章列表 ↑", this::toggleArticles), new LinearLayout.LayoutParams(-1, -2));
         if (fullscreen) articlePanel.addView(collapseDock, new LinearLayout.LayoutParams(-1, -2));
         else shell.root.addView(collapseDock, shell.root.indexOfChild(shell.navigation), new LinearLayout.LayoutParams(-1, -2));
