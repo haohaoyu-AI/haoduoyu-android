@@ -66,39 +66,22 @@ jobs:
             validation/native-current-review/*-review-360.png
           if-no-files-found: error
   baseline:
-    env:
-      JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 95729b49960d9dd07f6b33f2c2f4f21ac77e79d0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric/android-all-instrumented
-          key: robolectric-4.14.1-api28-api35-i7
-      - name: Use the Maven Central mirror on CI runners
-        working-directory: native-app/android
+      # Original stage-two artifact 15470283742, from run 46616556139 (95729b4).
+      # Keep these images even after Actions expires the source artifact.
+      - name: Verify approved comparison images
+        working-directory: .github/screenshots/stage2
         run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Render the accepted stage two baseline
-        working-directory: native-app/android
-        run: >-
-          gradle :app:testCloudPreviewUnitTest
-          --tests '*.NativeWorkbenchActivityTest.captureP0*'
-          --tests '*.NativeContentReviewRenderTest.*Review360*'
-          --tests '*.NativeContentReviewRenderTest.capture*Review'
+          for mode in light dark; do
+            for page in today today-swipe capture notes conflict; do
+              test -s "p0/$mode-$page.png"
+            done
+            test -s "native-current-review/$mode-review-360.png"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: android-stage2-before
-          path: |
-            validation/p0/*.png
-            validation/native-current-review/*-review-360.png
+          path: .github/screenshots/stage2/
           if-no-files-found: error
