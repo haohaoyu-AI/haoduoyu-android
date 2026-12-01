@@ -28,3 +28,10 @@ jobs:
           name: cloud-preview
           path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshots
+          path: |
+            validation/native-r26-current-renders/*.png
+            validation/native-current-review/*.png
+          if-no-files-found: error
