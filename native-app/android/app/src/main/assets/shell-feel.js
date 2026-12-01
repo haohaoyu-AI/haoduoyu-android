@@ -90,12 +90,17 @@
   }, true);
   window.hdyRefreshPage = () => {
     for (const field of edited) if (!field.isConnected) edited.delete(field);
-    if (document.querySelector('#overlay > *,.popover') || !document.querySelector('.shell')) return;
+    if (document.querySelector('#overlay > *,.popover,.is-recording,.is-transcribing,[role=dialog]') || !document.querySelector('.shell')) return;
     if (new URLSearchParams(location.search).get('page') === 'todos') {
       window.dispatchEvent(new Event('focus'));
       return;
     }
     if (edited.size || document.activeElement?.matches('input,textarea,[contenteditable=true]')) return;
+    const refreshReview = document.querySelector('[data-review-action="refresh"]');
+    if (refreshReview) {
+      refreshReview.click();
+      return;
+    }
     const x = scrollX, y = scrollY;
     const main = document.querySelector('#main');
     const innerY = main?.scrollTop || 0;

@@ -9,5 +9,7 @@
         <item name="android:navigationBarColor">#FFFAF5</item>
         <item name="android:windowBackground">#EEE7E2</item>
     </style>
-    <style name="ShellTheme" parent="AppTheme" />
+    <style name="ShellTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/shell_start</item>
+    </style>
 </resources>
