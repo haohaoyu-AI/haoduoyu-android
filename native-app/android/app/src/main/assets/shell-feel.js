@@ -84,14 +84,18 @@
   }, true);
 
   const edited = new Set();
-  document.addEventListener('input', event => edited.add(event.target), true);
+  document.addEventListener('input', event => {
+    if (event.target.matches('textarea,input:not([type]),input[type=text],input[type=search],[contenteditable=true]'))
+      edited.add(event.target);
+  }, true);
   document.addEventListener('submit', event => {
     for (const field of event.target.elements || []) edited.delete(field);
   }, true);
   window.hdyRefreshPage = () => {
     for (const field of edited) if (!field.isConnected) edited.delete(field);
     if (document.querySelector('#overlay > *,.popover,.is-recording,.is-transcribing,[role=dialog]') || !document.querySelector('.shell')) return;
-    if (new URLSearchParams(location.search).get('page') === 'todos') {
+    const params = new URLSearchParams(location.search);
+    if (params.get('page') === 'todos' && !params.get('todo_panel')) {
       window.dispatchEvent(new Event('focus'));
       return;
     }
