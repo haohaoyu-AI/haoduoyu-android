@@ -78,6 +78,24 @@ public final class NativeWorkbenchActivity extends Activity {
     private NativeTodoRemarkEditor todoRemarkEditor;
     private Button settingsButton, previousDay, nextDay, todoVoice;
     private NativeVoiceInput voiceInput;
+    private QuickCaptureSheet quickCapture;
+    private boolean startQuickVoiceWhenGranted;
+    private void openQuickCapture(boolean record, Bundle saved) {
+        if (runtime == null) { error("正在读取本机记录"); return; }
+        try {
+            if (quickCapture == null || !quickCapture.dialog.isShowing()) {
+                quickCapture = new QuickCaptureSheet(this,runtime,voiceInput,
+                        saved == null ? notesTab() : saved.getBoolean("quick_note"),
+                        saved == null ? today() : saved.getString("quick_day"),saved);
+                quickCapture.dialog.show();
+            }
+            if (record) {
+                startQuickVoiceWhenGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED;
+                quickCapture.record(true);
+            }
+        } catch(Exception failure) { error("快记未打开：" + safeMessage(failure)); }
+    }
     private xyz.haoduoyu.personal.offline.LocalFeatureRepository localFeatures;
     private final java.util.Set<String> pendingTemplateUses = new java.util.HashSet<>();
     private String localCompletedMode = "strike", quickChipSignature = "";
@@ -210,6 +228,7 @@ public final class NativeWorkbenchActivity extends Activity {
                     runtime.listen(refresh);render();runtime.requestSync();openRequestedNativeSettings();
                     if(restoredSettings!=null){ensureSettingsSheet();settingsSheet.restore(restoredSettings);restoredSettings=null;}
                     todoRemarkEditor.restore(saved);
+                    if (saved != null && saved.containsKey("quick_day")) openQuickCapture(false,saved);
                     int y=0;try{y=saved==null?Integer.parseInt(runtime.repository.uiState(scrollKey(),"0")):saved.getInt("scroll",0);}catch(NumberFormatException ignored){}
                     final int position=y;list.post(()->list.setSelection(position));
                     if(saved!=null&&!saved.getString("editor_key","").isEmpty()){
@@ -332,6 +351,17 @@ public final class NativeWorkbenchActivity extends Activity {
             public void resolveConflicts(){showConflicts();}
             public void exportDraft(String slot){exportNoteDraft(slot);}
         },saved);nativeNotes.setVisibility(View.GONE);pageSurface.addView(nativeNotes,new FrameLayout.LayoutParams(-1,-1));
+        android.widget.ImageButton quick = new android.widget.ImageButton(this);
+        quick.setTag("quick_capture");
+        quick.setContentDescription("快速记录，长按开始录音");
+        quick.setImageDrawable(WorkbenchTheme.icon(this,"add",Color.WHITE));
+        quick.setBackground(WorkbenchTheme.surface(this,0xff9a4934,16,false));
+        quick.setElevation(dp(4));
+        FrameLayout.LayoutParams quickPosition = new FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM|Gravity.END);
+        quickPosition.setMargins(dp(16),dp(16),dp(16),dp(16));
+        pageSurface.addView(quick,quickPosition);
+        quick.setOnClickListener(v -> openQuickCapture(false,null));
+        quick.setOnLongClickListener(v -> { openQuickCapture(true,null); return true; });
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void afterTextChanged(Editable e){}public void onTextChanged(CharSequence s,int start,int before,int count){if(displayedState!=null)renderState(displayedState);}});
         tabs=new LinearLayout(this);tabs.setPadding(dp(4),dp(4),dp(4),dp(4));
         GradientDrawable navigation=WorkbenchTheme.surface(this,0xebfffaf5,20,true);navigation.setCornerRadii(new float[]{dp(20),dp(20),dp(20),dp(20),0,0,0,0});tabs.setBackground(navigation);
@@ -1422,6 +1452,14 @@ public final class NativeWorkbenchActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request == NativeVoiceInput.PERMISSION) {
+            if (startQuickVoiceWhenGranted) {
+                startQuickVoiceWhenGranted=false;
+                if (grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED
+                        && quickCapture!=null && quickCapture.dialog.isShowing()) {
+                    quickCapture.record(true);
+                    return;
+                }
+            }
             error(grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
                     ? "麦克风权限已开启，点语音即可开始" : "未获得麦克风权限，可以继续打字");
         }
@@ -1464,8 +1502,21 @@ public final class NativeWorkbenchActivity extends Activity {
     }
     private void updateWebsiteConnectionEntry() {
         boolean reading=runtime.websiteReadRunning(), visible=reading||!hasWebsiteReadReceipt();
-        status.setMaxLines(1);status.setEllipsize(TextUtils.TruncateAt.END);status.setVisibility(visible?View.VISIBLE:View.GONE);
-        if(visible)status.setText((reading?runtime.repository.websiteReadState().optString("message","正在读取网页版…"):"从网页版读取数据 · 点此连接")+"\n"+status.getText());
+        status.setMaxLines(1);status.setEllipsize(TextUtils.TruncateAt.END);status.setVisibility(View.VISIBLE);
+        status.setMinHeight(dp(48));
+        JSONObject state = displayedState;
+        JSONArray operations = state == null ? null : state.optJSONArray("operations");
+        boolean conflict = false;
+        for (int i=0; operations!=null && i<operations.length(); i++)
+            if ("conflict".equals(operations.optJSONObject(i).optString("status"))) conflict=true;
+        JSONObject sync = state == null ? null : state.optJSONObject("status");
+        String code = sync == null ? "" : sync.optString("code");
+        String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
+                code.startsWith("synced") ? "已同步" : "离线 · 本机记录";
+        status.setText(summary+" · "+status.getText());
+        if(conflict)status.setOnClickListener(v->showConflicts());
+        else if(!visible)status.setOnClickListener(v->showSyncDetails());
+        if(visible && !conflict)status.setText((reading?runtime.repository.websiteReadState().optString("message","正在读取网页版…"):"从网页版读取数据 · 点此连接")+"\n"+status.getText());
     }
 
     private void showWebsiteRead() {
@@ -1781,8 +1832,8 @@ public final class NativeWorkbenchActivity extends Activity {
     @Override protected void onResume(){super.onResume();displayExportResults();alive=true;resumed=true;if(runtime!=null){runtime.listen(refresh);render();runtime.requestSync();}}
     @Override protected void onPause(){if(voiceInput!=null)voiceInput.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.pause();if(nativeNotes!=null)nativeNotes.pause();resumed=false;exportPreparationGeneration++;persistPosition();if(runtime!=null)runtime.unlisten(refresh);super.onPause();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(saving||editorSaving||todoRemarkEditor!=null&&todoRemarkEditor.isSaving()){error("正在保存当前内容，请完成后再从历史日历定位");return;}persistPosition();setIntent(intent);navigationRequested=false;readNoteNavigation(intent);if(navigationRequested&&runtime!=null){if(activeEditor!=null)activeEditor.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dismiss();restoreComposer();search.setText("");render();runtime.requestSync();list.setSelection(0);openRequestedNativeSettings();}}
-    @Override protected void onSaveInstanceState(Bundle out){if(settingsSheet!=null)settingsSheet.saveState(out);if(todoRemarkEditor!=null)todoRemarkEditor.saveState(out);out.putString("draft_export_token",pendingDraftExport);out.putString("backup_export_token",pendingBackupExport);if(composer!=null){out.putString("tab",tab);out.putString("date",date);out.putString("todo_panel",todoPanel);out.putString("note_label_filter",selectedNoteLabel);out.putString("note_compose_category",noteComposeCategory);out.putString("requested_note_source_id",requestedNoteSourceId);if(!saving&&!notesTab())out.putString("draft",composer.getText().toString());if(nativeNotes!=null)nativeNotes.saveState(out);out.putString("draft_slot",slot);out.putString("query",search.getText().toString());if(activeEditor!=null&&activeEditor.isShowing()&&!editorSaving)out.putString("editor_key",editingKey);out.putInt("scroll",list.getFirstVisiblePosition());}super.onSaveInstanceState(out);}
-    @Override protected void onDestroy(){if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){
+    @Override protected void onSaveInstanceState(Bundle out){if(quickCapture!=null)quickCapture.saveState(out);if(settingsSheet!=null)settingsSheet.saveState(out);if(todoRemarkEditor!=null)todoRemarkEditor.saveState(out);out.putString("draft_export_token",pendingDraftExport);out.putString("backup_export_token",pendingBackupExport);if(composer!=null){out.putString("tab",tab);out.putString("date",date);out.putString("todo_panel",todoPanel);out.putString("note_label_filter",selectedNoteLabel);out.putString("note_compose_category",noteComposeCategory);out.putString("requested_note_source_id",requestedNoteSourceId);if(!saving&&!notesTab())out.putString("draft",composer.getText().toString());if(nativeNotes!=null)nativeNotes.saveState(out);out.putString("draft_slot",slot);out.putString("query",search.getText().toString());if(activeEditor!=null&&activeEditor.isShowing()&&!editorSaving)out.putString("editor_key",editingKey);out.putInt("scroll",list.getFirstVisiblePosition());}super.onSaveInstanceState(out);}
+    @Override protected void onDestroy(){if(quickCapture!=null)quickCapture.dialog.dismiss();if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){
         xyz.haoduoyu.personal.offline.NativeBackupExportFile.discard(backupExportDirectory(),pendingBackupExport);pendingBackupExport="";
     }if(websiteReadDialog!=null)websiteReadDialog.dismiss();if(activeEditor!=null)activeEditor.dismiss();main.removeCallbacksAndMessages(null);startupAndLogin.shutdownNow();if(runtime!=null)runtime.unlisten(refresh);if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);super.onDestroy();}
 }

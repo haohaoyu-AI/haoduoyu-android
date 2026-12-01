@@ -144,6 +144,7 @@ public final class OfflineRuntime {
         });
     }
 
+    public boolean isSyncRunning() { return running.get(); }
     public boolean websiteReadRunning() { return websiteReading.get(); }
 
     /** Explicit connection has no route to SyncEngine, label writes, jobs or upload consent. */
