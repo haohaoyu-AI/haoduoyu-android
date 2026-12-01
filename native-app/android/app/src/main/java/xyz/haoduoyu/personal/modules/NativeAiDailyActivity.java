@@ -1,5 +1,6 @@
 package xyz.haoduoyu.personal.modules;
 
+import org.json.JSONArray;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
@@ -38,7 +39,10 @@ import xyz.haoduoyu.personal.offline.ApiClient;
 public final class NativeAiDailyActivity extends Activity implements NativePageShell.Callbacks {
     private NativePageShell shell;
     private NativeReportCalendar calendar;
-    private LinearLayout body;
+    private LinearLayout body,decisions;
+    private Button weeklyTab;
+    private java.util.List<JSONObject> weekly=java.util.Collections.emptyList();
+    private String weeklyError="",weeklyAccount="V字";
     private TextView status;
     private Button remindersTab, reportsTab, onePageTab, offlineButton, importReminders, importReports;
     private Dialog sheet;
@@ -64,7 +68,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         super.onCreate(saved);alive=true;selectedDate=AIReportsReader.today();
         if(saved!=null&&!opensToday(getIntent())){
             String day=saved.getString("aiDaily.date",selectedDate);if(validCalendarDay(day))selectedDate=day;
-            String tab=saved.getString("aiDaily.tab","reminders");if("reports".equals(tab) || "onepage".equals(tab))selectedTab=tab;
+            String tab=saved.getString("aiDaily.tab","reminders");if("weekly".equals(tab) || "reports".equals(tab) || "onepage".equals(tab))selectedTab=tab;
         }
         visibleMonth=selectedDate.substring(0,7);
         if(saved!=null&&!opensToday(getIntent())){
@@ -76,11 +80,14 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         if(saved!=null&&"settings".equals(saved.getString("aiDaily.sheet")))showSettings();
     }
     private void buildPage(){
+        decisions=card();decisions.setTag("pending_decisions");shell.content.addView(decisions,cardSpace());
         LinearLayout tabs=row();tabs.setPadding(dp(4),dp(4),dp(4),dp(4));tabs.setBackground(WorkbenchTheme.surface(this,0x61ffffff,16,true));
         remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("AI汇报",()->selectTab("reports"));
         tabs.addView(remindersTab,new LinearLayout.LayoutParams(0,dp(44),1));LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(0,dp(44),1);second.leftMargin=dp(4);tabs.addView(reportsTab,second);
         onePageTab=action("一页纸",()->selectTab("onepage"));
         tabs.addView(onePageTab,new LinearLayout.LayoutParams(0,dp(44),1));
+        weeklyTab=action("周报",()->selectTab("weekly"));tabs.addView(weeklyTab,new LinearLayout.LayoutParams(0,dp(48),1));
+        reportsTab.setText("日报");reportsTab.setContentDescription("AI汇报");
         shell.content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         calendar=new NativeReportCalendar(this,"ai_day_",this::moveMonth,this::selectDate);
         calendar.setContentDescription("AI 日报月日历");
@@ -98,9 +105,10 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
             button.setSelected(active);
             button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
         }
-        calendar.setVisibility("onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
+        weeklyTab.setSelected("weekly".equals(selectedTab));
+        calendar.setVisibility("weekly".equals(selectedTab)||"onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
     }
-    private void selectTab(String tab){if(!"reminders".equals(tab)&&!"reports".equals(tab)&&!"onepage".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
+    private void selectTab(String tab){if(!"weekly".equals(tab)&&!"reminders".equals(tab)&&!"reports".equals(tab)&&!"onepage".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
     private void paintCalendar(){
         calendar.display(YearMonth.parse(visibleMonth),selectedDate,Collections.emptySet());
     }
@@ -109,25 +117,52 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     }
     private void selectDate(String day){if(!validCalendarDay(day))return;selectedDate=day;visibleMonth=day.substring(0,7);paintCalendar();loadLocal();}
     private void loadLocal(){
+        decisions.removeAllViews();decisions.addView(text("正在读取待拍板事项…",14,WorkbenchTheme.MUTED));
         cancelPending();long target=++generation;String day=selectedDate;ready=false;body.removeAllViews();clearOffline();setStatus("正在读取本机记录…");
         pending=localReader.submit(()->{
             LocalRemindersStore.Entry localReminders=null;LocalAiReportsStore.Entry localReports=null;String remindersFailure="",reportsFailure="";
             try{localReminders=reminders.readDay(day);}catch(Exception invalid){remindersFailure="本机提醒副本无法读取；原资料保留";}
             try{localReports=reports.read();}catch(Exception invalid){reportsFailure="本机 AI 汇报副本无法读取；原资料保留";}
+            java.util.List<JSONObject> weeks=new java.util.ArrayList<>();String weekFailure="";
+            ContentReviewLocalStore store=new ContentReviewLocalStore(this);
+            String account=weeklyAccount;try{
+                ContentReviewLocalStore.Entry cached=store.read(account);
+                JSONArray rows=cached==null?null:cached.data.payload.optJSONArray("reports");
+                for(int i=0;rows!=null&&i<rows.length();i++){JSONObject r=rows.optJSONObject(i);
+                    if(r!=null&&"weekly".equals(r.optString("period_type"))&&account.equals(r.optString("account"))&&r.isNull("deleted_at"))weeks.add(r);}
+            }catch(Exception invalid){weekFailure="有账号的周报副本读取失败";}
+            weeks.sort(java.util.Comparator.comparing((JSONObject r)->r.optString("period_end")).reversed());
+            String weekIssue=weekFailure;
             LocalRemindersStore.Entry reminderResult=localReminders;LocalAiReportsStore.Entry reportsResult=localReports;String re=remindersFailure,ae=reportsFailure;
-            ui.post(()->{if(!current(target,day))return;pending=null;reminderDay=reminderResult;reportCollection=reportsResult;reminderError=re;reportError=ae;ready=true;paintPanel();updateImportButtons();});
+            ui.post(()->{if(!current(target,day))return;pending=null;weekly=weeks;weeklyError=weekIssue;reminderDay=reminderResult;reportCollection=reportsResult;reminderError=re;reportError=ae;ready=true;paintPanel();updateImportButtons();});
         });
     }
     private void paintPanel(){
         body.removeAllViews();
         try{
+            decisions.removeAllViews();decisions.addView(text("待拍板",22,WorkbenchTheme.INK));
+            java.util.List<String> open=new java.util.ArrayList<>();
+            if(reminderDay!=null)for(ReminderPresentation.Card row:ReminderPresentation.cards(reminderDay.data,selectedDate))open.addAll(ReportDetails.decisions(row.summary));
+            if(open.isEmpty())decisions.addView(text(reminderDay==null?"尚未读取这天的提醒":"这天没有待拍板事项",14,WorkbenchTheme.MUTED));
+            else for(String item:open)decisions.addView(text("•　"+item,16,WorkbenchTheme.INK));
+            if("weekly".equals(selectedTab)){
+                setStatus(weeklyError.isEmpty()?"本机保存的内容复盘周报":weeklyError);
+                if(weekly.isEmpty())body.addView(empty("本机暂无周报"));
+                for(JSONObject row:weekly){LinearLayout box=card();box.addView(text(row.optString("account")+"　"+row.optString("period_start")+" 至 "+row.optString("period_end"),14,WorkbenchTheme.MUTED));TextView md=text("",16,WorkbenchTheme.INK);md.setText(ReportsActivity.markdown(row.optString("summary_md")));box.addView(md);body.addView(box,cardSpace());}
+                body.addView(action("周报账号 · "+weeklyAccount,()->{
+                    android.widget.EditText accountName=new android.widget.EditText(this);accountName.setSingleLine(true);accountName.setText(weeklyAccount);
+                    new android.app.AlertDialog.Builder(this).setTitle("周报账号").setView(accountName).setNegativeButton("取消",null)
+                        .setPositiveButton("查看",(dialog,which)->{try{weeklyAccount=ReviewReader.account(accountName.getText().toString());loadLocal();}catch(IllegalArgumentException bad){setStatus(bad.getMessage());}}).show();
+                }));
+                body.addView(action("打开内容复盘，读取账号周报",()->startActivity(new android.content.Intent(this,NativeContentReviewActivity.class))));return;
+            }
             if("reminders".equals(selectedTab)){
-                if(!reminderError.isEmpty()){setStatus(reminderError);return;}
+                if(!reminderError.isEmpty()){setStatus(reminderError);addWebsiteRead("reminders");return;}
                 setStatus(reminderDay==null?"":"本机保存的提醒 · "+stamp(reminderDay.importedAt)+" 导入");
                 if(reminderDay==null){body.addView(empty("本机暂无工作提醒"));addWebsiteRead("reminders");return;}
                 paintReminders(reminderDay.data,true);
             }else{
-                if(!reportError.isEmpty()){setStatus(reportError);return;}
+                if(!reportError.isEmpty()){setStatus(reportError);addWebsiteRead("reports");return;}
                 String provenance=reportCollection==null?"":"本机保存的汇报 · "+stamp(reportCollection.importedAt)+" 导入";
                 if(reportCollection!=null && !"onepage".equals(selectedTab)){int unknown=AiDailyPresentation.unknownDates(reportCollection.data);if(unknown>0)provenance+="\n另有 "+unknown+" 条工作日期未知的汇报，原文保留。";}
                 setStatus(provenance);

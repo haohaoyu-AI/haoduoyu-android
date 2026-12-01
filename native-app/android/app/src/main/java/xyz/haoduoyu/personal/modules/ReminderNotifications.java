@@ -238,7 +238,7 @@ public final class ReminderNotifications {
         // Ignore an already queued old broadcast after time changes, or a duplicate delivery.
         if (current.nextTriggerAt > now) return;
         try {
-            platform.postNotification();
+            if(!RemindersReader.today(now).equals(preferences.getString("done_day","")))platform.postNotification();
             if (!persist(true, true, current.hour, current.minute,
                     nextTriggerMillis(now, current.hour, current.minute), false, "")) {
                 try { platform.cancelAlarm(); } catch (RuntimeException ignored) { }
@@ -269,17 +269,51 @@ public final class ReminderNotifications {
         }
     }
 
+    static final String DONE="xyz.haoduoyu.personal.REMINDER_DONE", LATER="xyz.haoduoyu.personal.REMINDER_LATER", SNOOZED="xyz.haoduoyu.personal.REMINDER_SNOOZED";
+    static PendingIntent action(Context context,String action,String day) {
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action)
+                .setData(new android.net.Uri.Builder().scheme("haoduoyu-reminder").authority("local").appendPath(day).build());
+        return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    static void handleAction(Context context,Intent intent) {
+        String day=RemindersReader.today(System.currentTimeMillis()), action=intent.getAction();
+        if(intent.getData()==null||!day.equals(intent.getData().getLastPathSegment()))return;
+        ReminderNotifications local=new ReminderNotifications(context);
+        if(!local.state().enabled || day.equals(local.preferences.getString("done_day","")))return;
+        if(SNOOZED.equals(action)){
+            if(local.preferences.getLong("snooze_at",0)==0)return;
+            local.preferences.edit().remove("snooze_at").apply();local.platform.postNotification();return;
+        }
+        android.app.KeyguardManager lock=context.getSystemService(android.app.KeyguardManager.class);
+        if(lock!=null&&lock.isDeviceLocked())return;
+        if(DONE.equals(action)) {
+            local.preferences.edit().putString("done_day",day).remove("snooze_at").apply();
+        }else if(LATER.equals(action)){
+            if(local.preferences.getLong("snooze_at",0)>System.currentTimeMillis())return;
+            long at=System.currentTimeMillis()+15*60000;
+            AlarmManager alarms=context.getSystemService(AlarmManager.class);
+            if(alarms==null)return;
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,action(context,SNOOZED,day));
+            local.preferences.edit().putLong("snooze_at",at).apply();
+        }else return;
+        local.platform.cancelNotification();
+    }
     static Notification createNotification(Context context) {
         Intent open = new Intent(context, NativeAiDailyActivity.class)
                 .putExtra(EXTRA_OPEN_TODAY, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent content = PendingIntent.getActivity(context, OPEN_REQUEST, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String day=RemindersReader.today(System.currentTimeMillis());
+        Notification publicVersion=new Notification.Builder(context,CHANNEL_ID).setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setContentTitle("好多鱼 · 提醒").setContentText("解锁后查看").build();
         return new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle("好多鱼 · 今日提醒")
                 .setContentText("打开应用查看今天的工作提醒。")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .addAction(android.R.drawable.checkbox_on_background,"完成",action(context,DONE,day))
+                .addAction(android.R.drawable.ic_lock_idle_alarm,"稍后 15 分钟",action(context,LATER,day))
+                .setPublicVersion(publicVersion).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setAutoCancel(true).setContentIntent(content).build();
     }
