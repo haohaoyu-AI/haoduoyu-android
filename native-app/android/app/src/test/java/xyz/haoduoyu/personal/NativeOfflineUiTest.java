@@ -219,7 +219,10 @@ public final class NativeOfflineUiTest {
         setTransportFactory(() -> server);
         LegacyOfflineActivityFixture activity = launch(null);
         OfflineRuntime runtime = awaitReady(activity);
-        await("Anonymous discovery must finish a verified pull without a login", () ->
+        drainWorkers(runtime);
+        assertTrue("Local-only startup must not discover a remote target", server.paths.isEmpty());
+        runtime.requestSyncExplicit();
+        await("Explicit discovery must finish a verified pull without a login", () ->
                 "public_consent_required".equals(runtime.repository.snapshot().getJSONObject("status").optString("code")));
         drainWorkers(runtime);
         JSONObject target = runtime.repository.workspace();

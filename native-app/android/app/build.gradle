@@ -38,6 +38,7 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            maxHeapSize = '1536m'
             systemProperty 'review.contract', rootProject.file('../verification/modules-read-contracts.synthetic.json').absolutePath
         }
     }
