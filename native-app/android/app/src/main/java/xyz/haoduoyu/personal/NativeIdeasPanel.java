@@ -263,6 +263,13 @@ final class NativeIdeasPanel extends LinearLayout {
             for (JSONObject todo : item.todos) {
                 String link = IdeaPool.linkStatus(snapshot, item.key, todo.optString("source_id"));
                 card.addView(todo(todo,link), verticalSpace(3));
+                if(link.contains("网站要求登录")){
+                    Button retry=button("已登录，重新核对关联");
+                    retry.setOnClickListener(v->{retry.setEnabled(false);runtime.local.execute(()->{
+                        try{new IdeaPool(runtime.repository).requestLinkRetry(item.key,todo.optString("source_id"));runtime.changed();runtime.requestSyncExplicit();}
+                        catch(Exception failure){activity.runOnUiThread(()->retry.setEnabled(true));}
+                    });});card.addView(retry);
+                }
             }
         }
         LinearLayout actions = new LinearLayout(activity);

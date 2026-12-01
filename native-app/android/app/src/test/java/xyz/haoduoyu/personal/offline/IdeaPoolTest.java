@@ -202,6 +202,8 @@ public final class IdeaPoolTest {
         IdeaPool first=new IdeaPool(new LocalRepository(store));
         first.flushLinks((noteId,targetId)->{throw new ApiClient.ApiException(401,"UNAUTHORIZED","synthetic");});
         assertEquals("本机已存 · 网站要求登录",IdeaPool.linkStatus(new LocalRepository(store).snapshot(),key,todoId));
+        first.flushLinks((noteId,targetId)->{throw new AssertionError("401 must wait for a manual retry");});
+        first.requestLinkRetry(key,todoId);
         assertThrows(IOException.class,()->first.flushLinks((n,t)->{
             attempts.add(n+":"+t); throw new IOException("synthetic lost receipt");
         }));

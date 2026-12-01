@@ -145,6 +145,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private void refreshSelection() {
         selectionMenu.setVisibility(selection.isEmpty() ? View.GONE : View.VISIBLE);
         selectionMenu.setText("已选 "+selection.size()+" 项　·　批量操作 ▾");
+        selectionMenu.setContentDescription("已选 "+selection.size()+" 项，批量操作；手柄拖动排序，仅在本机生效");
         adapter.notifyDataSetChanged();
     }
     private void selectionActions() {
@@ -163,7 +164,11 @@ public final class NativeWorkbenchActivity extends Activity {
         if (displayedState==null) return;
         String key=todoOrderSlot(displayedState);
         JSONArray order=new JSONArray();
-        for(JSONObject row:adapter.data) order.put(row.optString("entity_id"));
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        for(JSONObject row:adapter.data){String id=row.optString("entity_id");order.put(id);seen.add(id);}
+        try{JSONArray previous=new JSONArray(runtime.repository.uiState(key,"[]"));
+            for(int i=0;i<previous.length();i++){String id=previous.getString(i);if(seen.add(id))order.put(id);}
+        }catch(org.json.JSONException ignored){/* Creation time also orders older rows. */}
         local(()->runtime.repository.setUiState(key,order.toString()));
     }
     private RecordAdapter adapter;
@@ -405,7 +410,7 @@ public final class NativeWorkbenchActivity extends Activity {
         pull.addView(list);pageSurface.addView(pull,new FrameLayout.LayoutParams(-1,-1));
         pull.setOnRefreshListener(()->{
             if(runtime!=null){runtime.requestWebsiteRead(date);render();}
-            pull.setRefreshing(false);
+            pull.setRefreshing(runtime!=null && runtime.websiteReadRunning());
         });
         selectionMenu=button("");selectionMenu.setOnClickListener(v->selectionActions());selectionMenu.setVisibility(View.GONE);
         root.addView(selectionMenu,root.indexOfChild(pageSurface),new LinearLayout.LayoutParams(-1,-2));
@@ -779,7 +784,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private interface Work { void run() throws Exception; }
     private void local(Work action) {
         runtime.local.execute(() -> {
-            try { action.run(); main.post(() -> { if (alive) { render(); runtime.requestSync(); } }); }
+            try { action.run(); TodayWidget.refresh(this); main.post(() -> { if (alive) { render(); runtime.requestSync(); } }); }
             catch (Exception failure) { error("未完成保存：" + safeMessage(failure)); }
         });
     }
@@ -863,6 +868,7 @@ public final class NativeWorkbenchActivity extends Activity {
         runtime.local.execute(()->{JSONObject state=runtime.repository.snapshot();main.post(()->{if(alive&&generation==renderGeneration)renderState(state);});});
     }
     private void renderState(JSONObject state){
+        if(pull.isRefreshing()&&!runtime.websiteReadRunning())pull.setRefreshing(false);
         if(displayedState!=state&&labelRepository!=null){
             labelRegistryView=labelRepository.registry(state);noteLabelViews.clear();JSONObject rows=state.optJSONObject("entities");
             if(rows!=null)for(Iterator<String> it=rows.keys();it.hasNext();){String key=it.next();JSONObject entry=rows.optJSONObject(key),row=entry==null?null:entry.optJSONObject("local");if(row!=null){if("note_entry".equals(row.optString("source")))noteLabelViews.put(key,labelRepository.labelsForNote(state,key));else if("legacy_daily_note".equals(row.optString("source")))noteLabelViews.put(key,legacyLabelInfo(row));}}
@@ -1246,7 +1252,7 @@ public final class NativeWorkbenchActivity extends Activity {
         holder.actions.setOnTouchListener(null);
         if(dailyRow && !selection.isEmpty()){
             boolean chosen=selection.containsKey(key);
-            if(chosen)card.setBackgroundColor(getColor(R.color.color_primary_muted));
+            card.setSelected(chosen);if(chosen)card.setBackgroundColor(getColor(R.color.color_primary_muted));
             holder.circle.setOnClickListener(v->toggleSelection(row));
             holder.circle.setContentDescription(chosen?"取消选择":"选择");
             holder.actions.setVisibility(View.VISIBLE); holder.actions.setText("☰");
@@ -1255,7 +1261,7 @@ public final class NativeWorkbenchActivity extends Activity {
             holder.actions.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("仅本机排序").setItems(new String[]{"上移","下移"},(dialog,i)->{
                 int pos=adapter.data.indexOf(row);if(list.reorder.move(pos,pos+(i==0?-1:1))){adapter.notifyDataSetChanged();persistOrder();}
             }).show());
-        } else holder.actions.setText("⋯");
+        } else {card.setSelected(false);holder.actions.setText("⋯");}
         card.setOnClickListener(v -> { if(dailyRow && !selection.isEmpty())toggleSelection(row); else if (group != null) repeatActions(group); else if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
         card.setOnLongClickListener(v -> { if(dailyRow)toggleSelection(row); else if (group != null) repeatActions(group); else rowActions(row); return true; });return card;
     }
@@ -1271,7 +1277,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if (complete) list.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         adapter.notifyDataSetChanged();
         runtime.local.execute(()->{
-            try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);if(complete){
+            try{runtime.repository.setComplete(key,complete);TodayWidget.refresh(this);main.post(()->{if(alive){pendingRecordWrites.remove(key);if(complete){
                     animateCompletedKey=key;
                     main.postDelayed(()->{if(alive && key.equals(animateCompletedKey)){animateCompletedKey="";render();}},220);
                 }

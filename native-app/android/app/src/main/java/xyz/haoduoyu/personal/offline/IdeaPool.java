@@ -222,6 +222,13 @@ public final class IdeaPool {
 
     // The server deduplicates by (note UUID, todo UUID) and returns the linked todo list.
     // Replaying the same pair after a lost response never creates a second todo.
+    public void requestLinkRetry(String key,String todoId)throws Exception {
+        core.mutateNativeFeatures(features->{
+            JSONArray current=features.getJSONObject(LINKS).getJSONArray(key);
+            for(int j=0;j<current.length();j++){JSONObject link=current.getJSONObject(j);
+                if(todoId.equals(link.optString("todo_id"))&&link.optBoolean("pending_link"))link.remove("auth_required");}
+        });
+    }
     void flushLinks(LinkSender sender) throws Exception {
         String scope = core.workspace().optString("scope_id");
         JSONObject links = core.nativeFeaturesState().optJSONObject(LINKS);
@@ -231,7 +238,7 @@ public final class IdeaPool {
             JSONArray rows = links.getJSONArray(key);
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject link = rows.getJSONObject(i);
-                if (!link.optBoolean("pending_link")) continue;
+                if (!link.optBoolean("pending_link") || link.optBoolean("auth_required")) continue;
                 String todoKey = link.getString("todo_key");
                 JSONObject note = core.confirmed(key), todo = core.confirmed(todoKey);
                 if (!live(todo) && todoKey.startsWith("unscheduled_todo:"))
@@ -253,7 +260,7 @@ public final class IdeaPool {
                             if(todoKey.equals(item.optString("todo_key")))item.put("auth_required",true);
                         }
                     });
-                    continue;
+                    return;
                 }
                 JSONArray confirmed = receipt.getJSONArray("todos");
                 boolean found = false;

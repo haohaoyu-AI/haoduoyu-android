@@ -82,12 +82,10 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private void buildPage(){
         decisions=card();decisions.setTag("pending_decisions");shell.content.addView(decisions,cardSpace());
         LinearLayout tabs=row();tabs.setPadding(dp(4),dp(4),dp(4),dp(4));tabs.setBackground(WorkbenchTheme.surface(this,0x61ffffff,16,true));
-        remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("AI汇报",()->selectTab("reports"));
-        tabs.addView(remindersTab,new LinearLayout.LayoutParams(0,dp(44),1));LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(0,dp(44),1);second.leftMargin=dp(4);tabs.addView(reportsTab,second);
-        onePageTab=action("一页纸",()->selectTab("onepage"));
-        tabs.addView(onePageTab,new LinearLayout.LayoutParams(0,dp(44),1));
-        weeklyTab=action("周报",()->selectTab("weekly"));tabs.addView(weeklyTab,new LinearLayout.LayoutParams(0,dp(48),1));
-        reportsTab.setText("日报");reportsTab.setContentDescription("AI汇报");
+        remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("日报",()->selectTab("reports"));
+        onePageTab=action("一页纸",()->selectTab("onepage"));weeklyTab=action("周报",()->selectTab("weekly"));
+        for(Button section:new Button[]{onePageTab,reportsTab,weeklyTab,remindersTab})
+            tabs.addView(section,new LinearLayout.LayoutParams(0,-2,1));
         shell.content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         calendar=new NativeReportCalendar(this,"ai_day_",this::moveMonth,this::selectDate);
         calendar.setContentDescription("AI 日报月日历");
@@ -102,8 +100,8 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private void paintTabs(){
         for (Button button : new Button[]{remindersTab, reportsTab, onePageTab}) {
             boolean active = button == ("reminders".equals(selectedTab) ? remindersTab : "reports".equals(selectedTab) ? reportsTab : onePageTab);
-            button.setSelected(active);
-            button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
+            button.setSelected(active && !"weekly".equals(selectedTab));
+            button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),active && !"weekly".equals(selectedTab) ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
         }
         weeklyTab.setSelected("weekly".equals(selectedTab));
         calendar.setVisibility("weekly".equals(selectedTab)||"onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
@@ -154,7 +152,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
                     new android.app.AlertDialog.Builder(this).setTitle("周报账号").setView(accountName).setNegativeButton("取消",null)
                         .setPositiveButton("查看",(dialog,which)->{try{weeklyAccount=ReviewReader.account(accountName.getText().toString());loadLocal();}catch(IllegalArgumentException bad){setStatus(bad.getMessage());}}).show();
                 }));
-                body.addView(action("打开内容复盘，读取账号周报",()->startActivity(new android.content.Intent(this,NativeContentReviewActivity.class))));return;
+                body.addView(action("从网页版读取周报",this::readWeekly));return;
             }
             if("reminders".equals(selectedTab)){
                 if(!reminderError.isEmpty()){setStatus(reminderError);addWebsiteRead("reminders");return;}
@@ -170,6 +168,23 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
                 paintReports(reportCollection.data,true);
             }
         }catch(Exception invalid){body.removeAllViews();setStatus("本机内容格式无法验证；原资料保留");}
+    }
+    private void readWeekly(){
+        cancelPending();final long ticket=++generation;String account=weeklyAccount,day=selectedDate;setStatus("正在读取 "+account+" 的周报…");
+        pending=ModuleRuntime.get(this).load("content-review:"+account,true,api->ReviewReader.read(api,account),new ModuleRuntime.Callback(){
+            public void cached(ModuleCache.Entry entry){if(current(ticket,day))setStatus("正在核对网站，本机周报仍可查看");}
+            public void scopeChanged(){if(current(ticket,day))setStatus("正在核对网站身份");}
+            public void loaded(ModuleData data,long at,boolean saved){if(current(ticket,day))setStatus("网站身份尚未核实，可以重新读取");}
+            public void scopedLoaded(ModuleData data,String scope,long at,boolean saved){
+                if(!current(ticket,day))return;
+                pending=localReader.submit(()->{
+                    try{new ContentReviewLocalStore(NativeAiDailyActivity.this).save(account,data,at,"explicit_remote_read",scope);
+                        ui.post(()->{if(current(ticket,day))loadLocal();});}
+                    catch(Exception problem){ui.post(()->{if(current(ticket,day))setStatus("周报保存失败，请重新读取");});}
+                });
+            }
+            public void failed(Exception problem,boolean cached){if(current(ticket,day)){pending=null;setStatus("周报读取失败 · "+message(problem)+"，可重新读取");}}
+        });
     }
     private void addWebsiteRead(String kind){
         Button read=action("从网页版读取"+("reports".equals(kind)?"已有汇报":"当天提醒"),()->importOnline(kind));

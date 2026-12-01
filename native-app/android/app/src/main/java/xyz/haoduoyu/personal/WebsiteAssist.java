@@ -17,7 +17,7 @@ final class WebsiteAssist {
         JSONObject[] result=new JSONObject[1];
         runtime.runOwnedNetworkTask(api->{
             JSONObject me=api.me();
-            if(!(ApiClient.isPublicBusiness(me)||account.equals(me.optString("id"))&&!account.isEmpty())||!scope.equals(WorkbenchScope.readId(api)))throw new IllegalStateException("网站工作台与手机当前范围不一致");
+            if(!(ApiClient.isPublicBusiness(me)?LocalRepository.publicAccountId(ApiClient.ORIGIN,scope).equals(account):account.equals(me.optString("id"))&&!account.isEmpty())||!scope.equals(WorkbenchScope.readId(api)))throw new IllegalStateException("网站工作台与手机当前范围不一致");
             result[0]=request.execute(api);
         },()->{
             if(activity.isFinishing()||activity.isDestroyed())return;

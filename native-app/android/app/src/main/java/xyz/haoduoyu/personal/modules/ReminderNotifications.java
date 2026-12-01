@@ -209,6 +209,7 @@ public final class ReminderNotifications {
     /** Persist opt-out before cancellation so a queued broadcast cannot send a notification. */
     public synchronized Result disable() {
         State current = state();
+        preferences.edit().remove("snooze_at").apply();
         boolean saved = persist(false, false, current.hour, current.minute, 0, false, "");
         boolean cancelled = true;
         try { platform.cancelAlarm(); } catch (RuntimeException failure) { cancelled = false; }
