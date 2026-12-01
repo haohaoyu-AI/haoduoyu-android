@@ -98,3 +98,31 @@ jobs:
           name: android-stage2-before
           path: .github/screenshots/stage2/
           if-no-files-found: error
+
+  stage4-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e28f822fef0034fe4abf680c344e5e1681efb756
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Render missing night references from stage four
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          sed -i 's/w360dp-h800dp-port-mdpi/w360dp-h800dp-port-night-mdpi/g' $(find app/src/test -name NativeIdeasRenderTest.java -o -name NativeAiDailyActivityTest.java)
+          sed -i 's/android.R.style.Theme_Material_Light_NoActionBar/android.R.style.Theme_Material_NoActionBar/g' $(find app/src/test -name NativeAiDailyActivityTest.java)
+          gradle --console=plain :app:testCloudPreviewUnitTest --tests '*NativeIdeasRenderTest.rendersLocalIdeasAndConversionDialogWithoutWebsiteRequests' --tests '*NativeAiDailyActivityTest.firstNativeAiDailyRendersAt360'
+          mkdir -p "$RUNNER_TEMP/stage4-night"
+          cp ../../validation/p0/native-ideas-360x800.png "$RUNNER_TEMP/stage4-night/dark-ideas.png"
+          cp ../../validation/native-ai-daily-renders/ai-daily-reminders-360.png "$RUNNER_TEMP/stage4-night/dark-daily.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage4-night-reference
+          path: ${{ runner.temp }}/stage4-night
