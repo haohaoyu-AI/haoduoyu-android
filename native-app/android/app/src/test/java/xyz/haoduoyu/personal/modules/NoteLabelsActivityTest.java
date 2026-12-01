@@ -130,7 +130,7 @@ public final class NoteLabelsActivityTest {
         assertNotNull(input);input.setText("  cafe\u0301新标签  ");add.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         await("Offline create was not durably queued",()->new LabelRepository(runtime.repository).snapshot().getJSONArray("operations").length()==1);settle(page);
         JSONObject op=onlyOperation();String saveId=op.getString("save_id");assertEquals("café新标签",op.getString("name"));assertFalse(op.getBoolean("attempted"));assertFalse(op.has("wire"));
-        assertTrue(listText(page).contains("已保存在本机"));assertFalse(listText(page).contains("已上传"));assertTrue(server.posts.isEmpty());
+        await("Local queue status was not rendered",()->listText(page).contains("已保存在本机"));assertFalse(listText(page).contains("已上传"));assertTrue(server.posts.isEmpty());
         SqliteStateStore independent=new SqliteStateStore(RuntimeEnvironment.getApplication());
         try{LocalRepository reopened=new LocalRepository(independent);assertEquals(saveId,new LabelRepository(reopened).snapshot().getJSONArray("operations").getJSONObject(0).getString("save_id"));assertEquals("original unsent note body",reopened.draft(DRAFT));}finally{independent.close();}
         destroy();NoteLabelsActivity restored=launch();settle(restored);assertEquals(saveId,onlyOperation().getString("save_id"));assertEquals(1,new LabelRepository(runtime.repository).snapshot().getJSONArray("operations").length());

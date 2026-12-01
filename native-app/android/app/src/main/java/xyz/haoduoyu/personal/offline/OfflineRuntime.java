@@ -46,7 +46,8 @@ public final class OfflineRuntime {
         schedulePeriodic();
         ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (connectivity != null) connectivity.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network network) { requestSync(); }
+            @Override public void onAvailable(Network network) { changed(); requestSync(); }
+            @Override public void onLost(Network network) { changed(); }
         });
     }
 
@@ -82,6 +83,7 @@ public final class OfflineRuntime {
         if (allowDiscovery) discoveryRequested.set(true);
         again.set(true);
         if (!running.compareAndSet(false, true)) return;
+        changed();
         network.execute(() -> {
             try {
                 for (int pass = 0; pass < 2 && again.getAndSet(false); pass++)

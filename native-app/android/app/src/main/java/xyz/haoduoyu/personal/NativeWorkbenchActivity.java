@@ -148,6 +148,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private final Runnable refresh = () -> { if (alive && runtime != null) { render(); refreshWebsiteReadDialog(); } };
 
     private static String today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(); }
+    private int navHeight() { return dp(68) + Math.round(dp(40)*Math.max(0f,getResources().getConfiguration().fontScale-1f)); }
     private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color)); return view;
@@ -367,8 +368,8 @@ public final class NativeWorkbenchActivity extends Activity {
         for(NativeModuleCatalog.Entry item:NativeModuleCatalog.mobile()){
             Button select=button(item.label);select.setTextSize(12);select.setPadding(dp(4),dp(4),dp(4),dp(4));select.setGravity(Gravity.CENTER);
             select.setCompoundDrawables(null,WorkbenchTheme.icon(this,item.icon,MUTED),null,null);select.setCompoundDrawablePadding(dp(4));select.setTag(item.id);select.setContentDescription(item.label);
-            select.setOnClickListener(v->selectNavigation(item.id));tabs.addView(select,new LinearLayout.LayoutParams(0,dp(68),1));
-        }root.addView(tabs,new LinearLayout.LayoutParams(-1,dp(76)));
+            select.setOnClickListener(v->selectNavigation(item.id));tabs.addView(select,new LinearLayout.LayoutParams(0,navHeight(),1));
+        }root.addView(tabs,new LinearLayout.LayoutParams(-1,navHeight()+dp(8)));
         composer.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){if(settingText||runtime==null)return;String draft=s.toString(),target=slot;latestDrafts.put(target,draft);runtime.queueDraft(target,draft,()->error("草稿尚未成功落盘，请保留输入内容"));}
@@ -1518,8 +1519,10 @@ public final class NativeWorkbenchActivity extends Activity {
             if ("conflict".equals(operations.optJSONObject(i).optString("status"))) conflict=true;
         JSONObject sync = state == null ? null : state.optJSONObject("status");
         String code = sync == null ? "" : sync.optString("code");
+        android.net.ConnectivityManager connectivity=getSystemService(android.net.ConnectivityManager.class);
+        boolean connected=connectivity!=null && connectivity.getActiveNetwork()!=null;
         String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
-                code.startsWith("synced") ? "已同步" : "离线 · 本机记录";
+                !connected ? "离线" : code.startsWith("synced") ? "已同步" : "本机记录";
         if(!visible || conflict)status.setText(summary+" · "+status.getText());
         if(conflict)status.setOnClickListener(v->showConflicts());
         else if(!visible)status.setOnClickListener(v->showSyncDetails());

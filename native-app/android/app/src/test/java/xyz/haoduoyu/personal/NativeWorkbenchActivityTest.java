@@ -897,8 +897,21 @@ public final class NativeWorkbenchActivityTest {
         AlertDialog actions = ShadowAlertDialog.getLatestAlertDialog();
         int deleteIndex = actions.getListView().getAdapter().getCount() - 1;
         actions.getListView().performItemClick(null, deleteIndex, deleteIndex);
-        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Button undo = activity.findViewById(com.google.android.material.R.id.snackbar_action);
+        assertNotNull(undo);
+        undo.performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(4,TimeUnit.SECONDS);
+        assertFalse(deleted(sourceRows(runtime.repository.snapshot(),"todo").get(0)));
+        recordAdapter(list).getView(0,null,list).performLongClick();
+        actions=ShadowAlertDialog.getLatestAlertDialog();
+        actions.getListView().performItemClick(null,deleteIndex,deleteIndex);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        View content=activity.findViewById(android.R.id.content);
+        content.measure(View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800,View.MeasureSpec.EXACTLY));
+        content.layout(0,0,360,800);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(6,TimeUnit.SECONDS);
         await("Soft delete not committed", () -> deleted(sourceRows(runtime.repository.snapshot(), "todo").get(0)));
         button(activity, "设置").performClick();
         clickSettingsAction(activity,3);

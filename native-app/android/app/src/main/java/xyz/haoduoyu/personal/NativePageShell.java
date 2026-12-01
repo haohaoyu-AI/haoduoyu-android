@@ -61,9 +61,9 @@ public final class NativePageShell {
             boolean selected=item.id.equals(NativeModuleCatalog.normalize(selectedTab));Button tab=button(item.label);tab.setTag("native_tab_"+item.id);tab.setTextSize(12);
             tab.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(tab.getContext(),selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED));tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
             tab.setCompoundDrawables(null,icon(item.icon,selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED,18),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
-            tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,dp(68),1));
+            tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,navHeight(),1));
         }
-        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(76)));
+        root.addView(navigation,new LinearLayout.LayoutParams(-1,navHeight()+dp(8)));
         fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(activity.getColor(R.color.color_background));fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
         if(Build.VERSION.SDK_INT>=30){activity.getWindow().setDecorFitsSystemWindows(false);host.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());insetLeft=bars.left;insetTop=bars.top;insetRight=bars.right;insetBottom=bars.bottom;imeBottom=insets.getInsets(WindowInsets.Type.ime()).bottom;
@@ -77,7 +77,7 @@ public final class NativePageShell {
     public void addHeadingAction(View action){headingRow.addView(action,headingRow.indexOfChild(settingsButton),new LinearLayout.LayoutParams(-2,-2));}
     public void setKeyboardVisible(boolean visible){keyboardVisible=visible;navigation.setVisibility(visible?View.GONE:View.VISIBLE);}
     public boolean isKeyboardVisible(){return keyboardVisible;}
-    private void applyInsets(){root.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:0);navigation.setPadding(dp(4),dp(4),dp(4),dp(4)+insetBottom);navigation.getLayoutParams().height=dp(76)+insetBottom;fullscreen.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:insetBottom);}
+    private void applyInsets(){root.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:0);navigation.setPadding(dp(4),dp(4),dp(4),dp(4)+insetBottom);navigation.getLayoutParams().height=navHeight()+dp(8)+insetBottom;fullscreen.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:insetBottom);}
     public boolean isFullscreen(){return expandedView!=null;}
     /** Reparents the actual editor; text, composing spans, selection and scroll remain the same objects. */
     public void setFullscreen(View editor,boolean expanded){
@@ -86,6 +86,7 @@ public final class NativePageShell {
         else {View actual=expandedView;fullscreen.removeView(actual);previousParent.addView(actual,previousIndex,previousParams);expandedView=null;fullscreen.setVisibility(View.GONE);root.setVisibility(View.VISIBLE);}
         editor.requestLayout();
     }
+    private int navHeight() { return dp(68) + Math.round(dp(40)*Math.max(0f,activity.getResources().getConfiguration().fontScale-1f)); }
     public int dp(int value){return WorkbenchTheme.dp(activity,value);}
     public TextView text(String value,int size,int color){TextView view=new TextView(activity);view.setText(value);view.setTextSize(size);view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color));return view;}
     public Button button(String value){Button view=new Button(activity);view.setText(value);view.setTextSize(13);WorkbenchTheme.button(view);return view;}
