@@ -700,9 +700,13 @@ public final class LocalRepository {
             throw new IllegalArgumentException("截止日无效");
         change(candidate -> {
             JSONObject entry = editableEntry(candidate, key);
-            JSONObject detail = FutureTodoSchedule.confirmed(candidate, key, entry);
-            if (detail == null || !scope.equals(candidate.optString("scope_id")) || version != detail.getLong("version")
-                    || entry.optBoolean("dirty") || entry.has("pending_transition"))
+            JSONObject row = entry.getJSONObject("local");
+            boolean newItem = entry.isNull("server") && version == 0;
+            JSONObject detail = newItem ? new JSONObject() : FutureTodoSchedule.confirmed(candidate, key, entry);
+            if (!"unscheduled_todo".equals(row.optString("source")) || row.optLong("version") != version
+                    || detail == null || !scope.equals(candidate.optString("scope_id"))
+                    || (!newItem && (version != detail.getLong("version") || entry.optBoolean("dirty")))
+                    || entry.has("future_schedule_pending") || entry.has("pending_transition"))
                 throw new IllegalStateException("请先同步并重新核对排期");
             if (due.equals(detail.optString("due_date"))) return;
             JSONObject intent = new JSONObject().put("period", detail.optString("period"))

@@ -844,8 +844,9 @@ public final class NativeWorkbenchActivity extends Activity {
                 for (JSONObject extra : repeatGroup.extras) folded.add(extra.optString("entity_id"));
             }
             visible.removeIf(row -> folded.contains(row.optString("entity_id")));
-            visible.sort(Comparator.comparing(row -> {
-                JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(state, row.optString("entity_id"));
+            visible.sort(Comparator.comparingInt((JSONObject row) -> FutureTodoSchedule.group(
+                    FutureTodoSchedule.forDisplay(state,row.optString("entity_id")),beijing)).thenComparing(row -> {
+                JSONObject detail = FutureTodoSchedule.forDisplay(state, row.optString("entity_id"));
                 return detail == null || detail.optString("due_date").isEmpty() ? "9999" : detail.optString("due_date");
             }));
             futureActive = visible.size() - futurePending;
@@ -906,17 +907,42 @@ public final class NativeWorkbenchActivity extends Activity {
 
     private void renderRepeatNudges(boolean todayPanel, Map<String, FutureTodoTimes.Group> groups, LocalDate day) {
         List<FutureTodoTimes.Group> nudges = new ArrayList<>();
+        List<JSONObject> dueSoon = new ArrayList<>();
         StringBuilder signature = new StringBuilder();
         if (todayPanel) for (FutureTodoTimes.Group group : groups.values()) {
             if (!group.nudge(day)) continue;
             nudges.add(group);
             signature.append(group.key).append(group.signature());
         }
+        if (todayPanel) {
+            JSONObject entities=displayedState.optJSONObject("entities");
+            Iterator<String> keys=entities.keys();
+            while (keys.hasNext()) {
+                String key=keys.next();
+                if (!key.startsWith("unscheduled_todo:")) continue;
+                JSONObject detail=FutureTodoSchedule.forDisplay(displayedState,key);
+                if (detail==null || detail.optString("due_date").isEmpty()) continue;
+                JSONObject row=entities.optJSONObject(key).optJSONObject("local");
+                if (row==null || deleted(row) || FutureTodoTimes.completed(row)) continue;
+                if (!LocalDate.parse(detail.optString("due_date")).isAfter(day.plusDays(3))) {
+                    dueSoon.add(row);
+                    signature.append(key).append(detail.optString("due_date")).append(row.optString("text"));
+                }
+            }
+            dueSoon.sort(Comparator.comparing(row -> FutureTodoSchedule.forDisplay(displayedState,
+                    row.optString("entity_id")).optString("due_date")));
+        }
         String next = signature.toString();
         if (next.equals(nudgeSignature)) return;
         nudgeSignature = next;
         repeatNudges.removeAllViews();
-        repeatNudges.setVisibility(nudges.isEmpty() ? View.GONE : View.VISIBLE);
+        repeatNudges.setVisibility(nudges.isEmpty() && dueSoon.isEmpty() ? View.GONE : View.VISIBLE);
+        for (JSONObject row:dueSoon) {
+            String due=FutureTodoSchedule.forDisplay(displayedState,row.optString("entity_id")).optString("due_date");
+            Button reminder=button("截止 "+due+" · "+row.optString("text"));
+            reminder.setOnClickListener(v->futureActions(row));
+            repeatNudges.addView(reminder,new LinearLayout.LayoutParams(-1,-2));
+        }
         for (FutureTodoTimes.Group group : nudges) {
             Button reminder = button(group.text + " · " + group.span() + "还差 " + group.open.size() + " 次");
             reminder.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -966,9 +992,24 @@ public final class NativeWorkbenchActivity extends Activity {
 
     private final class RecordAdapter extends BaseAdapter {
         private List<JSONObject> data=new ArrayList<>();private JSONObject state;private String signature="";
-        void submit(List<JSONObject> records,JSONObject snapshot){StringBuilder stamp=new StringBuilder(tab).append(todoPanel).append(date).append(selectedGroup).append(selectedNoteLabel).append(search.getText());for(JSONObject row:records){FutureTodoTimes.Group group=repeatRows.get(row.optString("entity_id"));if(group!=null)stamp.append(group.signature());else if("unscheduled_todo".equals(row.optString("source")))stamp.append(FutureTodoSchedule.cached(snapshot,row.optString("entity_id")));stamp.append('|').append(row.optString("entity_id")).append(':').append(row.optString("updated_at")).append(':').append(row.optLong("version")).append(':').append(row.optBoolean("completed",row.optInt("completed")==1)).append(':').append(row.optString("title").hashCode()).append(':').append(row.optString("text").hashCode()).append(':').append(row.optString("body").hashCode());JSONObject entry=snapshot.optJSONObject("entities").optJSONObject(row.optString("entity_id"));if(entry!=null)stamp.append(entry.optBoolean("dirty")).append(entry.optBoolean("local_only_retained")).append(transitionLabel(entry,snapshot)).append(entry.optString("transition_source"));stamp.append(labelsFor(row.optString("entity_id")));if("todo".equals(row.optString("source")))stamp.append("\u0000").append(TodoRemarkPresentation.display(snapshot,row.optString("entity_id"),row.optString("date")));}String next=stamp.toString();state=snapshot;if(next.equals(signature))return;signature=next;data=records;notifyDataSetChanged();}
+        void submit(List<JSONObject> records,JSONObject snapshot){StringBuilder stamp=new StringBuilder(tab).append(todoPanel).append(date).append(selectedGroup).append(selectedNoteLabel).append(search.getText());for(JSONObject row:records){FutureTodoTimes.Group group=repeatRows.get(row.optString("entity_id"));if(group!=null)stamp.append(group.signature());else if("unscheduled_todo".equals(row.optString("source")))stamp.append(FutureTodoSchedule.forDisplay(snapshot,row.optString("entity_id")));stamp.append('|').append(row.optString("entity_id")).append(':').append(row.optString("updated_at")).append(':').append(row.optLong("version")).append(':').append(row.optBoolean("completed",row.optInt("completed")==1)).append(':').append(row.optString("title").hashCode()).append(':').append(row.optString("text").hashCode()).append(':').append(row.optString("body").hashCode());JSONObject entry=snapshot.optJSONObject("entities").optJSONObject(row.optString("entity_id"));if(entry!=null)stamp.append(entry.optBoolean("dirty")).append(entry.optBoolean("local_only_retained")).append(transitionLabel(entry,snapshot)).append(entry.optString("transition_source"));stamp.append(labelsFor(row.optString("entity_id")));if("todo".equals(row.optString("source")))stamp.append("\u0000").append(TodoRemarkPresentation.display(snapshot,row.optString("entity_id"),row.optString("date")));}String next=stamp.toString();state=snapshot;if(next.equals(signature))return;signature=next;data=records;notifyDataSetChanged();}
         public int getCount(){return data.size();}public JSONObject getItem(int position){return data.get(position);}public long getItemId(int position){return position;}
-        public View getView(int position,View recycled,ViewGroup parent){View row=rowView(getItem(position),state,recycled);if("todo".equals(tab)&&!futurePanel()&&position==data.size()-1)row.setBackgroundColor(Color.TRANSPARENT);return row;}
+        public View getView(int position, View recycled, ViewGroup parent) {
+            JSONObject item=getItem(position);
+            View row=rowView(item,state,recycled);
+            if (Build.VERSION.SDK_INT>=28) ((RowHolder)row.getTag()).title.setAccessibilityHeading(false);
+            if (futurePanel()) {
+                LocalDate now=LocalDate.parse(today());
+                int group=FutureTodoSchedule.group(FutureTodoSchedule.forDisplay(state,item.optString("entity_id")),now);
+                boolean first=position==0 || group!=FutureTodoSchedule.group(FutureTodoSchedule.forDisplay(state,
+                        getItem(position-1).optString("entity_id")),now);
+                RowHolder holder=(RowHolder)row.getTag();
+                holder.title.setVisibility(first ? View.VISIBLE : View.GONE);
+                holder.title.setText(FutureTodoSchedule.GROUP_NAMES[group]);
+                if (Build.VERSION.SDK_INT>=28) holder.title.setAccessibilityHeading(first);
+            }
+            return row;
+        }
     }
     private static final class RowHolder {LinearLayout card;Button circle,actions;TextView title,value,detail,labels,remark;}
     private View rowView(JSONObject row, JSONObject state,View recycled) {
@@ -1030,7 +1071,7 @@ public final class NativeWorkbenchActivity extends Activity {
             if (group.pending) detail += " · 排期待确认";
             else if (group.incomplete) detail += " · 排期待核对";
         } else if(future&&!pendingFuture){
-            JSONObject schedule=xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(state,key);
+            JSONObject schedule=FutureTodoSchedule.forDisplay(state,key);
             detail+=" · "+(schedule==null?"排期待读取":futureScheduleSummary(schedule));
         }
         if("note_entry".equals(source)||"legacy_daily_note".equals(source))detail+=" · "+("work".equals(row.optString("category"))?"工作":"生活");
@@ -1144,10 +1185,12 @@ public final class NativeWorkbenchActivity extends Activity {
 
     private void editDeadline(JSONObject row, boolean clear) {
         String key = row.optString("entity_id");
-        JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(runtime.repository.snapshot(), key);
+        JSONObject state = runtime.repository.snapshot();
+        JSONObject detail = FutureTodoSchedule.forDisplay(state, key);
+        if (detail == null && runtime.repository.confirmed(key) == null) detail = new JSONObject();
         if (detail == null) { refreshFutureDetails(true); error("请刷新排期后重试"); return; }
         java.util.function.Consumer<String> update = due -> local(() -> runtime.repository.setFutureDueDate(
-                key, row.getLong("version"), detail.getString("scope"), due));
+                key, row.getLong("version"), state.optString("scope_id"), due));
         if (clear) { update.accept(""); return; }
         LocalDate initial = LocalDate.parse(detail.optString("due_date").isEmpty() ? today() : detail.optString("due_date"));
         new android.app.DatePickerDialog(this, (picker, year, month, day) ->
@@ -1172,13 +1215,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if (!period.isEmpty()) values.add(period);
         if ("week".equals(repeat)) values.add("每周重复");
         else if ("month".equals(repeat)) values.add("每月重复");
-        if (!due.isEmpty()) {
-            LocalDate now = LocalDate.parse(today()), end = LocalDate.parse(due);
-            LocalDate sunday = now.plusDays(7 - now.getDayOfWeek().getValue());
-            String group = !end.isAfter(sunday) ? "本周" : !end.isAfter(sunday.plusWeeks(1)) ? "下周" :
-                    end.getMonth() == now.getMonth() && end.getYear() == now.getYear() ? "本月" : "以后";
-            values.add(group + " · 截止 " + due);
-        }
+        if (!due.isEmpty()) values.add("截止 " + due);
         return values.isEmpty() ? "未设排期" : TextUtils.join(" · ", values);
     }
 
