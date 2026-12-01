@@ -153,7 +153,7 @@ final class NativeNotesPanel extends ScrollView {
         previous = button("‹", false); previous.setTextSize(22); previous.setContentDescription("前一天"); previous.setOnClickListener(v -> navigateDate(LocalDate.parse(date).minusDays(1).toString())); toolbar.addView(previous, new ViewGroup.LayoutParams(dp(48), dp(48)));
         dateControl = button(date, false); dateControl.setTextSize(16); dateControl.setContentDescription("选择碎碎念日期"); dateControl.setBackground(WorkbenchTheme.input(activity, 0xbdffffff)); dateControl.setOnClickListener(v -> chooseDate()); toolbar.addView(dateControl, new ViewGroup.LayoutParams(Math.round(dp(154)*Math.min(1.65f,getResources().getConfiguration().fontScale)), -2));
         next = button("›", false); next.setTextSize(22); next.setContentDescription("后一天"); next.setOnClickListener(v -> navigateDate(LocalDate.parse(date).plusDays(1).toString())); toolbar.addView(next, new ViewGroup.LayoutParams(dp(48), dp(48)));
-        todayControl = button("今天", true); todayControl.setOnClickListener(v -> navigateDate(today())); toolbar.addView(todayControl, new ViewGroup.LayoutParams(dp(48), dp(48))); 
+        todayControl = button("今天", true); todayControl.setOnClickListener(v -> navigateDate(today())); toolbar.addView(todayControl, new ViewGroup.LayoutParams(dp(48), dp(48)));
         pageStatus = label("", 12, WorkbenchTheme.MUTED); pageStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); pageStatus.setVisibility(GONE); LinearLayout.LayoutParams statusLayout=new LinearLayout.LayoutParams(-1,-2);statusLayout.topMargin=dp(12);todayPane.addView(pageStatus,statusLayout);
         retained = column(); retained.setVisibility(GONE); todayPane.addView(retained);
         LinearLayout addToolbar = new LinearLayout(activity); addToolbar.setGravity(Gravity.CENTER_VERTICAL); add = button("写下一点想说的话…", false);
@@ -165,7 +165,7 @@ final class NativeNotesPanel extends ScrollView {
         Button diaryTitle = button("日记小标题", true);
         diaryTitle.setOnClickListener(v -> activity.startActivity(new android.content.Intent(activity, NativeDiaryTitleActivity.class)
                 .putExtra(NativeDiaryTitleActivity.DATE, date)));
-        
+
         LinearLayout.LayoutParams addLayout = new LinearLayout.LayoutParams(-1, -2); addLayout.topMargin = dp(16); addLayout.bottomMargin = dp(16); todayPane.addView(addToolbar, addLayout);
         editorBox = column(); editorBox.setPadding(dp(14), dp(14), dp(14), dp(14)); editorBox.setBackground(WorkbenchTheme.surface(activity, 0x7affffff, 20, true)); editorBox.setVisibility(GONE); editorBox.setContentDescription("当前编辑的碎碎念");
         LinearLayout editorHeading = new LinearLayout(activity); editorHeading.setGravity(Gravity.CENTER_VERTICAL); editorHeading.addView(label("正在编辑", 13, WorkbenchTheme.MUTED), new LinearLayout.LayoutParams(0, -2, 1));
@@ -612,7 +612,7 @@ final class NativeNotesPanel extends ScrollView {
         card.setBackground(WorkbenchTheme.surface(activity,WorkbenchTheme.SURFACE,16,false));
         rail.addView(card,new LinearLayout.LayoutParams(0,-2,1));
         String value=legacy&&hasDraft("edit:"+item.optString("entity_id"))?draft("edit:"+item.optString("entity_id")):item.optString("text");
-        Button body=button(value,true);body.setMaxLines(Integer.MAX_VALUE);body.setTextSize(16);
+        Button body=button(value,true);body.setSingleLine(false);body.setEllipsize(null);body.setMaxLines(Integer.MAX_VALUE);body.setTextSize(16);
         body.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);body.setPadding(0,dp(4),0,dp(4));
         body.setContentDescription((legacy?"查看原有记录：":"编辑碎碎念：")+value);
         View.OnClickListener edit=v->open(item);body.setOnClickListener(edit);card.setOnClickListener(edit);

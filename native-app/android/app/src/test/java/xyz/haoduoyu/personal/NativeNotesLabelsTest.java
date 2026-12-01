@@ -57,6 +57,7 @@ public final class NativeNotesLabelsTest {
         panel = new NativeNotesPanel(activity, new NativeNotesPanel.Host() {
             public void navigate(String category, String date) { panel.bind(runtime, runtime.repository.snapshot(), category, date); }
             public void changed() { changed++; }
+            public void capture() { panel.start(); }
             public void message(String message) { messages.add(message); }
             public void resolveConflicts() { }
             public void exportDraft(String slot) { }

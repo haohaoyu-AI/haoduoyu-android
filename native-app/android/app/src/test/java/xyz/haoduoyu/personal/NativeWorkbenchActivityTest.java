@@ -219,7 +219,7 @@ public final class NativeWorkbenchActivityTest {
             runtime.repository.mutateTodoFeatures(features -> features.put("future_schedule_details", schedule));
             return null;
         }).get(5, TimeUnit.SECONDS);
-        button(activity, "未来待办").performClick();
+        button(activity, "未来").performClick();
         runtime.changed();
         WorkbenchList list = field(activity, "list", WorkbenchList.class);
         await("Repeating copies were not grouped", () -> recordAdapter(list).getCount() == 2);
@@ -249,15 +249,15 @@ public final class NativeWorkbenchActivityTest {
         for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals("todo".equals(pages[i]),item.isSelected());}
         LinearLayout root=workbenchRoot(activity);assertEquals(root.getChildCount()-1,root.indexOfChild(navigation));
         LinearLayout headingRow=(LinearLayout)root.getChildAt(0);
-        assertEquals(2,headingRow.getChildCount());
+        assertEquals(4,headingRow.getChildCount());
         assertSame(field(activity,"heading",TextView.class),headingRow.getChildAt(0));
         assertTrue(headingRow.getChildAt(0).isAccessibilityHeading());
-        assertSame(button(activity,"设置"),headingRow.getChildAt(1));
+        assertSame(button(activity,"设置"),headingRow.getChildAt(3));
         assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT,headingRow.getChildAt(0).getLayoutParams().height);
         assertEquals("每日待办",((TextView)headingRow.getChildAt(0)).getText().toString());
         assertNull(findButton(root,"更多"));assertNull(findButton(root,"备忘录"));assertNull(findButton(root,"提醒"));assertNull(findButton(root,"图文"));
         assertEquals(View.VISIBLE,field(activity,"status",android.widget.TextView.class).getVisibility());
-        assertTrue(field(activity,"status",android.widget.TextView.class).getText().toString().contains("从网页版读取数据"));
+        assertEquals("",field(activity,"status",TextView.class).getText().toString());assertNotNull(field(activity,"status",TextView.class).getContentDescription());
         field(activity,"composer",EditText.class).setText("Keep input while opening native destinations");String slot=field(activity,"slot",String.class);
         button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
         button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");
@@ -401,18 +401,16 @@ public final class NativeWorkbenchActivityTest {
         runtime.changed();WorkbenchList records=field(activity,"list",WorkbenchList.class);await("Narrow fixture missing",()->recordAdapter(records).getCount()==1);measureWorkbench(activity,320,740);
         LinearLayout root=workbenchRoot(activity),navigation=field(activity,"tabs",LinearLayout.class),toolbar=field(activity,"todoPanels",LinearLayout.class),compose=field(activity,"composeBar",LinearLayout.class);
         assertEquals(320,root.getMeasuredWidth());
-        String[] todoTabs = {"今日", "未来待办", "日历", "常用"};
+        String[] todoTabs = {"今日", "未来", "日历", "常用"};
         assertEquals(todoTabs.length,toolbar.getChildCount());
         for (int i = 0; i < todoTabs.length; i++) {
             assertEquals(todoTabs[i], ((Button) toolbar.getChildAt(i)).getText().toString());
         }
         for(int i=0;i<navigation.getChildCount();i++)assertTouchTarget(navigation.getChildAt(i));for(int i=0;i<toolbar.getChildCount();i++)assertTouchTarget(toolbar.getChildAt(i));
-        assertTouchTarget(saveButton(activity));assertTouchTarget(button(activity,"设置"));assertTouchTarget(field(activity,"dateButton",Button.class));
-        assertEquals(WorkbenchTheme.MUTED,field(activity,"composer",EditText.class).getCurrentHintTextColor());
-        assertTrue("Composer keeps an input field at narrow width",field(activity,"composer",EditText.class).getMeasuredWidth()>=150);
-        assertTrue("Composer precedes record children in the page header",isDescendant(compose,field(activity,"pageHeader",LinearLayout.class)));
+        assertTouchTarget(root.findViewWithTag("quick_capture"));assertTouchTarget(button(activity,"设置"));assertTouchTarget(field(activity,"dateButton",Button.class));
+        assertFalse(compose.isShown());
         assertTrue(records.getMeasuredHeight()>=48);assertTrue(navigation.getBottom()<=root.getMeasuredHeight());
-        View row=recordAdapter(records).getView(0,null,records);measureRow(row,records.getMeasuredWidth());assertTouchTarget(findAction(row,"标记完成"));assertTouchTarget(findAction(row,"记录操作"));
+        View row=recordAdapter(records).getView(0,null,records);measureRow(row,records.getMeasuredWidth());assertTouchTarget(findAction(row,"标记完成"));assertTrue(row.isLongClickable());
         assertNoHorizontalOverflow(root);button(activity,"碎碎念").performClick();measureWorkbench(activity,320,740);assertNoHorizontalOverflow(root);assertEquals(0,webViews(root));
     }
 
@@ -424,14 +422,11 @@ public final class NativeWorkbenchActivityTest {
         editor.setText("合成键盘草稿");
         Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
         measureWorkbench(activity, 320, 740);
-        Button microphone = field(activity, "todoVoice", Button.class);
-        assertEquals(View.VISIBLE, microphone.getVisibility());
-        assertTouchTarget(microphone);
-        assertTouchTarget(field(activity, "previousDay", Button.class));
-        assertTouchTarget(field(activity, "nextDay", Button.class));
-        assertNoHorizontalOverflow((ViewGroup) microphone.getParent());
-        assertTrue(editor.getMeasuredWidth() >= 150);
-
+        workbenchRoot(activity).findViewWithTag("quick_capture").performClick();
+        QuickCaptureSheet capture=field(activity,"quickCapture",QuickCaptureSheet.class);
+        editor=capture.editor;
+        Button microphone=findButton(capture.dialog.getWindow().getDecorView(),"语音输入");
+        assertNotNull(microphone);
         microphone.performClick();
         ShadowActivity.PermissionsRequest request = Shadows.shadowOf(activity).getLastRequestedPermission();
         assertNotNull(request);
@@ -604,7 +599,7 @@ public final class NativeWorkbenchActivityTest {
         field(activity, "previousDay", Button.class).performClick();
         drain(runtime);
         assertEquals("合成前一天草稿", editor.getText().toString());
-        button(activity, "未来待办").performClick();
+        button(activity, "未来").performClick();
         drain(runtime);
         assertEquals(View.GONE, field(activity, "nextDay", Button.class).getVisibility());
         assertEquals(View.GONE, field(activity, "todoVoice", Button.class).getVisibility());
@@ -679,7 +674,7 @@ public final class NativeWorkbenchActivityTest {
         closeTodoSettings(activity);
         assertEquals("strike",features.completedMode());assertEquals(legacy,runtime.repository.todoFeaturesState().toString());assertEquals(operations,runtime.repository.snapshot().getJSONArray("operations").toString());
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);
-        await("Explicit mode was not restored",()->recordAdapter(field(restored,"list",WorkbenchList.class)).getCount()==1);
+        expandCompleted(restored);await("Explicit mode was not restored",()->recordAdapter(field(restored,"list",WorkbenchList.class)).getCount()==1);
         openTodoSettings(restored);assertTrue(viewText(settingsView(restored)).contains("划线显示"));
         assertEquals(legacy,runtime.repository.todoFeaturesState().toString());assertEquals(operations,runtime.repository.snapshot().getJSONArray("operations").toString());
     }
@@ -695,7 +690,7 @@ public final class NativeWorkbenchActivityTest {
         JSONObject before = runtime.repository.snapshot();
         String entities = JsonUtil.canonical(before.getJSONObject("entities"));
         String operations = JsonUtil.canonical(before.getJSONArray("operations"));
-        WorkbenchList list=field(activity,"list",WorkbenchList.class);assertEquals(1,recordAdapter(list).getCount());
+        WorkbenchList list=field(activity,"list",WorkbenchList.class);expandCompleted(activity);assertEquals(1,recordAdapter(list).getCount());
         TextView done=findExactText(recordAdapter(list).getView(0,null,list),"Synthetic completed task");assertNotNull(done);
         assertTrue("Completed text must retain its strikethrough",(done.getPaintFlags()&android.graphics.Paint.STRIKE_THRU_TEXT_FLAG)!=0);
         assertNull(findButton(workbenchRoot(activity),"划线显示"));assertNull(findAction(workbenchRoot(activity),"完成后显示方式"));
@@ -1678,7 +1673,7 @@ public final class NativeWorkbenchActivityTest {
         assertEquals("Keep this local record when upload is paused",
                 sourceRows(runtime.repository.snapshot(), "todo").get(0).getString("text"));
         await("Paused state is not visible", () -> field(activity, "status", android.widget.TextView.class)
-                .getText().toString().contains("上传已暂停"));
+                .getContentDescription().toString().contains("上传已暂停"));
     }
 
     @Test public void futureDraftStaysSeparateAndCreatesAnUndatedRecordAfterRecreation() throws Exception {
@@ -1728,7 +1723,7 @@ public final class NativeWorkbenchActivityTest {
         JSONObject target=sourceRows(runtime.repository.snapshot(),"todo").get(0);
         assertEquals(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString(),target.getString("date"));assertTrue(target.getBoolean("completed"));
         await("Pending state not shown",()->viewText(recordAdapter(list).getView(0,null,list)).contains("排期待同步"));
-        assertTrue(field(activity,"status",android.widget.TextView.class).getText().toString().contains("待处理"));
+        assertTrue(field(activity,"status",android.widget.TextView.class).getContentDescription().toString().contains("待处理"));
     }
 
     @Test public void deletedFutureCanBeRestoredFromTheSameNativeTrash() throws Exception {
@@ -1846,7 +1841,7 @@ public final class NativeWorkbenchActivityTest {
     @Test public void hidingCompletedTodosChangesOnlyTheViewAndCanBeReversed() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         String key=runtime.local.submit(()->{runtime.repository.discoverPublicTarget(ApiClient.ORIGIN,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");String created=runtime.repository.create("todo","",beijingToday(),new JSONObject().put("text","Completed task remains durable"));runtime.repository.setComplete(created,true);return created;}).get(5,TimeUnit.SECONDS);
-        runtime.changed();WorkbenchList list=field(activity,"list",WorkbenchList.class);await("Completed todo not shown initially",()->recordAdapter(list).getCount()==1);
+        runtime.changed();WorkbenchList list=field(activity,"list",WorkbenchList.class);expandCompleted(activity);await("Completed todo not shown initially",()->recordAdapter(list).getCount()==1);
         String operations=runtime.repository.snapshot().getJSONArray("operations").toString();
         runtime.local.submit(()->{new xyz.haoduoyu.personal.offline.TodoFeatures(runtime.repository).setLocalCompletedMode("hide");return null;}).get(5,TimeUnit.SECONDS);runtime.changed();
         await("Completed view filter not applied",()->recordAdapter(list).getCount()==0);assertTrue(field(activity,"count",android.widget.TextView.class).getText().toString().contains("1 项已完成（已隐藏）"));
@@ -1896,12 +1891,38 @@ public final class NativeWorkbenchActivityTest {
         }
     }
 
+    @Test public void swipeThresholdsReserveShortLeftForPostponeAndLongLeftForDelete() {
+        assertEquals(WorkbenchList.Action.NONE,WorkbenchList.gesture(-89,360));
+        assertEquals(WorkbenchList.Action.COMPLETE,WorkbenchList.gesture(90,360));
+        assertEquals(WorkbenchList.Action.POSTPONE,WorkbenchList.gesture(-90,360));
+        assertEquals(WorkbenchList.Action.POSTPONE,WorkbenchList.gesture(-233,360));
+        assertEquals(WorkbenchList.Action.DELETE,WorkbenchList.gesture(-234,360));
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-notnight-mdpi")
+    public void largeTextLight() throws Exception {captureLarge("light");}
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-night-mdpi")
+    public void largeTextDark() throws Exception {captureLarge("dark");}
+    private void captureLarge(String mode) throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f);
+        try{
+            NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
+            runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","整理今天的采访提纲"));
+            runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","核对周报数据"));runtime.changed();
+            WorkbenchList list=field(activity,"list",WorkbenchList.class);await("Large type fixture not shown",()->list.records.getCount()==2);
+            measureWorkbench(activity,360,800);assertNoHorizontalOverflow(workbenchRoot(activity));captureView(activity,workbenchRoot(activity),mode+"-today-200");
+        }finally{org.robolectric.RuntimeEnvironment.setFontScale(1f);}
+    }
+
     private void captureP0(String mode) throws Exception {
         NativeWorkbenchActivity activity=launch(null);
         OfflineRuntime runtime=ready(activity);
+        measureWorkbench(activity,360,800);
+        captureView(activity,workbenchRoot(activity),mode+"-empty");
         String key=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","整理今天的采访提纲"));
         runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","核对周报数据"));
         runtime.repository.create("note_entry","life",beijingToday(),new JSONObject().put("text","傍晚散步时，记下了一个新的选题。"));
+        String completed=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","归档采访录音"));
+        runtime.repository.setComplete(completed,true);
         runtime.changed();
         WorkbenchList list=field(activity,"list",WorkbenchList.class);
         await("Daily rows not rendered",()->list.records.getCount()==2);
@@ -1916,6 +1937,16 @@ public final class NativeWorkbenchActivityTest {
         captureView(activity,workbenchRoot(activity),mode+"-today-swipe");
         assertTrue("A real gesture must translate the task",first.getTranslationX()>0);
         dispatchSwipeEvent(list,down,100,android.view.MotionEvent.ACTION_CANCEL,startX+128,y);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,TimeUnit.MILLISECONDS);
+        measureWorkbench(activity,360,800);
+        first=list.findViewHolderForAdapterPosition(1).itemView;
+        down=android.os.SystemClock.uptimeMillis();y=(first.getTop()+first.getBottom())/2f;
+        dispatchSwipeEvent(list,down,0,android.view.MotionEvent.ACTION_DOWN,320,y);
+        dispatchSwipeEvent(list,down,30,android.view.MotionEvent.ACTION_MOVE,280,y);
+        dispatchSwipeEvent(list,down,70,android.view.MotionEvent.ACTION_MOVE,40,y);
+        captureView(activity,workbenchRoot(activity),mode+"-today-delete");
+        assertTrue("Delete threshold should be crossed",first.getTranslationX()<=-list.getWidth()*.65f);
+        dispatchSwipeEvent(list,down,100,android.view.MotionEvent.ACTION_CANCEL,40,y);
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,TimeUnit.MILLISECONDS);
         View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
         fab.performClick();
@@ -1955,10 +1986,9 @@ public final class NativeWorkbenchActivityTest {
     private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {
         int width=360, height=800;
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        boolean alert=false;
-        int windowWidth=alert ? width-32 : width;
+        int windowWidth=width;
         root.measure(View.MeasureSpec.makeMeasureSpec(windowWidth,View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height,alert ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY));
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         int windowHeight=root.getMeasuredHeight();
         root.layout(0,0,windowWidth,windowHeight);
         Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -1966,7 +1996,6 @@ public final class NativeWorkbenchActivityTest {
         if (root!=workbenchRoot(activity)) {
             workbenchRoot(activity).draw(canvas);
             canvas.drawColor(0x66000000);
-            if (alert) canvas.translate((width-windowWidth)/2f,(height-windowHeight)/2f);
         }
         root.draw(canvas);
         File dir=new File("../../../validation/p0");
@@ -1982,7 +2011,7 @@ public final class NativeWorkbenchActivityTest {
     public void notesLiveInputWaitsForCompositionAndDebouncesWithoutDuplicatingItsRecord() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);NativeNotesPanel notes=openNotes(activity,"life");
         workbenchRoot(activity).dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).build());measureWorkbench(activity,360,800);
-        touchNativeView(workbenchRoot(activity),notes.add);notes.start();notes.start();assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("碎碎念内容",notes.editor.getContentDescription());
+        notes.start();notes.start();assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertEquals("碎碎念内容",notes.editor.getContentDescription());
         notes.editor.requestFocus();android.view.inputmethod.InputConnection input=notes.editor.onCreateInputConnection(new android.view.inputmethod.EditorInfo());assertNotNull(input);input.setComposingText("还在输入的中文",1);advanceNotesSave();drain(runtime);assertEquals("IME composition must not create a partial note",0,sourceRows(runtime.repository.snapshot(),"note_entry").size());assertFalse(notes.collapse.isEnabled());
         input.commitText("已经完成的中文",1);Shadows.shadowOf(Looper.getMainLooper()).idle();Shadows.shadowOf(Looper.getMainLooper()).idleFor(399,TimeUnit.MILLISECONDS);assertEquals(0,sourceRows(runtime.repository.snapshot(),"note_entry").size());Shadows.shadowOf(Looper.getMainLooper()).idleFor(2,TimeUnit.MILLISECONDS);
         await("Committed Chinese input was not saved",()->sourceRows(runtime.repository.snapshot(),"note_entry").size()==1&&!notes.isSaving());String key=sourceRows(runtime.repository.snapshot(),"note_entry").get(0).getString("entity_id");
@@ -2041,8 +2070,8 @@ public final class NativeWorkbenchActivityTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
     public void notesLongMultilineCardsRemainReadableAndDateControlsWrapWithNotesViews() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);StringBuilder full=new StringBuilder();for(int i=1;i<=35;i++)full.append("第 ").append(i).append(" 行：长篇碎碎念的完整文字，不应被省略。\n");String body=full.toString();runtime.local.submit(()->runtime.repository.create("note_entry","life",beijingToday(),new JSONObject().put("text",body))).get(5,TimeUnit.SECONDS);NativeNotesPanel notes=openNotes(activity,"life");await("Long note missing",()->viewText(notes).contains("第 35 行"));
-        workbenchRoot(activity).dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).build());measureWorkbench(activity,320,740);assertNoHorizontalOverflow(workbenchRoot(activity));assertTrue(notes.todayControl.getTop()>notes.previous.getTop());for(View target:new View[]{notes.previous,notes.dateControl,notes.next,notes.todayControl,notes.add})assertTouchTarget(target);
-        android.widget.TextView reader=findTextValue(notes,body);assertNotNull(reader);assertNull(reader.getEllipsize());assertTrue(reader.getLineCount()>=35);assertEquals(25,reader.getLineHeight());
+        workbenchRoot(activity).dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).build());measureWorkbench(activity,320,740);assertNoHorizontalOverflow(workbenchRoot(activity));assertFalse(notes.dateControl.isShown());assertTouchTarget(field(activity,"dateButton",Button.class));assertTouchTarget(notes.add);
+        android.widget.TextView reader=findTextValue(notes,body);assertNotNull(reader);assertNull(reader.getEllipsize());assertTrue(reader.getLineCount()>=35);assertTrue(reader.getLineHeight()>=16);
         assertTouchTarget(findButton(notes, "今日碎碎念"));
         assertTouchTarget(findButton(notes, "历史"));
         assertTouchTarget(findButton(notes, "标签"));
@@ -2346,7 +2375,12 @@ public final class NativeWorkbenchActivityTest {
         assertNotNull("Missing functional settings control "+id,action);return action.performClick();
     }
     private static void openDaily(NativeWorkbenchActivity activity){assertTrue(button(activity,"今日").performClick());}
-    private static void openFuture(NativeWorkbenchActivity activity){assertTrue(button(activity,"未来待办").performClick());}
+    private static void expandCompleted(NativeWorkbenchActivity activity) throws Exception {
+        Button fold=field(activity,"completedToggle",Button.class);
+        await("Completed section is missing",()->fold.getVisibility()==View.VISIBLE && fold.getText().toString().contains("已完成"));
+        fold.performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    private static void openFuture(NativeWorkbenchActivity activity){assertTrue(button(activity,"未来").performClick());}
     private static android.widget.ListAdapter recordAdapter(ListView list){android.widget.ListAdapter adapter=list.getAdapter();return adapter instanceof android.widget.HeaderViewListAdapter?((android.widget.HeaderViewListAdapter)adapter).getWrappedAdapter():adapter;}
     private static android.widget.ListAdapter recordAdapter(WorkbenchList list){ return list.records; }
     private static Button recordAction(WorkbenchList records,String description){

@@ -483,7 +483,7 @@ public final class NativeWorkbenchActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("完成后显示方式").setSingleChoiceItems(new String[]{"划线显示","隐藏已完成"},"hide".equals(localCompletedMode)?1:0,(dialog,index)->{
             dialog.dismiss();
             runtime.local.execute(()->{
-                try{localFeatures.setCompletedMode(index==0?"strike":"hide");main.post(()->{if(alive){refreshLocalTodoControls(false);render();}});}
+                try{localFeatures.setCompletedMode(index==0?"strike":"hide");main.post(()->{if(alive){completedExpanded=index==0;refreshLocalTodoControls(false);render();}});}
                 catch(Exception failure){error("未完成保存："+safeMessage(failure));}
             });
         }).setNegativeButton("取消",null).show();
@@ -615,6 +615,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private void changeTab(String value) {
         if (saving || runtime == null) return;
         if(!NativeModuleCatalog.isCoreTab(value))return;
+        applyCompact(false);searching=false;completedExpanded=false;
         persistPosition(); if("notes".equals(value))value=noteComposeCategory; if("life".equals(value)||"work".equals(value))noteComposeCategory=value; tab = value;requestedNoteSourceId="";if("life".equals(tab)||"work".equals(tab)){final String category=tab;runtime.local.execute(()->{try{runtime.repository.setUiState("note_category",category);}catch(Exception failure){error("分类位置暂未保存");}});}restoreComposer();search.setText("");render();
         int position = 0; try { position = Integer.parseInt(runtime.repository.uiState(scrollKey(), "0")); } catch (NumberFormatException ignored) {}
         final int y = position; list.post(() -> list.setSelection(y));
@@ -648,7 +649,7 @@ public final class NativeWorkbenchActivity extends Activity {
         String target = selected.toString();
         if (runtime == null || saving || !validDate(target) || target.equals(date)) return;
         persistPosition();
-        date = target;
+        date = target;completedExpanded=false;applyCompact(false);
         restoreComposer();
         render();
         list.setSelection(0);
