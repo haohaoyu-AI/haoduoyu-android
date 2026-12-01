@@ -248,6 +248,7 @@ final class NativeIdeasPanel extends LinearLayout {
         if (!readPublic) {
             Button more = button("");
             WorkbenchChrome.iconButton(more, "more", "更多操作 · " + IdeaPool.title(item.text), WorkbenchTheme.MUTED);
+            more.setTag("idea-more");
             more.setOnClickListener(v -> showMore(more, item));
             meta.addView(more, new LayoutParams(dp(48), dp(48)));
         }
@@ -340,9 +341,9 @@ final class NativeIdeasPanel extends LinearLayout {
 
     private void showMore(Button anchor, IdeaPool.Item item) {
         PopupMenu menu = new PopupMenu(activity, anchor);
-        menu.getMenu().add("在碎碎念里看").setOnMenuItemClickListener(choice -> { showNote.accept(item); return true; });
+        menu.getMenu().add(0, 1, 0, "在碎碎念里看").setOnMenuItemClickListener(choice -> { showNote.accept(item); return true; });
         if (!"landed".equals(item.status) || item.todos.stream().noneMatch(IdeaPool::live)) {
-            menu.getMenu().add("更改状态").setOnMenuItemClickListener(choice -> { changeStatus(item); return true; });
+            menu.getMenu().add(0, 2, 1, "更改状态").setOnMenuItemClickListener(choice -> { changeStatus(item); return true; });
         }
         menu.show();
     }

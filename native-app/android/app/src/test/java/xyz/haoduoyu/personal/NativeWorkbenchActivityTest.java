@@ -2079,9 +2079,27 @@ public final class NativeWorkbenchActivityTest {
         event.recycle();
     }
 
+    @Test public void shortWidgetKeepsCheckboxDateAndCaptureInsideTwoRows() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        runtime.repository.create("todo", null, beijingToday(), new JSONObject().put("text", "读完本周选题"));
+        android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
+        View widget = TodayWidget.views(activity, runtime.repository.snapshot(), beijingToday(), false, true).apply(activity, host);
+        int width = WorkbenchTheme.dp(activity, 140), height = WorkbenchTheme.dp(activity,110);
+        widget.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        widget.layout(0,0,width,height);
+        TextView title = widget.findViewById(R.id.widget_title);
+        assertTrue(title.getText().toString().contains("余 1 项"));
+        View check = widget.findViewById(R.id.widget_check), note = widget.findViewById(R.id.widget_note);
+        assertTrue(check.hasOnClickListeners());
+        assertTrue(note.hasOnClickListeners());
+        assertTrue(note.getBottom() <= height);
+        assertNoWebsiteRequests();
+    }
+
     private static void renderWidget(NativeWorkbenchActivity activity, JSONObject state, String mode, boolean wide) throws Exception {
         android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
-        View widget = TodayWidget.views(activity, state, beijingToday(), wide).apply(activity, host);
+        View widget = TodayWidget.views(activity, state, beijingToday(), wide, false).apply(activity, host);
         host.setBackgroundColor(activity.getColor(R.color.color_background));
         int width = wide ? 336 : 160;
         int height = 168;

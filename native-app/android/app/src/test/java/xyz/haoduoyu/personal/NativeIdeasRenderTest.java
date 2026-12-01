@@ -94,10 +94,26 @@ public final class NativeIdeasRenderTest {
                 write(standalone,mode + "-ideas.png",360,800,View.MeasureSpec.EXACTLY);
                 if (mode.equals("light")) write(standalone,"native-ideas-360x800.png",360,800,View.MeasureSpec.EXACTLY);
             }finally{top.pause().stop().destroy();}
+            Button source = ideas.findViewWithTag("ideas-source");
+            assertTrue(source.performClick());
+            android.widget.PopupMenu sources = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+            assertEquals("网站公开（只读）", sources.getMenu().findItem(2).getTitle());
+            sources.dismiss();
+            assertTrue(ideas.findViewWithTag("ideas-filter:landed").performClick());
+            assertTrue(ideas.findViewWithTag("ideas-filter:landed").isSelected());
+            assertNotNull(text(ideas, IdeaPool.title("✅ 已落地\n把例会记录改成行动清单\n状态：已落地\n记录负责人和截止日。")));
+            assertTrue(ideas.findViewWithTag("ideas-filter:open").performClick());
             View linkedCard = (View) text(ideas, IdeaPool.title("想法：做一个周末选题索引")).getParent();
             assertNull(button(linkedCard, "转成待办"));
             assertNull(button(linkedCard, "在碎碎念里看"));
             assertNull(button(linkedCard, "更改状态"));
+            assertTrue(linkedCard.findViewWithTag("idea-more").performClick());
+            android.widget.PopupMenu more = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+            assertEquals("在碎碎念里看", more.getMenu().findItem(1).getTitle());
+            assertTrue(more.getMenu().performIdentifierAction(2, 0));
+            AlertDialog statusDialog = ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("更改想法状态", Shadows.shadowOf(statusDialog).getTitle());
+            statusDialog.dismiss();
             assertTrue(button(linkedCard, "查看待办").performClick());
             android.app.Dialog linkedSheet = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertTrue(containsText(linkedSheet.getWindow().getDecorView(), "整理第一批待选素材"));

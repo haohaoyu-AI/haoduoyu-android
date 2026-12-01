@@ -30,8 +30,8 @@ public class TodayWidget extends AppWidgetProvider {
         return new Intent(c,NativeWorkbenchActivity.class).setAction(action)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
-    static RemoteViews views(Context c,JSONObject state,String date,boolean wide){
-        RemoteViews widget=new RemoteViews(c.getPackageName(),wide ? R.layout.today_widget_wide : R.layout.today_widget);
+    static RemoteViews views(Context c,JSONObject state,String date,boolean wide,boolean shortHeight){
+        RemoteViews widget=new RemoteViews(c.getPackageName(),shortHeight ? R.layout.today_widget_short : wide ? R.layout.today_widget_wide : R.layout.today_widget);
         widget.removeAllViews(R.id.widget_tasks);
         widget.setOnClickPendingIntent(R.id.widget_note,PendingIntent.getActivity(c,1,capture(c,QUICK_NOTE),IMMUTABLE));
         widget.setOnClickPendingIntent(R.id.widget_title,PendingIntent.getActivity(c,2,
@@ -54,16 +54,21 @@ public class TodayWidget extends AppWidgetProvider {
             rows.sort(Comparator.comparingInt(r->positions.getOrDefault(r.optString("entity_id"),Integer.MAX_VALUE)));
         }catch(org.json.JSONException ignored){/* Use the creation order for an older preference. */}
         java.time.LocalDate day = java.time.LocalDate.parse(date);
-        widget.setTextViewText(R.id.widget_date, day.getMonthValue() + "月" + day.getDayOfMonth() + "日  周" +
-                "一二三四五六日".charAt(day.getDayOfWeek().getValue() - 1));
-        widget.setTextViewText(R.id.widget_title, rows.isEmpty() ? "今日待办 · 已清空" : "今日待办 · 余 " + rows.size() + " 项");
+        String remaining = rows.isEmpty() ? "已清空" : "余 " + rows.size() + " 项";
+        String dayLabel = day.getMonthValue() + "月" + day.getDayOfMonth() + "日";
+        if (shortHeight) {
+            widget.setTextViewText(R.id.widget_title, dayLabel + " · " + remaining);
+        } else {
+            widget.setTextViewText(R.id.widget_date, dayLabel + "  周" + "一二三四五六日".charAt(day.getDayOfWeek().getValue() - 1));
+            widget.setTextViewText(R.id.widget_title, "今日待办 · " + remaining);
+        }
         widget.setViewVisibility(R.id.widget_empty, rows.isEmpty() ? android.view.View.VISIBLE : android.view.View.GONE);
-        for (JSONObject row : rows.subList(0, Math.min(wide ? 2 : 1, rows.size()))) {
+        for (JSONObject row : rows.subList(0, Math.min(wide && !shortHeight ? 2 : 1, rows.size()))) {
             String key=row.optString("entity_id");
             Intent check=new Intent(c,TodayWidget.class).setAction(COMPLETE)
                     .setData(new Uri.Builder().scheme("haoduoyu-widget").authority("complete").appendPath(date).appendPath(key)
                     .appendPath("scope-"+state.optString("scope_id")).appendPath(row.optString("updated_at")).build());
-            RemoteViews task=new RemoteViews(c.getPackageName(),R.layout.widget_task);
+            RemoteViews task=new RemoteViews(c.getPackageName(),shortHeight ? R.layout.widget_task_short : R.layout.widget_task);
             task.setTextViewText(R.id.widget_task,row.optString("text"));
             task.setContentDescription(R.id.widget_check,"标记完成："+row.optString("text"));
             task.setOnClickPendingIntent(R.id.widget_check,PendingIntent.getBroadcast(c,0,check,IMMUTABLE));
@@ -80,10 +85,26 @@ public class TodayWidget extends AppWidgetProvider {
         try {
             JSONObject state = OfflineRuntime.get(c).repository.snapshot();
             String day = RemindersReader.today(System.currentTimeMillis());
-            if (compact.length > 0) manager.updateAppWidget(compact, views(c, state, day, false));
-            if (wide.length > 0) manager.updateAppWidget(wide, views(c, state, day, true));
+            updateHosts(c, manager, compact, state, day, false);
+            updateHosts(c, manager, wide, state, day, true);
         } catch (Exception unavailable) { /* Next host update can retry. */ }
     }
+    private static void updateHosts(Context c, AppWidgetManager manager, int[] ids, JSONObject state, String day, boolean wide) {
+        if (ids.length == 0) return;
+        RemoteViews normal = views(c, state, day, wide, false);
+        RemoteViews small = views(c, state, day, wide, true);
+        for (int id : ids) {
+            android.os.Bundle options = manager.getAppWidgetOptions(id);
+            int min = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
+            int max = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
+            boolean compactLandscape = min > 0 && min < 152;
+            boolean compactPortrait = max > 0 ? max < 152 : compactLandscape;
+            RemoteViews portrait = compactPortrait ? small : normal;
+            manager.updateAppWidget(id, compactLandscape == compactPortrait ? portrait :
+                    new RemoteViews(compactLandscape ? small : normal, portrait));
+        }
+    }
+
     static boolean check(LocalRepository repository,List<String> parts,String today,boolean locked)throws Exception{
         if(locked||parts.size()!=4||!today.equals(parts.get(0)))return false;
         synchronized(repository){
@@ -98,6 +119,7 @@ public class TodayWidget extends AppWidgetProvider {
     }
     @Override public void onReceive(Context c,Intent intent){
         if(!COMPLETE.equals(intent.getAction()) && !AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(intent.getAction())
+                && !AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED.equals(intent.getAction())
                 && !Intent.ACTION_DATE_CHANGED.equals(intent.getAction()) && !Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction())){
             super.onReceive(c,intent);return;
         }
