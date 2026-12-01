@@ -44,6 +44,8 @@ final class NativeIdeasPanel extends LinearLayout {
     private final Consumer<IdeaPool.Item> showNote;
     private final LinearLayout filters, cards;
     private final TextView header;
+    private final TextView[] filterTitles = new TextView[FILTERS.length];
+    private final TextView[] filterCounts = new TextView[FILTERS.length];
     private final Button source;
     private final Set<String> expanded = new HashSet<>();
     private OfflineRuntime runtime;
@@ -52,6 +54,7 @@ final class NativeIdeasPanel extends LinearLayout {
     private int filter, requestNumber;
     private Future<?> read;
     private AlertDialog conversion;
+    private com.google.android.material.bottomsheet.BottomSheetDialog linkedSheet;
     private IdeaPool.PublicItems published;
     private String publicError = "";
 
@@ -77,6 +80,7 @@ final class NativeIdeasPanel extends LinearLayout {
         addView(source, new LayoutParams(-2, -2));
         filters = new LinearLayout(activity);
         addView(filters);
+        for (int i = 0; i < FILTERS.length; i++) addFilter(i);
         cards = new LinearLayout(activity);
         cards.setOrientation(VERTICAL);
         addView(cards, verticalSpace(10));
@@ -99,6 +103,7 @@ final class NativeIdeasPanel extends LinearLayout {
 
     void pause() {
         if (conversion != null) conversion.dismiss();
+        if (linkedSheet != null) linkedSheet.dismiss();
         clearRead();
     }
 
@@ -152,8 +157,7 @@ final class NativeIdeasPanel extends LinearLayout {
         source.setCompoundDrawables(null, null, WorkbenchTheme.icon(activity, "down", WorkbenchTheme.MUTED), null);
         source.setEnabled(runtime != null);
         cards.removeAllViews();
-        filters.removeAllViews();
-        filters.setVisibility(GONE);
+        filters.setVisibility(runtime != null && snapshot != null && (!readPublic || published != null) ? VISIBLE : GONE);
         if (runtime == null || snapshot == null) {
             cards.addView(label("正在读取本机资料…", 14, WorkbenchTheme.MUTED));
             return;
@@ -172,36 +176,24 @@ final class NativeIdeasPanel extends LinearLayout {
         try {
             items = readPublic ? new ArrayList<>(published.items) : new IdeaPool(runtime.repository).localItems(snapshot);
         } catch (RuntimeException invalid) {
+            filters.setVisibility(GONE);
             cards.addView(label("本机想法暂时无法读取", 14, WorkbenchTheme.MUTED));
             return;
         }
-        filters.setVisibility(VISIBLE);
         for (int i = 0; i < FILTERS.length; i++) {
-            final int index = i;
             int count = 0;
             for (IdeaPool.Item item : items) if (matches(i, item)) count++;
             boolean active = filter == i;
-            LinearLayout cell = new LinearLayout(activity);
-            cell.setGravity(Gravity.CENTER);
-            cell.setBaselineAligned(false);
-            cell.setMinimumHeight(dp(48));
-            cell.setBackground(WorkbenchChrome.tab(activity, active));
+            android.view.View cell = filters.getChildAt(i);
             cell.setSelected(active);
-            cell.setFocusable(true);
-            cell.setTag("ideas-filter:" + FILTERS[i]);
+            cell.setBackground(WorkbenchChrome.tab(activity, active));
             cell.setContentDescription(FILTER_NAMES[i] + "，" + count + " 项");
-            cell.setOnClickListener(v -> { filter = index; paint(); });
-            TextView name = label(FILTER_NAMES[i], 14, active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
-            cell.addView(name);
-            TextView badge = label(String.valueOf(count), 12, active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
-            badge.setGravity(Gravity.CENTER);
-            badge.setMinWidth(dp(20));
-            badge.setPadding(dp(4), 0, dp(4), 0);
+            int textColor = WorkbenchTheme.color(activity, active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
+            filterTitles[i].setTextColor(textColor);
+            TextView badge = filterCounts[i];
+            badge.setText(String.valueOf(count));
+            badge.setTextColor(textColor);
             badge.setBackground(WorkbenchTheme.surface(activity, active ? WorkbenchTheme.ACCENT_MUTED : WorkbenchTheme.SURFACE, 12, false));
-            LayoutParams badgeSpace = new LayoutParams(-2, -2);
-            badgeSpace.leftMargin = dp(4);
-            cell.addView(badge, badgeSpace);
-            filters.addView(cell, new LayoutParams(0, -2, 1));
         }
         if (readPublic && published.total > items.size()) {
             cards.addView(label("最近 " + items.size() + " 条 · 共 " + published.total + " 条", 12, WorkbenchTheme.MUTED),
@@ -214,6 +206,30 @@ final class NativeIdeasPanel extends LinearLayout {
             cards.addView(card(item), verticalSpace(count++ == 0 ? 0 : 10));
         }
         if (count == 0) cards.addView(label(items.isEmpty() ? "想法池还是空的" : "这一栏还没有想法", 14, WorkbenchTheme.MUTED));
+    }
+
+    private void addFilter(int index) {
+        LinearLayout cell = new LinearLayout(activity);
+        cell.setGravity(Gravity.CENTER);
+        cell.setBaselineAligned(false);
+        cell.setMinimumHeight(dp(48));
+        cell.setFocusable(true);
+        cell.setTag("ideas-filter:" + FILTERS[index]);
+        cell.setOnClickListener(v -> { filter = index; paint(); });
+        TextView title = label(FILTER_NAMES[index], 14, WorkbenchTheme.MUTED);
+        title.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cell.addView(title);
+        TextView badge = label("0", 12, WorkbenchTheme.MUTED);
+        badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.setGravity(Gravity.CENTER);
+        badge.setMinWidth(dp(20));
+        badge.setPadding(dp(4), 0, dp(4), 0);
+        LayoutParams space = new LayoutParams(-2, -2);
+        space.leftMargin = dp(4);
+        cell.addView(badge, space);
+        filters.addView(cell, new LayoutParams(0, -2, 1));
+        filterTitles[index] = title;
+        filterCounts[index] = badge;
     }
 
     private boolean matches(int index, IdeaPool.Item item) {
@@ -317,6 +333,7 @@ final class NativeIdeasPanel extends LinearLayout {
     }
 
     private void viewLinked(IdeaPool.Item item) {
+        if (linkedSheet != null) linkedSheet.dismiss();
         LinearLayout panel = WorkbenchChrome.panel(activity, "关联待办");
         for (JSONObject row : item.todos) {
             TextView title = label(row.optString("text"), 16, WorkbenchTheme.INK);
@@ -331,12 +348,15 @@ final class NativeIdeasPanel extends LinearLayout {
                     android.content.Intent intent = NativeNavigation.intent(activity, "todo");
                     if (row.isNull("date")) intent.putExtra("open_future_todos", true);
                     else intent.putExtra("open_todo_date", row.optString("date"));
+                    if (linkedSheet != null) linkedSheet.dismiss();
                     activity.startActivity(intent);
                 });
                 panel.addView(open, new LayoutParams(-2, -2));
             }
         }
-        WorkbenchChrome.sheet(activity, panel, "关联待办").show();
+        linkedSheet = WorkbenchChrome.sheet(activity, panel, "关联待办");
+        linkedSheet.setOnDismissListener(dialog -> { if (dialog == linkedSheet) linkedSheet = null; });
+        linkedSheet.show();
     }
 
     private void showMore(Button anchor, IdeaPool.Item item) {

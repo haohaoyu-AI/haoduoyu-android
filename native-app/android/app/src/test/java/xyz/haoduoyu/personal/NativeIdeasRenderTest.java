@@ -119,7 +119,7 @@ public final class NativeIdeasRenderTest {
             assertTrue(containsText(linkedSheet.getWindow().getDecorView(), "整理第一批待选素材"));
             assertTrue(button(linkedSheet.getWindow().getDecorView(), "打开未来待办").performClick());
             assertTrue(Shadows.shadowOf(activity).getNextStartedActivity().getBooleanExtra("open_future_todos", false));
-            linkedSheet.dismiss();
+            assertFalse(linkedSheet.isShowing());
             TextView ideaTitle = text(ideas, IdeaPool.title("想法：留一页读书摘录"));
             assertNotNull("The unconverted idea has a native card", ideaTitle);
             View card = (View) ideaTitle.getParent();
