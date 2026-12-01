@@ -110,7 +110,8 @@ final class HistoryAssist {
                 new AlertDialog.Builder(activity).setTitle("背景说明").setView(text).setNegativeButton("关闭",null)
                         .setPositiveButton("保存到网站",(dialog,w)->{
                             if(!canUpload())return;
-                            WebsiteAssist.query(activity,runtime,state,api->api.object("PUT",ApiClient.PREFIX+"/body-summary/context",new JSONObject().put("text",text.getText().toString())),s->failure("背景说明已保存"),this::failure);
+                            String contextText=text.getText().toString();
+                            WebsiteAssist.query(activity,runtime,state,api->api.object("PUT",ApiClient.PREFIX+"/body-summary/context",new JSONObject().put("text",contextText)),s->failure("背景说明已保存"),this::failure);
                         }).show();return;
             }
             String week=index==0?"current":"last";JSONObject value=data.optJSONObject(week);

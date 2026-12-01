@@ -43,6 +43,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private Button weeklyTab;
     private java.util.List<JSONObject> weekly=java.util.Collections.emptyList();
     private String weeklyError="",weeklyAccount="V字";
+    private long weeklySavedAt;
     private TextView status;
     private Button remindersTab, reportsTab, onePageTab, offlineButton, importReminders, importReports;
     private Dialog sheet;
@@ -123,16 +124,17 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
             try{localReports=reports.read();}catch(Exception invalid){reportsFailure="本机 AI 汇报副本无法读取；原资料保留";}
             java.util.List<JSONObject> weeks=new java.util.ArrayList<>();String weekFailure="";
             ContentReviewLocalStore store=new ContentReviewLocalStore(this);
-            String account=weeklyAccount;try{
+            long savedAt=0;String account=weeklyAccount;try{
                 ContentReviewLocalStore.Entry cached=store.read(account);
+                if(cached!=null)savedAt=cached.savedAt;
                 JSONArray rows=cached==null?null:cached.data.payload.optJSONArray("reports");
                 for(int i=0;rows!=null&&i<rows.length();i++){JSONObject r=rows.optJSONObject(i);
                     if(r!=null&&"weekly".equals(r.optString("period_type"))&&account.equals(r.optString("account"))&&r.isNull("deleted_at"))weeks.add(r);}
             }catch(Exception invalid){weekFailure="有账号的周报副本读取失败";}
             weeks.sort(java.util.Comparator.comparing((JSONObject r)->r.optString("period_end")).reversed());
-            String weekIssue=weekFailure;
+            String weekIssue=weekFailure;long weekStamp=savedAt;
             LocalRemindersStore.Entry reminderResult=localReminders;LocalAiReportsStore.Entry reportsResult=localReports;String re=remindersFailure,ae=reportsFailure;
-            ui.post(()->{if(!current(target,day))return;pending=null;weekly=weeks;weeklyError=weekIssue;reminderDay=reminderResult;reportCollection=reportsResult;reminderError=re;reportError=ae;ready=true;paintPanel();updateImportButtons();});
+            ui.post(()->{if(!current(target,day))return;pending=null;weekly=weeks;weeklyError=weekIssue;weeklySavedAt=weekStamp;reminderDay=reminderResult;reportCollection=reportsResult;reminderError=re;reportError=ae;ready=true;paintPanel();updateImportButtons();});
         });
     }
     private void paintPanel(){
@@ -144,7 +146,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
             if(open.isEmpty())decisions.addView(text(reminderDay==null?"尚未读取这天的提醒":"这天没有待拍板事项",14,WorkbenchTheme.MUTED));
             else for(String item:open)decisions.addView(text("•　"+item,16,WorkbenchTheme.INK));
             if("weekly".equals(selectedTab)){
-                setStatus(weeklyError.isEmpty()?"本机保存的内容复盘周报":weeklyError);
+                setStatus(weeklyError.isEmpty()?(weeklySavedAt==0?"尚未读取这个账号的周报":"本机周报副本 · "+stamp(weeklySavedAt)+" 导入"):weeklyError);
                 if(weekly.isEmpty())body.addView(empty("本机暂无周报"));
                 for(JSONObject row:weekly){LinearLayout box=card();box.addView(text(row.optString("account")+"　"+row.optString("period_start")+" 至 "+row.optString("period_end"),14,WorkbenchTheme.MUTED));TextView md=text("",16,WorkbenchTheme.INK);md.setText(ReportsActivity.markdown(row.optString("summary_md")));box.addView(md);body.addView(box,cardSpace());}
                 body.addView(action("周报账号 · "+weeklyAccount,()->{
@@ -194,6 +196,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         body.addView(hint,new LinearLayout.LayoutParams(-1,-2));
     }
     private void paintReminders(ModuleData data,boolean local)throws Exception{
+        if(new ReminderNotifications(this).done(selectedDate))body.addView(text("这天的通知已在本机标记完成",14,WorkbenchTheme.MUTED));
         List<ReminderPresentation.Card> cards=ReminderPresentation.cards(data,selectedDate);
         if(cards.isEmpty()){body.addView(empty(local?"本机暂无工作提醒":"暂无工作提醒"));return;}
         for(ReminderPresentation.Card reminder:cards){LinearLayout card=card();TextView summary=text("",14,WorkbenchTheme.INK);summary.setText(ReportsActivity.markdown(reminder.summary));summary.setTextIsSelectable(true);cssLineHeight(summary,1.8f);summary.setTag("ai_reminder_summary");card.addView(summary);body.addView(card,cardSpace());}

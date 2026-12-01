@@ -77,7 +77,12 @@ public final class NativeIdeasRenderTest {
             root.dispatchApplyWindowInsets(new WindowInsets.Builder()
                     .setInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime(),
                             Insets.NONE).build());
-            write(root, "native-ideas-360x800.png", 360, 800, View.MeasureSpec.EXACTLY);
+            org.robolectric.android.controller.ActivityController<NativeIdeasActivity> top=Robolectric.buildActivity(NativeIdeasActivity.class).setup();
+            try{
+                View standalone=top.get().findViewById(android.R.id.content);
+                await(()->text(standalone,IdeaPool.title("想法：留一页读书摘录"))!=null);
+                write(standalone,"native-ideas-360x800.png",360,800,View.MeasureSpec.EXACTLY);
+            }finally{top.pause().stop().destroy();}
             TextView ideaTitle = text(ideas, IdeaPool.title("想法：留一页读书摘录"));
             assertNotNull("The unconverted idea has a native card", ideaTitle);
             View card = (View) ideaTitle.getParent();

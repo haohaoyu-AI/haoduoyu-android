@@ -1256,6 +1256,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if(dailyRow && !selection.isEmpty()){
             boolean chosen=selection.containsKey(key);
             card.setSelected(chosen);if(chosen)card.setBackgroundColor(getColor(R.color.color_primary_muted));
+            holder.circle.setBackground(WorkbenchTheme.checkbox(this,chosen));
             holder.circle.setOnClickListener(v->toggleSelection(row));
             holder.circle.setContentDescription(chosen?"取消选择":"选择");
             holder.actions.setVisibility(View.VISIBLE); holder.actions.setText("☰");

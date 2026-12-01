@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 import xyz.haoduoyu.personal.modules.RemindersReader;
 import xyz.haoduoyu.personal.offline.OfflineRuntime;
+import xyz.haoduoyu.personal.offline.LocalRepository;
 
 public final class TodayWidget extends AppWidgetProvider {
     static final String QUICK_NOTE="xyz.haoduoyu.personal.QUICK_NOTE", QUICK_TODO="xyz.haoduoyu.personal.QUICK_TODO";
@@ -67,6 +68,18 @@ public final class TodayWidget extends AppWidgetProvider {
         try{manager.updateAppWidget(ids,views(c,OfflineRuntime.get(c).repository.snapshot(),
                 RemindersReader.today(System.currentTimeMillis())));}catch(Exception ignored){/* Next host update can retry. */}
     }
+    static boolean check(LocalRepository repository,List<String> parts,String today,boolean locked)throws Exception{
+        if(locked||parts.size()!=4||!today.equals(parts.get(0)))return false;
+        synchronized(repository){
+            JSONObject state=repository.snapshot(),entry=state.getJSONObject("entities").optJSONObject(parts.get(1));
+            JSONObject row=entry==null?null:entry.optJSONObject("local");
+            if(row==null||!parts.get(2).equals("scope-"+state.optString("scope_id"))||!today.equals(row.optString("date"))
+                    ||!parts.get(3).equals(row.optString("updated_at"))||!row.isNull("deleted_at")||row.optBoolean("remote_missing")
+                    ||row.optBoolean("completed",row.optInt("completed")==1))return false;
+            repository.applyTodoBatch(java.util.Collections.singletonList(row),"complete");
+            return true;
+        }
+    }
     @Override public void onReceive(Context c,Intent intent){
         if(!COMPLETE.equals(intent.getAction()) && !AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(intent.getAction())
                 && !Intent.ACTION_DATE_CHANGED.equals(intent.getAction()) && !Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction())){
@@ -78,17 +91,9 @@ public final class TodayWidget extends AppWidgetProvider {
                 if(COMPLETE.equals(intent.getAction()) && intent.getData()!=null){
                     List<String> parts=intent.getData().getPathSegments();
                     KeyguardManager lock=c.getSystemService(KeyguardManager.class);
-                    if(parts.size()==4 && lock!=null && !lock.isDeviceLocked() && parts.get(0).equals(RemindersReader.today(System.currentTimeMillis()))){
-                        OfflineRuntime runtime=OfflineRuntime.get(c);
-                        synchronized(runtime.repository){
-                            JSONObject state=runtime.repository.snapshot();
-                            JSONObject entry=state.getJSONObject("entities").optJSONObject(parts.get(1));
-                            JSONObject row=entry==null?null:entry.optJSONObject("local");
-                            if(row!=null && parts.get(2).equals("scope-"+state.optString("scope_id")) && parts.get(0).equals(row.optString("date"))
-                                    && parts.get(3).equals(row.optString("updated_at")) && !row.optBoolean("completed",row.optInt("completed")==1)){
-                                runtime.repository.applyTodoBatch(java.util.Collections.singletonList(row),"complete");runtime.changed();runtime.requestSync();
-                            }
-                        }
+                    OfflineRuntime runtime=OfflineRuntime.get(c);
+                    if(check(runtime.repository,parts,RemindersReader.today(System.currentTimeMillis()),lock==null||lock.isDeviceLocked())){
+                        runtime.changed();runtime.requestSync();
                     }
                 }
                 refresh(c);

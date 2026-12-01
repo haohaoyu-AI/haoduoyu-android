@@ -37,6 +37,7 @@ public final class ReminderNotifications {
         boolean channelBlocked();
         void ensureChannel();
         void schedule(long atMillis);
+        default boolean snooze(String day,long at){return false;}
         void cancelAlarm();
         void cancelNotification();
         void postNotification();
@@ -277,27 +278,27 @@ public final class ReminderNotifications {
         return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
     static void handleAction(Context context,Intent intent) {
-        String day=RemindersReader.today(System.currentTimeMillis()), action=intent.getAction();
-        if(intent.getData()==null||!day.equals(intent.getData().getLastPathSegment()))return;
-        ReminderNotifications local=new ReminderNotifications(context);
-        if(!local.state().enabled || day.equals(local.preferences.getString("done_day","")))return;
-        if(SNOOZED.equals(action)){
-            if(local.preferences.getLong("snooze_at",0)==0)return;
-            local.preferences.edit().remove("snooze_at").apply();local.platform.postNotification();return;
-        }
+        if(intent.getData()==null)return;
         android.app.KeyguardManager lock=context.getSystemService(android.app.KeyguardManager.class);
-        if(lock!=null&&lock.isDeviceLocked())return;
-        if(DONE.equals(action)) {
-            local.preferences.edit().putString("done_day",day).remove("snooze_at").apply();
-        }else if(LATER.equals(action)){
-            if(local.preferences.getLong("snooze_at",0)>System.currentTimeMillis())return;
-            long at=System.currentTimeMillis()+15*60000;
-            AlarmManager alarms=context.getSystemService(AlarmManager.class);
-            if(alarms==null)return;
-            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,action(context,SNOOZED,day));
-            local.preferences.edit().putLong("snooze_at",at).apply();
+        new ReminderNotifications(context).performAction(intent.getData().getLastPathSegment(),intent.getAction(),lock==null||lock.isDeviceLocked());
+    }
+    boolean done(String day){return day.equals(preferences.getString("done_day",""));}
+    synchronized void performAction(String day,String action,boolean locked){
+        long now=clock.now();
+        if(!RemindersReader.today(now).equals(day)||!state().enabled||done(day))return;
+        if(SNOOZED.equals(action)){
+            long at=preferences.getLong("snooze_at",0);if(at==0||at>now)return;
+            preferences.edit().remove("snooze_at").apply();platform.postNotification();return;
+        }
+        if(locked)return;
+        if(DONE.equals(action))preferences.edit().putString("done_day",day).remove("snooze_at").apply();
+        else if(LATER.equals(action)){
+            if(preferences.getLong("snooze_at",0)>now)return;
+            long at=now+15*60000;
+            if(!platform.snooze(day,at))return;
+            preferences.edit().putLong("snooze_at",at).apply();
         }else return;
-        local.platform.cancelNotification();
+        platform.cancelNotification();
     }
     static Notification createNotification(Context context) {
         Intent open = new Intent(context, NativeAiDailyActivity.class)
@@ -354,6 +355,11 @@ public final class ReminderNotifications {
             if (manager == null) throw new IllegalStateException("Alarm service unavailable");
             manager.setInexactRepeating(AlarmManager.RTC_WAKEUP, atMillis,
                     AlarmManager.INTERVAL_DAY, alarm(PendingIntent.FLAG_UPDATE_CURRENT));
+        }
+        @Override public boolean snooze(String day,long at){
+            AlarmManager alarms=context.getSystemService(AlarmManager.class);if(alarms==null)return false;
+            try{alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,action(context,SNOOZED,day));return true;}
+            catch(RuntimeException failure){return false;}
         }
         @Override public void cancelAlarm() {
             PendingIntent intent = alarm(PendingIntent.FLAG_NO_CREATE);

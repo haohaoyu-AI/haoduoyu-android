@@ -31,6 +31,17 @@ public class WebsiteAssistTest {
         assertTrue(HistoryAssist.formatBody(week).contains("排便　0"));assertFalse(HistoryAssist.formatBody(week).contains("周均"));
         week.put("previous_weeks",2);assertTrue(HistoryAssist.formatBody(week).contains("以往周均 2"));
     }
+    @Test public void widgetCompletionChecksDayLockScopeAndDisplayedRevision()throws Exception{
+        LocalRepository.Store store=new LocalRepository.Store(){JSONObject value;public JSONObject read(){return value;}public void write(JSONObject next){value=next;}};
+        LocalRepository repo=new LocalRepository(store);String day="2026-12-01";
+        String key=repo.create("todo",null,day,new JSONObject().put("text","合成桌面待办"));
+        JSONObject row=repo.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local");
+        List<String> parts=new ArrayList<>(Arrays.asList(day,key,"scope-",row.getString("updated_at")));
+        assertFalse(TodayWidget.check(repo,parts,day,true));assertFalse(TodayWidget.check(repo,parts,"2026-12-02",false));
+        parts.set(2,"scope-other");assertFalse(TodayWidget.check(repo,parts,day,false));parts.set(2,"scope-");
+        parts.set(3,"过期版本");assertFalse(TodayWidget.check(repo,parts,day,false));parts.set(3,row.getString("updated_at"));
+        assertTrue(TodayWidget.check(repo,parts,day,false));assertFalse(TodayWidget.check(repo,parts,day,false));
+    }
     @Test public void historicalLabelSuggestionsRejectConcurrentTextAndVersionChanges()throws Exception{
         JSONObject item=new JSONObject().put("id","example").put("category","life").put("date","2026-11-30").put("version",3).put("text","合成");
         JSONObject local=new JSONObject(item.toString());local.put("source_id",local.remove("id"));
