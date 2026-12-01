@@ -151,9 +151,12 @@ public final class RemindersActivityTest {
         RemindersActivity activity = launch(); loaded(activity); closePage(); stopRuntime();
         factoryError.set(new IOException("Synthetic offline identity")); installFactory();
         activity = launch(); final RemindersActivity offline = activity;
-        waitFor(() -> buttonContaining(root(offline), "查看上次离线副本") != null);
+        waitFor(() -> {
+            Button offer = buttonContaining(root(offline), "查看上次离线副本");
+            return offer != null && offer.isShown() && offer.hasOnClickListeners();
+        });
         assertFalse(allText(root(activity)).contains("第一条摘要"));
-        buttonContaining(root(activity), "查看上次离线副本").performClick();
+        assertTrue(buttonContaining(root(activity), "查看上次离线副本").performClick());
         AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(confirm.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString().contains("离线"));
         confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
