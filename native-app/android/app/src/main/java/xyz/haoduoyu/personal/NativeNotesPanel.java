@@ -897,7 +897,25 @@ final class NativeNotesPanel extends ScrollView {
     private static final class WrapRow extends ViewGroup {
         private final int gap;
         WrapRow(Context context, int gapDp) { super(context); gap = Math.round(gapDp * getResources().getDisplayMetrics().density); }
-        @Override protected void onMeasure(int widthSpec, int heightSpec) { int width = MeasureSpec.getSize(widthSpec), x = 0, y = 0, rowHeight = 0; for (int i = 0; i < getChildCount(); i++) { View child = getChildAt(i); if (child.getVisibility() == GONE) continue; LayoutParams p = child.getLayoutParams(); child.measure(MeasureSpec.makeMeasureSpec(Math.min(width, p.width), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(p.height, MeasureSpec.EXACTLY)); if (x > 0 && x + child.getMeasuredWidth() > width) { y += rowHeight + gap; x = 0; rowHeight = 0; } x += child.getMeasuredWidth() + gap; rowHeight = Math.max(rowHeight, child.getMeasuredHeight()); } setMeasuredDimension(width, resolveSize(y + rowHeight, heightSpec)); }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec), x = 0, y = 0, rowHeight = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() == GONE) continue;
+                LayoutParams params = child.getLayoutParams();
+                int childWidth = params.width < 0 ? width : Math.min(width,params.width);
+                child.measure(MeasureSpec.makeMeasureSpec(childWidth,MeasureSpec.EXACTLY),
+                        getChildMeasureSpec(heightSpec,0,params.height));
+                if (x > 0 && x + child.getMeasuredWidth() > width) {
+                    y += rowHeight + gap;
+                    x = 0;
+                    rowHeight = 0;
+                }
+                x += child.getMeasuredWidth() + gap;
+                rowHeight = Math.max(rowHeight,child.getMeasuredHeight());
+            }
+            setMeasuredDimension(width,resolveSize(y + rowHeight,heightSpec));
+        }
         @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) { int width = right - left, x = 0, y = 0, rowHeight = 0; for (int i = 0; i < getChildCount(); i++) { View child = getChildAt(i); if (child.getVisibility() == GONE) continue; if (x > 0 && x + child.getMeasuredWidth() > width) { y += rowHeight + gap; x = 0; rowHeight = 0; } child.layout(x, y, x + child.getMeasuredWidth(), y + child.getMeasuredHeight()); x += child.getMeasuredWidth() + gap; rowHeight = Math.max(rowHeight, child.getMeasuredHeight()); } }
     }
 }

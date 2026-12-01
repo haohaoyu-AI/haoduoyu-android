@@ -5,7 +5,6 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -49,7 +48,10 @@ public final class WorkbenchTheme {
         return new android.graphics.drawable.ColorDrawable(context.getColor(R.color.color_background));
     }
     public static Drawable todoDivider(Context context){return new Drawable(){final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);@Override public void draw(Canvas c){Rect b=getBounds();paint.setColor(0x216b5649);paint.setStrokeWidth(dp(context,1));c.drawLine(b.left+dp(context,32),b.bottom-.5f,b.right-dp(context,32),b.bottom-.5f,paint);}@Override public void setAlpha(int alpha){}@Override public void setColorFilter(ColorFilter filter){}@Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}};}
-    public static Drawable checkbox(Context context,boolean complete){return new Drawable(){final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);@Override public void draw(Canvas c){Rect b=getBounds();float x=b.exactCenterX(),y=b.exactCenterY(),r=dp(context,11);paint.setStyle(Paint.Style.FILL);paint.setColor(complete?ACCENT:0xdbffffff);c.drawCircle(x,y,r,paint);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(context.getResources().getDisplayMetrics().density*1.5f);paint.setColor(complete?ACCENT:0xffaa9486);c.drawCircle(x,y,r-.75f,paint);if(complete){paint.setColor(0xffffffff);paint.setStrokeWidth(dp(context,2));paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);Path path=new Path();path.moveTo(x-dp(context,5),y);path.lineTo(x-dp(context,1),y+dp(context,4));path.lineTo(x+dp(context,6),y-dp(context,4));c.drawPath(path,paint);}}@Override public void setAlpha(int alpha){}@Override public void setColorFilter(ColorFilter filter){}@Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}};}
+    public static Drawable checkbox(Context context,boolean complete) {
+        Drawable icon = context.getDrawable(complete ? R.drawable.ic_task_complete : R.drawable.ic_task_open);
+        return new android.graphics.drawable.InsetDrawable(icon, dp(context,12));
+    }
     public static Drawable icon(Context context,String name,int color) {
         int resource;
         switch (name) {

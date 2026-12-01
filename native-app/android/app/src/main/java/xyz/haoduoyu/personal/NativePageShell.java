@@ -65,13 +65,12 @@ public final class NativePageShell {
         }
         root.addView(navigation,new LinearLayout.LayoutParams(-1,navHeight()+dp(8)));
         fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(activity.getColor(R.color.color_background));fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
-        if(Build.VERSION.SDK_INT>=30){activity.getWindow().setDecorFitsSystemWindows(false);host.setOnApplyWindowInsetsListener((v,insets)->{
-            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());insetLeft=bars.left;insetTop=bars.top;insetRight=bars.right;insetBottom=bars.bottom;imeBottom=insets.getInsets(WindowInsets.Type.ime()).bottom;
-            setKeyboardVisible(insets.isVisible(WindowInsets.Type.ime()));applyInsets();return insets;
-        });} else {host.setFitsSystemWindows(true);host.getViewTreeObserver().addOnGlobalLayoutListener(()->{
-            android.graphics.Rect visible=new android.graphics.Rect();host.getWindowVisibleDisplayFrame(visible);
-            if(host.getRootView().getHeight()>0)setKeyboardVisible(host.getRootView().getHeight()-visible.bottom>dp(180));
-        });}
+        NativeWindowInsets.install(activity,host,(bars,keyboard,visible) -> {
+            insetLeft=bars.left; insetTop=bars.top; insetRight=bars.right; insetBottom=bars.bottom;
+            imeBottom=keyboard;
+            setKeyboardVisible(visible);
+            applyInsets();
+        });
     }
     public void setHeading(String value){heading.setText(value);}
     public void addHeadingAction(View action){headingRow.addView(action,headingRow.indexOfChild(settingsButton),new LinearLayout.LayoutParams(-2,-2));}

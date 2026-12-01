@@ -17,6 +17,10 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-4.14.1-api28-api35-i7
+      - name: Use the Maven Central mirror on CI runners
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -77,6 +81,10 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-4.14.1-api28-api35-i7
+      - name: Use the Maven Central mirror on CI runners
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

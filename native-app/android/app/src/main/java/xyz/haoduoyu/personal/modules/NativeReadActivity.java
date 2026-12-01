@@ -60,14 +60,8 @@ public abstract class NativeReadActivity extends Activity {
     protected void createPage(String title) {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackground(xyz.haoduoyu.personal.WorkbenchTheme.backdrop(this));
         setContentView(root);
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((view,insets)->{
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
-                view.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom)); return WindowInsets.CONSUMED;
-            }); root.requestApplyInsets();
-        } else root.setFitsSystemWindows(true);
+        xyz.haoduoyu.personal.NativeWindowInsets.install(this,root,(bars,keyboard,visible) ->
+                root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard)));
         LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),0,dp(8),0);
         Button back=button("返回");back.setContentDescription("返回原生工作台");back.setOnClickListener(v->finish());top.addView(back,new LinearLayout.LayoutParams(dp(64),dp(52)));
         TextView heading=text(title,21,INK);heading.setTypeface(null,Typeface.BOLD);top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));heading.setGravity(Gravity.CENTER_VERTICAL);

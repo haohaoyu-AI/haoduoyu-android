@@ -245,16 +245,10 @@ public final class NativeWorkbenchActivity extends Activity {
     private void buildLayout(Bundle saved) {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackground(WorkbenchTheme.backdrop(this));
         setContentView(root);
-        if(Build.VERSION.SDK_INT>=30){
-            getWindow().setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((view,insets)->{
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
-                view.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));
-                if(tabs!=null)tabs.setVisibility(ime.bottom>bars.bottom?View.GONE:View.VISIBLE);
-                return WindowInsets.CONSUMED;
-            });root.requestApplyInsets();
-        }else root.setFitsSystemWindows(true);
+        NativeWindowInsets.install(this,root,(bars,keyboard,visible) -> {
+            root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard));
+            if(tabs!=null)tabs.setVisibility(visible?View.GONE:View.VISIBLE);
+        });
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);headingRow.setPadding(dp(16),dp(8),dp(16),dp(8));
         heading=text("每日待办",22,INK);heading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,getResources().getDimension(R.dimen.type_heading));heading.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));heading.setIncludeFontPadding(false);
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
@@ -1127,13 +1121,14 @@ public final class NativeWorkbenchActivity extends Activity {
         if("unscheduled_todo".equals(source)){futureActions(row);return;}
         boolean todo="todo".equals(source),canEdit=!todo||unsentTodo(key);
         String remarkAction=todo?(localRemarkText(runtime.repository.snapshot(),key,row.optString("date")).isEmpty()?"添加备注":"编辑备注"):"";
-        List<String> options=new ArrayList<>();options.add(canEdit?"编辑":"复制并编辑为新待办");if(todo)options.add(remarkAction);if("memo_note".equals(source))options.add("复制到其他分组");options.add("复制内容");if(todo)options.add("推迟一天");options.add("移到回收站");
+        List<String> options=new ArrayList<>();options.add(canEdit?"编辑":"复制并编辑为新待办");if(todo)options.add(remarkAction);if("memo_note".equals(source))options.add("复制到其他分组");options.add("复制内容");if(todo){options.add(row.optBoolean("completed",row.optInt("completed")==1)?"标为未完成":"标为完成");options.add("推迟一天");}options.add("移到回收站");
         new AlertDialog.Builder(this).setTitle("记录操作").setItems(options.toArray(new String[0]),(dialog,index)->{
             String action=options.get(index);
             if(todo&&remarkAction.equals(action)){if(todoRemarkEditor!=null)todoRemarkEditor.open(row);}
             else if("编辑".equals(action))editRecord(row);
             else if("复制并编辑为新待办".equals(action))copyTodoForEditing(row);
             else if("复制到其他分组".equals(action))copyMemoToGroup(row);
+            else if("标为完成".equals(action) || "标为未完成".equals(action))setTodoCompletion(key,"标为完成".equals(action));
             else if("推迟一天".equals(action))stageTodoAction(row,true);
             else if(todo && "移到回收站".equals(action))stageTodoAction(row,false);
             else if("复制内容".equals(action))copy(row.optString("text",row.optString("body",row.optString("title"))));
@@ -1545,6 +1540,7 @@ public final class NativeWorkbenchActivity extends Activity {
             finishExport(token,message);
         });
     }
+    private String syncDetailText="";
     private void updateWebsiteConnectionEntry() {
         boolean reading=runtime.websiteReadRunning(), visible=reading||!hasWebsiteReadReceipt();
         status.setMaxLines(getResources().getConfiguration().fontScale>=1.5f?2:1);status.setEllipsize(TextUtils.TruncateAt.END);status.setVisibility(View.VISIBLE);
@@ -1558,12 +1554,16 @@ public final class NativeWorkbenchActivity extends Activity {
         String code = sync == null ? "" : sync.optString("code");
         android.net.ConnectivityManager connectivity=getSystemService(android.net.ConnectivityManager.class);
         boolean connected=connectivity!=null && connectivity.getActiveNetwork()!=null;
+        int pending = operations == null ? 0 : operations.length();
+        syncDetailText = status.getText().toString();
         String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
-                !connected ? "离线" : code.startsWith("synced") ? "已同步" : "本机记录";
-        if(!visible || conflict)status.setText(summary+" · "+status.getText());
+                !connected ? "离线" : pending > 0 ? "等待同步" : code.startsWith("synced") ? "已同步" : "本机记录";
+        String pendingText = pending == 0 ? "" : " · " + pending + " 项待处理";
+        status.setText(summary + pendingText + (visible && !conflict && !reading ? " · 从网页版读取数据" : ""));
+        status.setContentDescription(status.getText());
         if(conflict)status.setOnClickListener(v->showConflicts());
         else if(!visible)status.setOnClickListener(v->showSyncDetails());
-        if(visible && !conflict)status.setText(summary+" · "+(reading?"读取中":"从网页版读取数据")+"\n"+status.getText());
+
     }
 
     private void showWebsiteRead() {
@@ -1612,7 +1612,7 @@ public final class NativeWorkbenchActivity extends Activity {
         websiteReadDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(reading);
     }
 
-    private void showSyncDetails() { if(runtime==null)return;new AlertDialog.Builder(this).setTitle("本机与同步状态").setMessage(status.getText()+"\n\n主仓库备份包括记录、草稿、冲突、操作队列、工作台授权元数据、同步暂存、标签与模板；不含独立模块缓存、通知、独立恢复草稿／正文副本／整份备份副本文件及登录会话。不是全 App 可恢复备份，v1 无来源认证，不能据此认定可安全回导。\n\n未发送操作和冲突副本会保留到重启后。网站无需账号。同步使用网站现有公开接口；上传需先允许当前公开目标。权限、身份或目标变化时暂停，保留本机内容，不切换工作台重放。").setPositiveButton("请求同步",(dialog,which)->runtime.requestSyncExplicit()).setNegativeButton("关闭",null).show(); }
+    private void showSyncDetails() { if(runtime==null)return;new AlertDialog.Builder(this).setTitle("本机与同步状态").setMessage(syncDetailText+"\n\n主仓库备份包括记录、草稿、冲突、操作队列、工作台授权元数据、同步暂存、标签与模板；不含独立模块缓存、通知、独立恢复草稿／正文副本／整份备份副本文件及登录会话。不是全 App 可恢复备份，v1 无来源认证，不能据此认定可安全回导。\n\n未发送操作和冲突副本会保留到重启后。网站无需账号。同步使用网站现有公开接口；上传需先允许当前公开目标。权限、身份或目标变化时暂停，保留本机内容，不切换工作台重放。").setPositiveButton("请求同步",(dialog,which)->runtime.requestSyncExplicit()).setNegativeButton("关闭",null).show(); }
 
     private void showPublicWorkspace() {
         if (runtime == null) return;
