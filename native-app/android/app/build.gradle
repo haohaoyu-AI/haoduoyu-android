@@ -5,18 +5,17 @@ android {
     compileSdk 35
     buildToolsVersion '35.0.0'
     defaultConfig {
-        applicationId 'xyz.haoduoyu.personal'
+        applicationId 'xyz.haoduoyu.personal.shellpreview'
         minSdk 26
         targetSdk 35
-        versionCode 24
-        versionName '4.0.0-native-preview.17'
+        versionCode 31001
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        versionName '3.1.0-shell-preview.1'
     }
     buildFeatures { buildConfig true }
     buildTypes {
         debug {
-            applicationIdSuffix '.nativepreview'
-            versionNameSuffix '-debug'
-            resValue 'string', 'app_name', '好多鱼原生·候选'
+            resValue 'string', 'app_name', '好多鱼工作台·体验'
         }
         release {
             minifyEnabled false
@@ -28,9 +27,16 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     lint { abortOnError true }
-    testOptions { unitTests.includeAndroidResources = true }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+        }
+    }
 }
 dependencies {
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.robolectric:robolectric:4.14.1'

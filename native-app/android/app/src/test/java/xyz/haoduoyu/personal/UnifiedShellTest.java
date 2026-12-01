@@ -67,10 +67,10 @@ public final class UnifiedShellTest {
         }
         singleton.set(null,null);
     }
-    @Test public void nativeLauncherKeepsTheWebsiteOnlyAsAnExplicitStorageRecoveryEntry() throws Exception {
+    @Test public void launcherOpensTheWebsite() throws Exception {
         Context context=RuntimeEnvironment.getApplication();
         Intent launcher=context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        assertNotNull(launcher);assertEquals(NativeWorkbenchActivity.class.getName(),launcher.getComponent().getClassName());
+        assertNotNull(launcher);assertEquals(MainActivity.class.getName(),launcher.getComponent().getClassName());
         controller=Robolectric.buildActivity(MainActivity.class, new Intent(context, MainActivity.class)
                 .putExtra(MainActivity.EXPLICIT_WEB_EXTRA, true)).setup(); MainActivity activity=controller.get();
         WebView web=(WebView)field(MainActivity.class,"web").get(activity);
@@ -83,7 +83,7 @@ public final class UnifiedShellTest {
         assertFalse(context.getDatabasePath("haoduoyu-offline.db").exists());
         JobScheduler jobs=(JobScheduler)context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         assertNull(jobs.getPendingJob(27260));assertNull(jobs.getPendingJob(27261));
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("4.0.0-native-preview.1"));assertEquals(7,BuildConfig.VERSION_CODE);
+        assertEquals("3.1.0-shell-preview.1", BuildConfig.VERSION_NAME);
     }
     @Test public void fixedNativeEventsAreNotEvaluatedWhenTheCurrentTopLevelDocumentIsForeign() throws Exception {
         controller=Robolectric.buildActivity(MainActivity.class, new Intent(RuntimeEnvironment.getApplication(), MainActivity.class)
@@ -97,13 +97,51 @@ public final class UnifiedShellTest {
         assertEquals(previous,Shadows.shadowOf(web).getLastEvaluatedJavascript());
     }
 
-    @Test public void oldLauncherIntentRedirectsToNativeWithoutCreatingAWebView() throws Exception {
-        controller=Robolectric.buildActivity(MainActivity.class).setup();
-        MainActivity activity=controller.get();
-        assertNull(field(MainActivity.class,"web").get(activity));
-        Intent target=Shadows.shadowOf(activity).getNextStartedActivity();
-        assertNotNull(target);
-        assertEquals(NativeWorkbenchActivity.class.getName(), target.getComponent().getClassName());
-        assertTrue(activity.isFinishing());
+    private static final class AudioRequest extends android.webkit.PermissionRequest {
+        final android.net.Uri origin;
+        final String[] requested;
+        String[] granted;
+        boolean denied;
+        AudioRequest(String source, String... resources) {
+            origin = android.net.Uri.parse(source);
+            requested = resources;
+        }
+        public android.net.Uri getOrigin() { return origin; }
+        public String[] getResources() { return requested; }
+        public void grant(String[] resources) { granted = resources; }
+        public void deny() { denied = true; }
+    }
+
+    @Test public void microphoneRequiresCurrentTrustedPageAndAudioOnlyRuntimeGrant() throws Exception {
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        WebView web = (WebView) field(MainActivity.class, "web").get(activity);
+        android.webkit.WebChromeClient chrome = Shadows.shadowOf(web).getWebChromeClient();
+        String audio = android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE;
+        AudioRequest foreign = new AudioRequest("https://example.org", audio);
+        chrome.onPermissionRequest(foreign);
+        assertTrue(foreign.denied);
+        AudioRequest mixed = new AudioRequest("https://haoduoyu.xyz", audio,
+                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+        chrome.onPermissionRequest(mixed);
+        assertTrue(mixed.denied);
+        AudioRequest trusted = new AudioRequest("https://haoduoyu.xyz", audio);
+        chrome.onPermissionRequest(trusted);
+        assertNull(trusted.granted);
+        assertFalse(trusted.denied);
+        activity.onRequestPermissionsResult(501, new String[]{android.Manifest.permission.RECORD_AUDIO},
+                new int[]{android.content.pm.PackageManager.PERMISSION_GRANTED});
+        assertArrayEquals(new String[]{audio}, trusted.granted);
+        web.loadUrl("https://example.org");
+        AudioRequest stale = new AudioRequest("https://haoduoyu.xyz", audio);
+        chrome.onPermissionRequest(stale);
+        assertTrue(stale.denied);
+    }
+
+    @Test public void ordinaryLaunchOpensTheShellWithoutAnExtra() throws Exception {
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        WebView web = (WebView) field(MainActivity.class, "web").get(controller.get());
+        assertEquals(UrlPolicy.HOME, Shadows.shadowOf(web).getLastLoadedUrl());
+        assertFalse(web.getSettings().supportZoom());
     }
 }

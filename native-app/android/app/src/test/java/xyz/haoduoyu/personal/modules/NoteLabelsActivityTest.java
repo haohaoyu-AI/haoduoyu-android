@@ -195,7 +195,7 @@ public final class NoteLabelsActivityTest {
     private static <T> T find(View view,Class<T> type){if(type.isInstance(view))return type.cast(view);if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){T found=find(((ViewGroup)view).getChildAt(i),type);if(found!=null)return found;}return null;}
     private static String viewText(View view){StringBuilder result=new StringBuilder();if(view instanceof TextView)result.append(((TextView)view).getText()).append('\n');if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)result.append(viewText(((ViewGroup)view).getChildAt(i)));return result.toString();}
     private static int webViews(View view){int count=view instanceof WebView?1:0;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)count+=webViews(((ViewGroup)view).getChildAt(i));return count;}
-    private static long hostMillis(){return java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime();}
+    private static long hostMillis(){return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime());}
     private static void await(String message,Callable<Boolean> condition)throws Exception{long end=hostMillis()+10000;do{Shadows.shadowOf(Looper.getMainLooper()).idle();if(condition.call())return;Thread.sleep(10);}while(hostMillis()<end);fail(message);}
     private static Field runtimeField(String name)throws Exception{Field field=OfflineRuntime.class.getDeclaredField(name);field.setAccessible(true);return field;}
     private static OfflineRuntime singleton()throws Exception{return(OfflineRuntime)runtimeField("instance").get(null);}
