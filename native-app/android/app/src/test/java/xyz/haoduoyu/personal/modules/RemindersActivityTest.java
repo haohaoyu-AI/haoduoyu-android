@@ -210,9 +210,9 @@ public final class RemindersActivityTest {
     private void closePage() { if (controller != null) { controller.pause().stop().destroy(); controller = null; } }
     private static void loaded(RemindersActivity activity) throws Exception { waitFor(() -> activity.refresh.isEnabled() && allText(root(activity)).contains("第一条摘要")); }
     private static void waitFor(Callable<Boolean> condition) throws Exception {
-        long end = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() + 10000;
+        long end = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) + 10000;
         do { Shadows.shadowOf(Looper.getMainLooper()).idle(); if (condition.call()) return; Thread.sleep(10); }
-        while (java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() < end);
+        while (java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) < end);
         fail("Synthetic reminder UI did not reach its bounded condition");
     }
     private static void stopRuntime() throws Exception {

@@ -26,7 +26,12 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     lint { abortOnError true }
-    testOptions { unitTests.includeAndroidResources = true }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+        }
+    }
 }
 dependencies {
     testImplementation 'junit:junit:4.13.2'
