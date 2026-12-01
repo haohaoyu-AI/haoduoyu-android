@@ -11,6 +11,38 @@ public final class LocalRepositoryTest {
     private static final String SCOPE = "scope-one";
     private static final String DATE = "2026-10-26";
 
+    @Test public void bulkActionsCommitAllOrKeepEveryOriginalOnAStaleSelection() throws Exception {
+        MemoryStore store=new MemoryStore();LocalRepository repo=new LocalRepository(store);
+        String a=repo.create("todo",null,DATE,new JSONObject().put("text","合成 A"));
+        String b=repo.create("todo",null,DATE,new JSONObject().put("text","合成 B"));
+        JSONObject entries=repo.snapshot().getJSONObject("entities");
+        java.util.List<JSONObject> selected=java.util.Arrays.asList(entries.getJSONObject(a).getJSONObject("local"),entries.getJSONObject(b).getJSONObject("local"));
+        repo.editTodoText(b,"已修改 B");String before=repo.snapshot().toString();
+        assertThrows(IllegalStateException.class,()->repo.applyTodoBatch(selected,"postpone"));
+        assertEquals(before,repo.snapshot().toString());
+        selected.set(1,repo.snapshot().getJSONObject("entities").getJSONObject(b).getJSONObject("local"));
+        repo.applyTodoBatch(selected,"complete");JSONObject done=new LocalRepository(store).snapshot().getJSONObject("entities");
+        assertTrue(done.getJSONObject(a).getJSONObject("local").getBoolean("completed"));assertTrue(done.getJSONObject(b).getJSONObject("local").getBoolean("completed"));
+    }
+    @Test public void confirmedModelCommandUsesExactCandidateAndPreservesChangedDraft() throws Exception {
+        LocalRepository repo=new LocalRepository(new MemoryStore());
+        String key=repo.create("todo",null,DATE,new JSONObject().put("text","合成候选"));
+        JSONObject shown=repo.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local");
+        JSONObject p=new JSONObject().put("action","reschedule").put("date","2026-10-27").put("id",shown.getString("source_id"));
+        repo.setDraft("quick","明天再做");repo.applySuggestion(p,shown,DATE,false,"","","quick");
+        assertEquals("",repo.draft("quick"));assertEquals(2,repo.snapshot().getJSONObject("entities").length());
+        assertThrows(Exception.class,()->repo.applySuggestion(p,shown,DATE,false,"","","quick"));
+        assertEquals(2,repo.snapshot().getJSONObject("entities").length());
+    }
+    @Test public void confirmedSmartDeadlineAndTemplateSurviveRestart() throws Exception {
+        MemoryStore store=new MemoryStore();LocalRepository repo=new LocalRepository(store);
+        repo.applySuggestion(new JSONObject().put("text","合成未来事项").put("when","deadline").put("due_date","2026-11-03"),null,DATE,false,"","",null);
+        repo.applySuggestion(new JSONObject().put("kind","daily").put("text","合成常用事项").put("count",3),null,DATE,false,"","",null);
+        LocalRepository reopened=new LocalRepository(store);
+        JSONObject entries=reopened.snapshot().getJSONObject("entities");
+        for(java.util.Iterator<String> it=entries.keys();it.hasNext();){String key=it.next();if(key.startsWith("unscheduled_todo:"))assertEquals("2026-11-03",entries.getJSONObject(key).getJSONObject("future_schedule_pending").getString("due_date"));}
+        assertEquals(1,new LocalFeatureRepository(reopened).templates(false).length());
+    }
     private static final class MemoryStore implements LocalRepository.Store {
         String persisted;
         boolean failNextWrite;

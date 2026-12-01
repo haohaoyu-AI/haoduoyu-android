@@ -894,7 +894,7 @@ public final class NativeWorkbenchActivityTest {
         saveButton(activity).performClick();
         WorkbenchList list = field(activity, "list", WorkbenchList.class);
         await("Todo not shown", () -> recordAdapter(list).getCount() == 1 && field(activity, "save", Button.class).isEnabled());
-        recordAdapter(list).getView(0, null, list).performLongClick();
+        recordAdapter(list).getView(0, null, list).performClick();
         AlertDialog actions = ShadowAlertDialog.getLatestAlertDialog();
         int deleteIndex = actions.getListView().getAdapter().getCount() - 1;
         actions.getListView().performItemClick(null, deleteIndex, deleteIndex);
@@ -904,7 +904,7 @@ public final class NativeWorkbenchActivityTest {
         undo.performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(4,TimeUnit.SECONDS);
         assertFalse(deleted(sourceRows(runtime.repository.snapshot(),"todo").get(0)));
-        recordAdapter(list).getView(0,null,list).performLongClick();
+        recordAdapter(list).getView(0,null,list).performClick();
         actions=ShadowAlertDialog.getLatestAlertDialog();
         actions.getListView().performItemClick(null,deleteIndex,deleteIndex);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
@@ -1994,7 +1994,7 @@ public final class NativeWorkbenchActivityTest {
         android.widget.FrameLayout itemBox=(android.widget.FrameLayout)list.findViewHolderForAdapterPosition(1).itemView;
         assertTrue(itemBox.getChildAt(0).performLongClick());
         measureWorkbench(activity,360,800);captureView(activity,workbenchRoot(activity),mode+"-multiselect");
-        invoke(activity,"handleBack");measureWorkbench(activity,360,800);
+        activity.onBackPressed();measureWorkbench(activity,360,800);
         android.widget.FrameLayout widgetHost=new android.widget.FrameLayout(activity);
         View widget=TodayWidget.views(activity,runtime.repository.snapshot(),beijingToday()).apply(activity,widgetHost);
         widgetHost.setBackgroundColor(activity.getColor(R.color.color_background));widgetHost.addView(widget,new android.widget.FrameLayout.LayoutParams(-1,-2));

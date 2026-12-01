@@ -786,9 +786,11 @@ public final class LocalRepository {
         return transitionFutureTodo(key, beijingToday().toString(), true);
     }
 
-    private String transitionFutureTodo(String key, String date, boolean completeToday) throws Exception {
+    private String transitionFutureTodo(String key, String date, boolean completeToday) throws Exception { return transitionFutureTodo(key,date,completeToday,null); }
+    private String transitionFutureTodo(String key, String date, boolean completeToday,String draftSlot) throws Exception {
         final String[] targetKey = new String[1];
         change(candidate -> {
+            if(draftSlot!=null)candidate.getJSONObject("drafts").remove(draftSlot);
             try {
                 if (date == null || !date.matches("(?!0000)\\d{4}-\\d{2}-\\d{2}")
                         || !java.time.LocalDate.parse(date).toString().equals(date)) throw new IllegalArgumentException();
@@ -896,6 +898,12 @@ public final class LocalRepository {
 
     public synchronized void applySuggestion(JSONObject proposal, JSONObject shown, String day, boolean future,
             String account,String scope,String slot) throws Exception {
+        applySuggestion(proposal,shown,day,future,account,scope,slot,null);
+    }
+    public synchronized void applyNoteSuggestion(JSONObject p,String day,String account,String scope,String receipt) throws Exception {
+        applySuggestion(p,null,day,false,account,scope,null,receipt);
+    }
+    private void applySuggestion(JSONObject proposal,JSONObject shown,String day,boolean future,String account,String scope,String slot,String receipt) throws Exception {
         if(!account.equals(state.optString("account_id"))||!scope.equals(state.optString("scope_id")))
             throw new IllegalStateException("工作台已切换，请重新读取候选");
         java.time.LocalDate.parse(day);
@@ -905,8 +913,8 @@ public final class LocalRepository {
                     ||!shown.getString("source_id").equals(proposal.getString("id")))throw new IllegalStateException("待办已变化，请重新分析");
             boolean dated="todo".equals(shown.getString("source"));
             if(!dated&&!"unscheduled_todo".equals(shown.getString("source")))throw new IllegalArgumentException("候选类型不正确");
-            if(!dated && "complete".equals(action)){completeFutureTodoToday(key);return;}
-            if(!dated && "reschedule".equals(action) && !proposal.isNull("date")){moveFutureTodo(key,proposal.getString("date"));return;}
+            if(!dated && "complete".equals(action)){transitionFutureTodo(key,beijingToday().toString(),true,slot);return;}
+            if(!dated && "reschedule".equals(action) && !proposal.isNull("date")){transitionFutureTodo(key,proposal.getString("date"),false,slot);return;}
             change(candidate->{
                 if("complete".equals(action))setCompleteIn(candidate,key,true,"todo");
                 else if("delete".equals(action))removeIn(candidate,key);
@@ -920,9 +928,11 @@ public final class LocalRepository {
                     String repeat=detail.optString("recurrence","");
                     queueFutureSchedule(candidate,key,period,FutureTodoTimes.fits(period,repeat)?repeat:"");
                 }else throw new IllegalArgumentException("未知指令");
+                if(slot!=null)candidate.getJSONObject("drafts").remove(slot);
             });return;
         }
         change(candidate->{
+            if(receipt!=null){if(candidate.getJSONObject("ui").has(receipt))throw new IllegalStateException("这条建议已转为待办");candidate.getJSONObject("ui").put(receipt,"1");}
             String text=proposal.getString("text").trim();if(text.isEmpty()||text.length()>500)throw new IllegalArgumentException("待办正文无效");
             String when=proposal.optString("when","none");
             boolean template="daily".equals(proposal.optString("kind"));

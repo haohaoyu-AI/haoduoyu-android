@@ -16,7 +16,8 @@ final class WebsiteAssist {
         if(scope.isEmpty()){failure.accept("请先从网页版读取一次，确认当前工作台。");return;}
         JSONObject[] result=new JSONObject[1];
         runtime.runOwnedNetworkTask(api->{
-            if(!ApiClient.isPublicBusiness(api.me())||!scope.equals(WorkbenchScope.readId(api)))throw new IllegalStateException("网站工作台与手机当前范围不一致");
+            JSONObject me=api.me();
+            if(!(ApiClient.isPublicBusiness(me)||account.equals(me.optString("id"))&&!account.isEmpty())||!scope.equals(WorkbenchScope.readId(api)))throw new IllegalStateException("网站工作台与手机当前范围不一致");
             result[0]=request.execute(api);
         },()->{
             if(activity.isFinishing()||activity.isDestroyed())return;

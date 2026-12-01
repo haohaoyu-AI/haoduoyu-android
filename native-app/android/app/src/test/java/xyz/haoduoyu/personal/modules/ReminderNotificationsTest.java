@@ -198,6 +198,9 @@ public final class ReminderNotificationsTest {
 
     @Test public void notificationIsPrivateGenericAndAlwaysOpensBeijingToday() {
         Notification notification = ReminderNotifications.createNotification(context);
+        assertEquals(2,notification.actions.length);assertEquals("完成",notification.actions[0].title);
+        assertTrue(notification.actions[1].title.toString().contains("15"));assertNotNull(notification.publicVersion);
+        assertEquals("解锁后查看",notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT));
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility);
         assertEquals("好多鱼 · 今日提醒", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
         assertEquals("打开应用查看今天的工作提醒。", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString());

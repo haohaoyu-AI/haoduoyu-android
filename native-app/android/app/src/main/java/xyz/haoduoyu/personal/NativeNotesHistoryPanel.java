@@ -174,6 +174,11 @@ final class NativeNotesHistoryPanel extends LinearLayout {
         calendar.setVisibility(timeline ? GONE : VISIBLE);
         if (!timeline) drawCalendar();
         records.removeAllViews();
+        if(runtime!=null&&!filter.isEmpty()){
+            String selectedLabel=filter;
+            if("大小便记录".equals(filter))records.addView(button("身体周小结",()->new HistoryAssist(activity,runtime).body()),spaced());
+            records.addView(button("给历史碎碎念补「"+selectedLabel+"」标签",()->new HistoryAssist(activity,runtime).backfill(selectedLabel)),spaced());
+        }
         List<JSONObject> visible = new ArrayList<>();
         for (int i = 0; i < days.length(); i++) {
             JSONObject group = days.optJSONObject(i);

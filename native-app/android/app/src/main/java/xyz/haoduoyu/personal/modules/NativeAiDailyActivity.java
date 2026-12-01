@@ -253,7 +253,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
             }
             @Override public void failed(Exception failure,boolean cached){
                 if(!current(target,day))return;pending=null;body.removeAllViews();boolean denied=failure instanceof ApiClient.ApiException&&(((ApiClient.ApiException)failure).status==401||((ApiClient.ApiException)failure).status==403);
-                if(denied)clearOffline();setStatus("在线导入未完成；本机资料未替换 · "+(denied?"登录或访问权限需要核对":message(failure)));
+                if(denied)clearOffline();else if(reminderDay!=null||reportCollection!=null){ready=true;paintPanel();} addWebsiteRead(kind);setStatus("在线导入未完成；本机资料未替换 · "+(denied?"登录或访问权限需要核对":message(failure)));
                 long delay=failure instanceof ApiClient.ApiException?((ApiClient.ApiException)failure).retryAfterMillis:0;if(delay>0)retryAt=SystemClock.elapsedRealtime()+Math.min(delay,86400000L);updateImportButtons();
             }
         });updateImportButtons();

@@ -210,17 +210,18 @@ public final class LegacyEntryCompatibilityTest {
         assertEquals(R.xml.shortcuts,main.metaData.getInt("android.app.shortcuts"));
         assertFalse(pm.getActivityInfo(new android.content.ComponentName(web.get(),LegacyRecoveryActivity.class),0).exported);
         try (android.content.res.XmlResourceParser xml=web.get().getResources().getXml(R.xml.shortcuts)) {
-            int event; boolean found=false;
+            int event; boolean found=false,todo=false,note=false;
             while ((event=xml.next())!=org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
                 if (event==org.xmlpull.v1.XmlPullParser.START_TAG && "intent".equals(xml.getName())) {
                     String ns="http://schemas.android.com/apk/res/android";
-                    assertEquals("android.intent.action.VIEW",xml.getAttributeValue(ns,"action"));
                     assertEquals(BuildConfig.APPLICATION_ID,xml.getAttributeValue(ns,"targetPackage"));
-                    assertEquals(LegacyRecoveryActivity.class.getName(),xml.getAttributeValue(ns,"targetClass"));
-                    found=true;
+                    String action=xml.getAttributeValue(ns,"action"),target=xml.getAttributeValue(ns,"targetClass");
+                    if("android.intent.action.VIEW".equals(action)){assertEquals(LegacyRecoveryActivity.class.getName(),target);found=true;}
+                    else {assertEquals(NativeWorkbenchActivity.class.getName(),target);
+                        if(TodayWidget.QUICK_TODO.equals(action))todo=true;else if(TodayWidget.QUICK_NOTE.equals(action))note=true;else fail("Unexpected shortcut action");}
                 }
             }
-            assertTrue("Legacy launcher shortcut intent is configured",found);
+            assertTrue("Both capture shortcuts and legacy recovery must target this variant",found && todo && note);
         }
     }
     private static View find(View view, String text, boolean prefix) {

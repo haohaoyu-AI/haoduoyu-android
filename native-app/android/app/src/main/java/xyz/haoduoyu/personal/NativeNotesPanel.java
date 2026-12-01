@@ -626,6 +626,7 @@ final class NativeNotesPanel extends ScrollView {
         boolean known = info.optBoolean("known") && !info.optBoolean("stale");
         boolean inPool = IdeaPool.tagged(info);
         PopupMenu menu = new PopupMenu(activity, anchor);
+        menu.getMenu().add(0, 9, 3,"碎碎念建议").setOnMenuItemClickListener(item->{new HistoryAssist(activity,runtime).noteSuggestions(note);return true;});
         menu.getMenu().add(0, 1, 0, !known ? "核对想法池标签" : inPool ? "移出想法池" : "放进想法池");
         menu.getMenu().add(0, 2, 1, "转成待办").setEnabled(known);
         menu.setOnMenuItemClickListener(action -> {
