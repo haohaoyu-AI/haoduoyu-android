@@ -1,0 +1,32 @@
+name: Android CI
+on:
+  pull_request:
+  push:
+    branches: [main, codex/app-v5-parity-ux]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug-signed preview and run JVM tests
+        working-directory: native-app/android
+        run: gradle --console=plain :app:assembleCloudPreview :app:testCloudPreviewUnitTest
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: unit-test-reports
+          path: native-app/android/app/build/reports/tests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-preview
+          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
+          if-no-files-found: error

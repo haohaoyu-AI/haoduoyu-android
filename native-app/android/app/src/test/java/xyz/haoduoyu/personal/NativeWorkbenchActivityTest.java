@@ -2321,7 +2321,7 @@ public final class NativeWorkbenchActivityTest {
         return field(activity, "runtime", OfflineRuntime.class);
     }
     /** Host JVM uptime remains separate from Android's controllable test clock. */
-    private static long hostMillis() { return java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime(); }
+    private static long hostMillis() { return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()); }
     private static String startupDiagnostics(NativeWorkbenchActivity activity) {
         StringBuilder details = new StringBuilder("[native-startup] failure diagnostics\n");
         try {
