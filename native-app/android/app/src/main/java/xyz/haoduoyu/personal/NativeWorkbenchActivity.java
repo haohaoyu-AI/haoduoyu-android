@@ -90,14 +90,20 @@ public final class NativeWorkbenchActivity extends Activity {
         if (runtime == null) { error("正在读取本机记录"); return; }
         try {
             if (quickCapture == null || !quickCapture.dialog.isShowing()) {
+                final String composerSlot=slot;
                 quickCapture = new QuickCaptureSheet(this,runtime,voiceInput,
                         saved == null ? notesTab() : saved.getBoolean("quick_note"),
-                        saved == null ? date : saved.getString("quick_day"),composeCategory(),futurePanel(),slot,
-                        "todo".equals(tab)?composer.getText().toString():"",!record,value->{setComposer(value);latestDrafts.put(slot,value);},saved);
+                        saved == null ? date : saved.getString("quick_day"),saved==null?composeCategory():saved.getString("quick_category",composeCategory()),
+                        saved==null?futurePanel():saved.getBoolean("quick_future",futurePanel()),composerSlot,
+                        "todo".equals(tab)?composer.getText().toString():"",!record,value->{
+                            latestDrafts.put(composerSlot,value);
+                            if(composerSlot.equals(slot))setComposer(value);
+                        },saved);
                 QuickCaptureSheet opened=quickCapture;
                 opened.dialog.setOnDismissListener(ignored->{
+                    if(opened.submitted)latestDrafts.remove(opened.slot);
                     if(opened.submitted && opened.slot.equals(slot)){
-                        latestDrafts.remove(slot);setComposer("");
+                        setComposer("");
                         if(slot.contains(":copy-") || slot.contains(":launch-"))restoreComposer();
                     }
                 });
@@ -258,6 +264,7 @@ public final class NativeWorkbenchActivity extends Activity {
 
     private void buildLayout(Bundle saved) {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackground(WorkbenchTheme.backdrop(this));
+        root.setFocusableInTouchMode(true);root.requestFocus();
         setContentView(root);
         NativeWindowInsets.install(this,root,(bars,keyboard,visible) -> {
             root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard));
@@ -346,7 +353,7 @@ public final class NativeWorkbenchActivity extends Activity {
 
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(32),0,dp(32),dp(20));
         empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));completedToggle=button("");completedToggle.setTextSize(14);completedToggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        completedToggle.setOnClickListener(v->{completedExpanded=!completedExpanded;render();});
+        completedToggle.setOnClickListener(v->{completedExpanded=!completedExpanded;if(displayedState!=null)renderState(displayedState);});
         completedToggle.setPadding(dp(24),0,dp(16),0);footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
         empty.setCompoundDrawables(null,WorkbenchTheme.icon(this,"todo",MUTED),null,null);empty.setCompoundDrawablePadding(dp(12));
         adapter=new RecordAdapter();list.bind(pageHeader,footer,completedToggle,adapter,this::swipeTodo);pageSurface.addView(list,new FrameLayout.LayoutParams(-1,-1));
@@ -365,9 +372,13 @@ public final class NativeWorkbenchActivity extends Activity {
         captureButton.setOnLongClickListener(v->{openQuickCapture(true,null);return true;});
         applyCompact(false);
         list.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener(){
-            @Override public void onScrolled(androidx.recyclerview.widget.RecyclerView v,int dx,int dy){if(dy!=0)applyCompact(v.canScrollVertically(-1));}
+            @Override public void onScrolled(androidx.recyclerview.widget.RecyclerView v,int dx,int dy){if(!notesTab() && v.isShown() && v.getHeight()>0){
+                    int first=list.layout.findFirstVisibleItemPosition();
+                    View top=list.layout.findViewByPosition(0);
+                    applyCompact(first>0 || first==0 && top!=null && top.getTop()<-dp(16));
+                }}
         });
-        nativeNotes.setOnScrollChangeListener((View v,int x,int y,int oldX,int oldY)->applyCompact(y>dp(24)));
+        nativeNotes.setOnScrollChangeListener((View v,int x,int y,int oldX,int oldY)->{if(notesTab() && v.isShown())applyCompact(y>dp(24));});
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void afterTextChanged(Editable e){}public void onTextChanged(CharSequence s,int start,int before,int count){if(displayedState!=null)renderState(displayedState);}});
         tabs=new LinearLayout(this);tabs.setPadding(dp(4),dp(4),dp(4),dp(4));
         tabs.setBackgroundColor(getColor(R.color.color_surface));

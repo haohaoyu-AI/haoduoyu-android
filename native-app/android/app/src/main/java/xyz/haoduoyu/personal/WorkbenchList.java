@@ -98,15 +98,18 @@ final class WorkbenchList extends RecyclerView {
             private Action armed = Action.NONE;
             private final java.util.Map<String,Action> releases = new java.util.HashMap<>();
             private ViewHolder dragging;
+            private String draggingKey;
             @Override public float getSwipeThreshold(ViewHolder holder) {return .25f;}
             @Override public float getSwipeEscapeVelocity(float defaultValue) {return Float.MAX_VALUE;}
             @Override public void onSelectedChanged(ViewHolder holder,int action) {
                 if (dragging!=null && holder!=dragging) {
                     JSONObject item=record(dragging);
-                    if(item!=null)releases.put(item.optString("entity_id"),cancelled?Action.NONE:gesture(travel,getWidth()));
+                    if(item!=null && item.optString("entity_id").equals(draggingKey))releases.put(draggingKey,cancelled?Action.NONE:gesture(travel,getWidth()));
                 }
                 armed=Action.NONE;
                 dragging=action==ItemTouchHelper.ACTION_STATE_SWIPE?holder:null;
+                JSONObject selected=dragging==null?null:record(dragging);
+                draggingKey=selected==null?null:selected.optString("entity_id");
                 super.onSelectedChanged(holder,action);
             }
             @Override public void clearView(RecyclerView view,ViewHolder holder) {

@@ -66,12 +66,6 @@ final class WorkbenchChrome {
         BottomSheetDialog dialog=new BottomSheetDialog(a);
         ScrollView scroller=new ScrollView(a);scroller.addView(content);
         dialog.setContentView(scroller); dialog.setTitle(title);
-        android.widget.FrameLayout sheet=dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if(sheet!=null){
-            GradientDrawable face=WorkbenchTheme.surface(a,WorkbenchTheme.SURFACE,24,false);
-            float radius=dp(a,24);face.setCornerRadii(new float[]{radius,radius,radius,radius,0,0,0,0});
-            sheet.setBackground(face);
-        }
         dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
         return dialog;
     }

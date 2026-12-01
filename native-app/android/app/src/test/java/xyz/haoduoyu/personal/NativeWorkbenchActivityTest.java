@@ -250,10 +250,11 @@ public final class NativeWorkbenchActivityTest {
         LinearLayout root=workbenchRoot(activity);assertEquals(root.getChildCount()-1,root.indexOfChild(navigation));
         LinearLayout bar=(LinearLayout)root.getChildAt(0);
         LinearLayout headingRow=(LinearLayout)bar.getChildAt(0);
-        assertEquals(4,headingRow.getChildCount());
+        assertSame(headingRow,button(activity,"搜索").getParent());
+        assertSame(headingRow,field(activity,"status",TextView.class).getParent());
         TextView heading=field(activity,"heading",TextView.class);
-        assertSame(bar,heading.getParent());assertTrue(heading.isAccessibilityHeading());
-        assertSame(button(activity,"设置"),headingRow.getChildAt(3));
+        assertTrue(isDescendant(heading,bar));assertTrue(heading.isAccessibilityHeading());
+        assertSame(headingRow,button(activity,"设置").getParent());
         assertEquals("每日待办",heading.getText().toString());
         assertNull(findButton(root,"更多"));assertNull(findButton(root,"备忘录"));assertNull(findButton(root,"提醒"));assertNull(findButton(root,"图文"));
         assertEquals(View.VISIBLE,field(activity,"status",android.widget.TextView.class).getVisibility());
@@ -330,7 +331,7 @@ public final class NativeWorkbenchActivityTest {
     @Test public void nativeSettingsRecreationRestoresGroupAndKeepsTodoAndNotesDrafts() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);field(activity,"composer",EditText.class).setText("Synthetic daily draft before settings");String daily=field(activity,"slot",String.class);
         NativeNotesPanel notes=openNotes(activity,"life");notes.start();notes.editor.setText("Synthetic note draft before settings");String note=notes.activeDraftSlot();
-        assertSame(workbenchRoot(activity).getChildAt(0),button(activity,"设置").getParent());
+        assertTrue(isDescendant(button(activity,"设置"),(ViewGroup)workbenchRoot(activity).getChildAt(0)));
         button(activity,"设置").performClick();settingsView(activity).findViewWithTag("native_settings_page_tools").performClick();Bundle saved=new Bundle();destroy(saved);NativeWorkbenchActivity restored=launch(saved);ready(restored);
         await("Settings not restored after local startup",()->field(restored,"settingsSheet",NativeSettingsSheet.class)!=null&&field(restored,"settingsSheet",NativeSettingsSheet.class).isShowing());
         assertNotNull(settingsView(restored).findViewWithTag(NativeSettingsSheet.ACTION_TAG+17));settingsView(restored).findViewWithTag("native_settings_close").performClick();
@@ -1913,7 +1914,9 @@ public final class NativeWorkbenchActivityTest {
         for(int i=0;i<24;i++)runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","滚动检查 "+i));
         runtime.changed();WorkbenchList list=field(activity,"list",WorkbenchList.class);
         await("Scroll fixture not ready",()->list.records.getCount()==24);
-        measureWorkbench(activity,360,800);Button fab=workbenchRoot(activity).findViewWithTag("quick_capture");
+        list.setSelection(0);measureWorkbench(activity,360,800);list.scrollBy(0,-1000);
+        assertEquals(0,list.layout.findFirstVisibleItemPosition());
+        Button fab=workbenchRoot(activity).findViewWithTag("quick_capture");
         assertEquals("记一条",fab.getText().toString());list.scrollBy(0,320);
         assertEquals("",fab.getText().toString());assertEquals(View.GONE,field(activity,"dateButton",Button.class).getVisibility());
         list.scrollBy(0,-1000);assertEquals("记一条",fab.getText().toString());

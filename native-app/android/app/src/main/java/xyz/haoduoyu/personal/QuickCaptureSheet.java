@@ -82,7 +82,7 @@ final class QuickCaptureSheet {
         for (int i=0; i<names.length(); i++) {
             com.google.android.material.chip.Chip choice = new com.google.android.material.chip.Chip(activity);
             choice.setCheckable(true);choice.setEnsureMinTouchTargetSize(true);
-            choice.setCheckedIconVisible(true);choice.setTextColor(activity.getColor(R.color.color_text));
+            choice.setCheckedIconVisible(true);choice.setCheckedIconTint(android.content.res.ColorStateList.valueOf(activity.getColor(R.color.color_primary)));choice.setTextColor(activity.getColor(R.color.color_text));
             choice.setChipBackgroundColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{activity.getColor(R.color.color_primary_muted),activity.getColor(R.color.color_background)}));
             String name = names.getString(i);
             choice.setText(name);
@@ -132,6 +132,7 @@ final class QuickCaptureSheet {
     void saveState(Bundle out) {
         if (!dialog.isShowing()) return;
         out.putString("quick_day",day);out.putString("quick_slot",slot);
+        out.putString("quick_category",category);out.putBoolean("quick_future",future);
         out.putBoolean("quick_note",note.isChecked());
         out.putInt("quick_selection_start", editor.getSelectionStart());
         out.putInt("quick_selection_end", editor.getSelectionEnd());
