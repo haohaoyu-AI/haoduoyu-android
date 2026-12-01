@@ -248,13 +248,13 @@ public final class NativeWorkbenchActivityTest {
         assertEquals(5,navigation.getChildCount());
         for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals("todo".equals(pages[i]),item.isSelected());}
         LinearLayout root=workbenchRoot(activity);assertEquals(root.getChildCount()-1,root.indexOfChild(navigation));
-        LinearLayout headingRow=(LinearLayout)root.getChildAt(0);
+        LinearLayout bar=(LinearLayout)root.getChildAt(0);
+        LinearLayout headingRow=(LinearLayout)bar.getChildAt(0);
         assertEquals(4,headingRow.getChildCount());
-        assertSame(field(activity,"heading",TextView.class),headingRow.getChildAt(0));
-        assertTrue(headingRow.getChildAt(0).isAccessibilityHeading());
+        TextView heading=field(activity,"heading",TextView.class);
+        assertSame(bar,heading.getParent());assertTrue(heading.isAccessibilityHeading());
         assertSame(button(activity,"设置"),headingRow.getChildAt(3));
-        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT,headingRow.getChildAt(0).getLayoutParams().height);
-        assertEquals("每日待办",((TextView)headingRow.getChildAt(0)).getText().toString());
+        assertEquals("每日待办",heading.getText().toString());
         assertNull(findButton(root,"更多"));assertNull(findButton(root,"备忘录"));assertNull(findButton(root,"提醒"));assertNull(findButton(root,"图文"));
         assertEquals(View.VISIBLE,field(activity,"status",android.widget.TextView.class).getVisibility());
         assertEquals("",field(activity,"status",TextView.class).getText().toString());assertNotNull(field(activity,"status",TextView.class).getContentDescription());
@@ -626,6 +626,7 @@ public final class NativeWorkbenchActivityTest {
             assertTrue(findAction(recordAdapter(records).getView(other,null,records),"标记完成").isEnabled());
             assertFalse("The repository must not change before the local write runs",runtime.repository.snapshot().getJSONObject("entities").getJSONObject(keys[0]).getJSONObject("local").optBoolean("completed"));
         }finally{release.countDown();blocked.get(5,TimeUnit.SECONDS);}
+        expandCompleted(activity);
         await("Completion write, pending guard or rendered row did not settle",()->runtime.repository.snapshot().getJSONObject("entities").getJSONObject(keys[0]).getJSONObject("local").optBoolean("completed")
                 &&field(activity,"pendingRecordWrites",java.util.Set.class).isEmpty()
                 &&recordAction(records,"标记未完成：First synthetic task")!=null);
@@ -1893,6 +1894,30 @@ public final class NativeWorkbenchActivityTest {
         }
     }
 
+    @Test public void noteGhostPreservesHistoricalDateAndCategoryOnSave() throws Exception {
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
+        NativeNotesPanel notes=openNotes(activity,"work");dateAction(activity,"前一天").performClick();
+        String historical=field(activity,"date",String.class);
+        notes.add.performClick();QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
+        assertTrue(sheet.note.isChecked());sheet.editor.setText("合成历史工作记录");
+        findButton(sheet.dialog.getWindow().getDecorView(),"保存").performClick();
+        await("Historical capture not saved",()->!sheet.dialog.isShowing());
+        JSONObject row=sourceRows(runtime.repository.snapshot(),"note_entry").get(0);
+        assertEquals("work",row.getString("category"));assertEquals(historical,row.getString("date"));
+        assertEquals("合成历史工作记录",row.getString("text"));assertTrue(attemptedMethods.isEmpty());
+    }
+    @Test public void scrollChangesLargeToolbarAndFabTogether() throws Exception {
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
+        for(int i=0;i<24;i++)runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","滚动检查 "+i));
+        runtime.changed();WorkbenchList list=field(activity,"list",WorkbenchList.class);
+        await("Scroll fixture not ready",()->list.records.getCount()==24);
+        measureWorkbench(activity,360,800);Button fab=workbenchRoot(activity).findViewWithTag("quick_capture");
+        assertEquals("记一条",fab.getText().toString());list.scrollBy(0,320);
+        assertEquals("",fab.getText().toString());assertEquals(View.GONE,field(activity,"dateButton",Button.class).getVisibility());
+        list.scrollBy(0,-1000);assertEquals("记一条",fab.getText().toString());
+        assertEquals(View.VISIBLE,field(activity,"dateButton",Button.class).getVisibility());
+    }
+
     @Test public void swipeThresholdsReserveShortLeftForPostponeAndLongLeftForDelete() {
         assertEquals(WorkbenchList.Action.NONE,WorkbenchList.gesture(-89,360));
         assertEquals(WorkbenchList.Action.COMPLETE,WorkbenchList.gesture(90,360));
@@ -1923,6 +1948,7 @@ public final class NativeWorkbenchActivityTest {
         String key=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","整理今天的采访提纲"));
         runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","核对周报数据"));
         runtime.repository.create("note_entry","life",beijingToday(),new JSONObject().put("text","傍晚散步时，记下了一个新的选题。"));
+        new xyz.haoduoyu.personal.offline.LocalFeatureRepository(runtime.repository).createLabel("采访");
         String completed=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","归档采访录音"));
         runtime.repository.setComplete(completed,true);
         runtime.changed();
@@ -1955,6 +1981,7 @@ public final class NativeWorkbenchActivityTest {
         QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
         assertTrue(sheet.dialog.isShowing());
         sheet.note.setChecked(true);
+        for(int i=0;i<sheet.labels.getChildCount();i++){android.widget.CheckBox tag=(android.widget.CheckBox)sheet.labels.getChildAt(i);if("采访".contentEquals(tag.getText()))tag.setChecked(true);}
         sheet.editor.setText("读完访谈后，先整理三个问题");
         captureView(activity,sheet.dialog.getWindow().getDecorView(),mode+"-capture");
         findButton(sheet.dialog.getWindow().getDecorView(),"保存").performClick();
@@ -1974,7 +2001,11 @@ public final class NativeWorkbenchActivityTest {
         AlertDialog conflicts=ShadowAlertDialog.getLatestAlertDialog();
         conflicts.getListView().performItemClick(null,0,0);
         android.app.Dialog compare=field(activity,"conflictSheet",android.app.Dialog.class);
-        compare.getWindow().getDecorView().findViewWithTag("phone").performClick();
+        View comparison=compare.getWindow().getDecorView();
+        Button confirm=findButton(comparison,"确认选择");assertFalse(confirm.isEnabled());
+        comparison.findViewWithTag("web").performClick();assertTrue(confirm.isEnabled());
+        comparison.findViewWithTag("phone").performClick();assertFalse(comparison.findViewWithTag("web").isSelected());
+        assertEquals("conflict",runtime.repository.snapshot().getJSONArray("operations").getJSONObject(0).getString("status"));
         assertTrue(viewText(compare.getWindow().getDecorView()).contains("补上采访时间与地点"));
         captureView(activity,compare.getWindow().getDecorView(),mode+"-conflict");
     }

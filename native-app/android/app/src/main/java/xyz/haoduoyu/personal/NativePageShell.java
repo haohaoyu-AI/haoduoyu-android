@@ -43,9 +43,7 @@ public final class NativePageShell {
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setMinHeight(dp(48));
         headingRow.addView(heading,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-        settingsButton=button("");settingsButton.setContentDescription("设置");settingsButton.setPadding(dp(11),dp(11),dp(11),dp(11));
-        settingsButton.setBackground(WorkbenchTheme.surface(activity,0x9effffff,22,true));
-        settingsButton.setCompoundDrawables(null,icon("settings",WorkbenchTheme.MUTED,20),null,null);
+        settingsButton=button("");WorkbenchChrome.iconButton(settingsButton,"settings","设置",WorkbenchTheme.MUTED);
         settingsButton.setOnClickListener(v->callbacks.onSettings(settingsButton));
         headingRow.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         root.addView(headingRow,new LinearLayout.LayoutParams(-1,-2));
@@ -56,7 +54,6 @@ public final class NativePageShell {
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         navigation=new LinearLayout(activity);navigation.setPadding(dp(4),dp(4),dp(4),dp(4));
         navigation.setBackgroundColor(activity.getColor(R.color.color_surface));
-        WorkbenchChrome.iconButton(settingsButton,"settings","设置",WorkbenchTheme.MUTED);
         scroll.setOnScrollChangeListener((View v,int x,int y,int oldX,int oldY)->{
             heading.setTextSize(y>dp(24)?18:22);headingRow.setPadding(dp(24),y>dp(24)?0:dp(16),dp(16),dp(8));
         });

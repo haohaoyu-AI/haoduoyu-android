@@ -143,6 +143,7 @@ final class QuickCaptureSheet {
     private void submit() {
         String value=editor.getText().toString();
         boolean isNote=note.isChecked();
+        if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65536){editor.setError("内容超过 64 KiB，请拆分保存");return;}
         if (busy || value.trim().isEmpty()) { editor.setError("请先输入内容"); return; }
         JSONArray tags=new JSONArray();
         for (int i=0;isNote && i<labels.getChildCount();i++) {

@@ -72,7 +72,9 @@ public final class NativeWorkbenchActivity extends Activity {
     private OfflineRuntime runtime;
     private TextView status, heading, empty, count, todoHelp;
     private LinearLayout tabs, noteTabs, todoPanels, composeBar, noteActions, noteComposerControls;
-    private LinearLayout pageHeader, pageControls, quickChips;
+    private LinearLayout pageHeader, pageControls, quickChips, headingRow;
+    private com.google.android.material.appbar.AppBarLayout appBar;
+    private View headingSpace;
     private DailyPanelFrame pageSurface;
     private Button captureButton, completedToggle;
     private boolean compact,searching,completedExpanded,canChangeDate;
@@ -261,11 +263,16 @@ public final class NativeWorkbenchActivity extends Activity {
             root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard));
             if(tabs!=null)tabs.setVisibility(visible?View.GONE:View.VISIBLE);
         });
-        LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);headingRow.setPadding(dp(16),dp(8),dp(16),dp(8));
+        appBar=new com.google.android.material.appbar.AppBarLayout(this);
+        appBar.setBackgroundColor(getColor(R.color.color_background));appBar.setStateListAnimator(null);appBar.setElevation(0);
+        root.addView(appBar,new LinearLayout.LayoutParams(-1,-2));
+        headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);headingRow.setPadding(dp(24),0,dp(8),0);
+        appBar.addView(headingRow,new LinearLayout.LayoutParams(-1,-2));
         heading=text("每日待办",22,INK);heading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,getResources().getDimension(R.dimen.type_heading));heading.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));heading.setIncludeFontPadding(false);
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setMinHeight(dp(48));
-        headingRow.addView(heading,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        headingSpace=new View(this);headingRow.addView(headingSpace,new LinearLayout.LayoutParams(0,1,1));
+        heading.setPadding(dp(24),0,dp(16),0);heading.setGravity(Gravity.CENTER_VERTICAL);appBar.addView(heading,new LinearLayout.LayoutParams(-1,-2));
         Button searchAction=button(""); WorkbenchChrome.iconButton(searchAction,"search","搜索",MUTED);
         searchAction.setOnClickListener(v->{searching=!searching;if(!searching)search.setText("");search.setVisibility(searching?View.VISIBLE:View.GONE);if(searching){search.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);}});
         headingRow.addView(searchAction,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -273,7 +280,6 @@ public final class NativeWorkbenchActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);headingRow.addView(status,new LinearLayout.LayoutParams(dp(48),dp(48)));
         settingsButton=button("");WorkbenchChrome.iconButton(settingsButton,"settings","设置",MUTED);
         settingsButton.setOnClickListener(v->showMenu(settingsButton));headingRow.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        root.addView(headingRow);
         if(getIntent()!=null&&getIntent().getBooleanExtra("legacyRecoveryPending",false)){
             TextView recovery=text("旧版恢复内容已保留 · 查看旧版资料",13,ACCENT);recovery.setPadding(dp(16),dp(6),dp(16),dp(6));recovery.setMinHeight(dp(48));
             recovery.setOnClickListener(v->showLegacyData());root.addView(recovery);
@@ -306,9 +312,9 @@ public final class NativeWorkbenchActivity extends Activity {
         dateToolbar.setGravity(Gravity.CENTER_VERTICAL);
         dateButton=button(date);dateButton.setTextSize(14);dateButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);dateButton.setPadding(0,0,0,0);
         dateButton.setTypeface(null,Typeface.NORMAL);dateButton.setSingleLine(true);dateButton.setBackgroundColor(Color.TRANSPARENT);dateButton.setOnClickListener(v -> { if (futurePanel()) refreshFutureDetails(true); else chooseDate(); });
-        dateButton.setTextColor(getColor(R.color.color_text_secondary));
+        dateButton.setTextColor(getColor(R.color.color_text_secondary));dateButton.setMinHeight(dp(48));
         dateButton.setPadding(dp(24),0,dp(16),0);dateButton.setCompoundDrawablePadding(dp(8));
-        root.addView(dateButton,root.indexOfChild(headingRow)+1,new LinearLayout.LayoutParams(-2,-2));
+        appBar.addView(dateButton,new LinearLayout.LayoutParams(-2,-2));
         memoGroupButton=button("全部分组");memoGroupButton.setTextSize(13);memoGroupButton.setMaxLines(1);memoGroupButton.setEllipsize(TextUtils.TruncateAt.END);
         memoGroupButton.setVisibility(View.GONE);memoGroupButton.setOnClickListener(v->chooseMemoGroup());dateToolbar.addView(memoGroupButton,new LinearLayout.LayoutParams(dp(132),dp(48)));
         pageControls.addView(dateToolbar,new LinearLayout.LayoutParams(-1,-2));dateToolbar.setVisibility(View.GONE);
@@ -676,6 +682,13 @@ public final class NativeWorkbenchActivity extends Activity {
     }
 
     private void applyCompact(boolean value) {
+        if(compact==value && captureButton.getMinHeight()==dp(56))return;
+        if(value!=compact){
+            ((ViewGroup)heading.getParent()).removeView(heading);headingSpace.setVisibility(value?View.GONE:View.VISIBLE);
+            if(value)headingRow.addView(heading,0,new LinearLayout.LayoutParams(0,-2,1));
+            else appBar.addView(heading,1,new LinearLayout.LayoutParams(-1,-2));
+            heading.setPadding(value?0:dp(24),0,dp(8),0);
+        }
         compact=value;heading.setTextSize(value?18:22);
         dateButton.setVisibility(value||"memo".equals(tab)?View.GONE:View.VISIBLE);
         captureButton.setText(value?"":"记一条");WorkbenchChrome.primary(captureButton);
@@ -796,7 +809,7 @@ public final class NativeWorkbenchActivity extends Activity {
             Button item = (Button) tabs.getChildAt(i); boolean active = tab.equals(item.getTag())||"notes".equals(item.getTag())&&notesTab(); item.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(item.getContext(),active ? ACCENT : MUTED)); item.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);item.setSelected(active);item.setBackgroundColor(Color.TRANSPARENT);item.setCompoundDrawables(null,WorkbenchChrome.navIcon(this,NativeModuleCatalog.iconName(String.valueOf(item.getTag())),active),null,null);
         }
         String dateLabel=LocalDate.parse(date).format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E",java.util.Locale.CHINA));
-        dateButton.setText(dateLabel+"  ⌄");dateButton.setContentDescription("选择日期，"+dateLabel);
+        dateButton.setText(dateLabel);dateButton.setCompoundDrawables(null,null,WorkbenchTheme.icon(this,"down",MUTED),null);dateButton.setContentDescription("选择日期，"+dateLabel);
         dateButton.setVisibility(compact||"memo".equals(tab)?View.GONE:View.VISIBLE);
         if(notesTab()){
             nativeNotes.query=search.getText().toString().trim();
@@ -893,13 +906,15 @@ public final class NativeWorkbenchActivity extends Activity {
         if(notesTab()&&!selectedNoteLabel.isEmpty()&&query.isEmpty())empty.setText("当前日期与分类下暂无已核实的匹配记录"+(unknownLabels==0?"":"\n仍有标签待核实，可从标签筛选中刷新"));
         if("todo".equals(tab)&&!futurePanel()&&hideCompleted&&hiddenCompleted>0&&visible.isEmpty())empty.setText("已完成的待办已隐藏\n可在设置 → 待办切换中切回划线显示");
         if(daily) {
+            if(!hideCompleted)count.setText("待处理  "+(visible.size()-completed));
             if(!hideCompleted && completed>0) {
                 completedToggle.setText((completedExpanded?"⌃  ":"⌄  ")+"已完成 ("+completed+")");
                 if(!completedExpanded)visible.removeIf(row->!row.optString("entity_id").equals(animateCompletedKey)&&row.optBoolean("completed",row.optInt("completed")==1));
                 else visible.sort(Comparator.comparing(row->row.optBoolean("completed",row.optInt("completed")==1)));
             }
             completedToggle.setVisibility(!hideCompleted&&completed>0?View.VISIBLE:View.GONE);
-            if(query.isEmpty()&&hiddenCompleted==0)empty.setText(completed==0?"今天还没有待办 · 点 + 添加":"");
+            if(visible.isEmpty()&&completed+hiddenCompleted==0)count.setVisibility(View.GONE);
+            if(query.isEmpty()&&hiddenCompleted==0)empty.setText(completed==0?(today().equals(date)?"今天":"这一天")+"还没有待办 · 点 + 添加":"");
         } else completedToggle.setVisibility(View.GONE);
         empty.setVisibility(visible.isEmpty()&&!empty.getText().toString().isEmpty()?View.VISIBLE:View.GONE);
         adapter.submit(visible,state);
@@ -987,10 +1002,14 @@ public final class NativeWorkbenchActivity extends Activity {
             repeatNudges.addView(reminder,new LinearLayout.LayoutParams(-1,-2));
         }
         for (FutureTodoTimes.Group group : nudges) {
+            LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
             Button reminder = button(group.text + " · " + group.span() + "还差 " + group.open.size() + " 次");
             reminder.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             reminder.setOnClickListener(view -> countRepeat(group, day));
-            repeatNudges.addView(reminder, new LinearLayout.LayoutParams(-1, -2));
+            line.addView(reminder,new LinearLayout.LayoutParams(0,-2,1));
+            Button plus=button("+1");plus.setContentDescription("完成一次："+group.text);
+            plus.setBackground(WorkbenchChrome.capsule(this));plus.setOnClickListener(v->countRepeat(group,day));
+            line.addView(plus,new LinearLayout.LayoutParams(dp(56),dp(48)));repeatNudges.addView(line);
         }
     }
 
@@ -1097,7 +1116,7 @@ public final class NativeWorkbenchActivity extends Activity {
         holder.title.setVisibility("memo_note".equals(source)?View.VISIBLE:View.GONE);holder.title.setText(row.optString("title"));
         TextView valueView=holder.value;valueView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,getResources().getDimension(R.dimen.type_body));valueView.setMaxLines(dailyRow?Integer.MAX_VALUE:5);valueView.setIncludeFontPadding(!dailyRow);valueView.setLineSpacing(dp(dailyRow?7:3),1);valueView.setText(value);valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),INK));valueView.setPaintFlags(valueView.getPaintFlags()&~Paint.STRIKE_THRU_TEXT_FLAG);
         holder.actions.setVisibility(dailyRow?View.GONE:View.VISIBLE);
-        if(group!=null){holder.circle.setText("+1");holder.circle.setTextSize(14);holder.circle.setBackground(WorkbenchTheme.surface(this,WorkbenchTheme.SURFACE,20,true));}
+        if(group!=null){holder.circle.setText("+1");holder.circle.setTextSize(14);holder.circle.setBackground(WorkbenchChrome.capsule(this));}
         if (group == null && ("todo".equals(source)||future) && row.optBoolean("completed",row.optInt("completed")==1)) { valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),MUTED)); valueView.setPaintFlags(valueView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG); }
         if (!key.equals(animateCompletedKey)){valueView.animate().cancel();holder.circle.animate().cancel();valueView.setAlpha(1f);holder.circle.setScaleX(1f);holder.circle.setScaleY(1f);}
         if (key.equals(animateCompletedKey)) {
@@ -1123,6 +1142,19 @@ public final class NativeWorkbenchActivity extends Activity {
         holder.detail.setVisibility(dailyRow&&!entry.optBoolean("local_only_retained")&&entry.optString("transition_source").isEmpty()?View.GONE:View.VISIBLE);holder.detail.setText(detail);holder.actions.setContentDescription("记录操作："+value);holder.actions.setOnClickListener(v -> { if (group != null) repeatActions(group); else rowActions(row); });
         holder.labels.setVisibility("note_entry".equals(source)||"legacy_daily_note".equals(source)?View.VISIBLE:View.GONE);
         if("note_entry".equals(source)||"legacy_daily_note".equals(source)){JSONObject info=labelsFor(key);JSONArray values=info.optJSONArray("labels");SpannableStringBuilder chips=new SpannableStringBuilder();if(!info.optBoolean("known"))chips.append("标签待核实");else if(values==null||values.length()==0)chips.append("无标签");else{for(int i=0;i<Math.min(3,values.length());i++){if(i>0)chips.append("  ");int start=chips.length();chips.append(" ").append(values.optString(i)).append(" ");chips.setSpan(new BackgroundColorSpan(WorkbenchTheme.ACCENT_MUTED),start,chips.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}if(values.length()>3)chips.append(" +").append(String.valueOf(values.length()-3));}if(info.optBoolean("stale"))chips.append(" · 待刷新");holder.labels.setText(chips);holder.labels.setContentDescription(info.optBoolean("known")?"标签："+labelText(values):"标签待核实，未清除原关联");}
+        card.setAccessibilityDelegate(dailyRow?new View.AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
+                super.onInitializeAccessibilityNodeInfo(host,info);
+                if(!row.optBoolean("completed",row.optInt("completed")==1)) info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(R.id.todo_complete,"完成"));
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(R.id.todo_postpone,"推迟一天"));
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(R.id.todo_delete,"移到回收站"));
+            }
+            @Override public boolean performAccessibilityAction(View host,int action,Bundle args){
+                if(action==R.id.todo_complete){swipeTodo(row,WorkbenchList.Action.COMPLETE);return true;}
+                if(action==R.id.todo_postpone || action==R.id.todo_delete){stageTodoAction(row,action==R.id.todo_postpone);return true;}
+                return super.performAccessibilityAction(host,action,args);
+            }
+        }:null);
         card.setOnClickListener(v -> { if (group != null) repeatActions(group); else if ("todo".equals(source)||future) rowActions(row); else if ("work_reminder".equals(source) || "article".equals(source)) showReadOnly(row); else editRecord(row); });
         card.setOnLongClickListener(v -> { if (group != null) repeatActions(group); else rowActions(row); return true; });return card;
     }
@@ -1974,7 +2006,7 @@ public final class NativeWorkbenchActivity extends Activity {
     @Override protected void onPause(){if(voiceInput!=null)voiceInput.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.pause();if(nativeNotes!=null)nativeNotes.pause();resumed=false;exportPreparationGeneration++;persistPosition();if(runtime!=null)runtime.unlisten(refresh);super.onPause();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(saving||editorSaving||todoRemarkEditor!=null&&todoRemarkEditor.isSaving()){error("正在保存当前内容，请完成后再从历史日历定位");return;}persistPosition();setIntent(intent);navigationRequested=false;readNoteNavigation(intent);if(navigationRequested&&runtime!=null){if(activeEditor!=null)activeEditor.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dismiss();restoreComposer();search.setText("");render();runtime.requestSync();list.setSelection(0);openRequestedNativeSettings();}}
     @Override protected void onSaveInstanceState(Bundle out){if(quickCapture!=null)quickCapture.saveState(out);if(settingsSheet!=null)settingsSheet.saveState(out);if(todoRemarkEditor!=null)todoRemarkEditor.saveState(out);out.putString("draft_export_token",pendingDraftExport);out.putString("backup_export_token",pendingBackupExport);if(composer!=null){out.putString("tab",tab);out.putString("date",date);out.putString("todo_panel",todoPanel);out.putString("note_label_filter",selectedNoteLabel);out.putString("note_compose_category",noteComposeCategory);out.putString("requested_note_source_id",requestedNoteSourceId);if(!saving&&!notesTab())out.putString("draft",composer.getText().toString());if(nativeNotes!=null)nativeNotes.saveState(out);out.putString("draft_slot",slot);out.putString("query",search.getText().toString());if(activeEditor!=null&&activeEditor.isShowing()&&!editorSaving)out.putString("editor_key",editingKey);out.putInt("scroll",list.getFirstVisiblePosition());}super.onSaveInstanceState(out);}
-    @Override protected void onDestroy(){if(quickCapture!=null)quickCapture.dialog.dismiss();if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){
+    @Override protected void onDestroy(){if(quickCapture!=null)quickCapture.dialog.dismiss();if(dateSheet!=null)dateSheet.dismiss();if(statusSheet!=null)statusSheet.dismiss();if(conflictSheet!=null)conflictSheet.dismiss();if(settingsSheet!=null)settingsSheet.dismiss();if(todoRemarkEditor!=null)todoRemarkEditor.dispose();if(nativeNotes!=null)nativeNotes.dispose();alive=false;exportPreparationGeneration++;if(isFinishing()){
         xyz.haoduoyu.personal.offline.NativeBackupExportFile.discard(backupExportDirectory(),pendingBackupExport);pendingBackupExport="";
     }if(websiteReadDialog!=null)websiteReadDialog.dismiss();if(activeEditor!=null)activeEditor.dismiss();main.removeCallbacksAndMessages(null);startupAndLogin.shutdownNow();if(runtime!=null)runtime.unlisten(refresh);if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);super.onDestroy();}
 }

@@ -1,0 +1,5 @@
+<resources>
+    <item name="todo_complete" type="id"/>
+    <item name="todo_postpone" type="id"/>
+    <item name="todo_delete" type="id"/>
+</resources>

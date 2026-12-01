@@ -43,6 +43,9 @@ final class WorkbenchChrome {
         layers.setLayerGravity(0,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         return layers;
     }
+    static Drawable capsule(Context context) {
+        return new android.graphics.drawable.InsetDrawable(WorkbenchTheme.surface(context,WorkbenchTheme.SURFACE,20,true),0,dp(context,8),0,dp(context,8));
+    }
     static void primary(Button b) {
         Context c=b.getContext(); WorkbenchTheme.button(b);
         b.setTextColor(c.getColor(R.color.color_on_primary));
@@ -63,6 +66,12 @@ final class WorkbenchChrome {
         BottomSheetDialog dialog=new BottomSheetDialog(a);
         ScrollView scroller=new ScrollView(a);scroller.addView(content);
         dialog.setContentView(scroller); dialog.setTitle(title);
+        android.widget.FrameLayout sheet=dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if(sheet!=null){
+            GradientDrawable face=WorkbenchTheme.surface(a,WorkbenchTheme.SURFACE,24,false);
+            float radius=dp(a,24);face.setCornerRadii(new float[]{radius,radius,radius,radius,0,0,0,0});
+            sheet.setBackground(face);
+        }
         dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
         return dialog;
     }
