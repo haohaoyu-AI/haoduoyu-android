@@ -2,6 +2,8 @@
 
 这是 haoduoyu.xyz 工作台的原生 Android 客户端。用户在手机上记待办和碎碎念、整理想法、查看日报与内容复盘。日常记录先存本机，再按授权和网站同步。交接用中文，先写主人可以怎么用，再写验证结果和待核事项。
 
+本文件是仓库协作规矩的唯一维护入口。CLAUDE.md 和 GEMINI.md 指向这里。Antigravity 和 Cursor 都识别根目录 AGENTS.md。[Antigravity 官方规则说明](https://antigravity.google/docs/rules/) · [Cursor 官方规则说明](https://cursor.com/docs/rules)
+
 ## 开工前
 
 - 用 Orca 分配的 Git worktree。先看 `git status -sb`、远端工作分支和当前 PR，确认同一页面有没有其他人正在改。
@@ -28,9 +30,10 @@
 ## 分支、签名和数据
 
 - 从最新工作分支拉 `codex/<主题>` 或 `claude/<主题>`。PR 的 base 填上一层工作分支；这次体验版是 `codex/app-v5-parity-ux` → `codex/native-web-parity-1130`。不直接推 main。合并、打发布标签及发布只由主人决定。
+- 提交信息用 `类型: 简述`，类型从 `feat`、`fix`、`docs`、`ci`、`refactor`、`test`、`chore` 中选，例如 `ci: 校验体验 APK 的签名与版本`。PR 按仓库模板填写。
 - 签名证书、keystore、口令、令牌一律不进 Git 或 Actions 日志。体验包使用 Actions 构建机的调试签名，无需提交签名文件。
 - 客户端会连接正式网站。测试只用合成数据和模拟接口，禁止拿生产数据测试或向生产写入。保留本机草稿、待同步记录和冲突双方内容。未核准的写入契约先按只读处理。
 
 ## 每个阶段结束
 
-在 `gdrive:Obsidian知识库/AI共享记忆/更新日志/` **新建** 阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者用自己的署名。写明日期、依据、实际改动、PR、CI、可下载的附件以及待真机确认的事项。已获准发布的体验包以对应的 GitHub Release 为固定下载入口。
+在 `gdrive:Obsidian知识库/AI共享记忆/更新日志/` **新建** 阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者用自己的署名。普通阶段记录署名、日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只写版本号、Release 链接和 APK 的 SHA-256。安装包以 GitHub Release 附件为准，不向共享记忆上传 APK 或 MSI。
