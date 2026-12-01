@@ -62,11 +62,21 @@ public abstract class NativeReadActivity extends Activity {
         setContentView(root);
         xyz.haoduoyu.personal.NativeWindowInsets.install(this,root,(bars,keyboard,visible) ->
                 root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard)));
-        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),0,dp(8),0);
-        Button back=button("返回");back.setContentDescription("返回原生工作台");back.setOnClickListener(v->finish());top.addView(back,new LinearLayout.LayoutParams(dp(64),dp(52)));
-        TextView heading=text(title,21,INK);heading.setTypeface(null,Typeface.BOLD);top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));heading.setGravity(Gravity.CENTER_VERTICAL);
-        refresh=button("刷新");refresh.setOnClickListener(v->{if(android.os.SystemClock.elapsedRealtime()>=retryAt)reload();});top.addView(refresh,new LinearLayout.LayoutParams(dp(72),dp(52)));root.addView(top);
-        state=text("正在读取…",13,MUTED);state.setPadding(dp(16),0,dp(16),dp(8));state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(state);
+        LinearLayout top=new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(16),0,dp(8),0);
+        Button back=button("返回");back.setContentDescription("返回原生工作台");
+        back.setOnClickListener(v->finish());top.addView(back,new LinearLayout.LayoutParams(-2,-2));
+        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        refresh=button("刷新");
+        refresh.setOnClickListener(v->{if(android.os.SystemClock.elapsedRealtime()>=retryAt)reload();});
+        top.addView(refresh,new LinearLayout.LayoutParams(-2,-2));root.addView(top);
+        TextView heading=text(title,22,INK);heading.setTypeface(null,Typeface.BOLD);
+        heading.setGravity(Gravity.CENTER_VERTICAL);heading.setMinimumHeight(dp(48));
+        heading.setPadding(dp(24),0,dp(16),0);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+        root.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        state=text("正在读取…",14,MUTED);state.setPadding(dp(24),0,dp(16),dp(8));
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(state);
         offlineCopy=button("查看上次离线副本");offlineCopy.setVisibility(View.GONE);root.addView(offlineCopy);
         localControls=new LinearLayout(this);localControls.setOrientation(LinearLayout.VERTICAL);localControls.setPadding(dp(12),0,dp(12),0);root.addView(localControls);
         FrameLayout body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));

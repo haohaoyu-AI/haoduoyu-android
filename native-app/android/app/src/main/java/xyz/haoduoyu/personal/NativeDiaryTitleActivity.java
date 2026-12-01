@@ -64,13 +64,14 @@ public final class NativeDiaryTitleActivity extends Activity {
         scroll.setBackground(WorkbenchTheme.backdrop(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        int pad = WorkbenchTheme.dp(this, 18);
+        int pad = WorkbenchTheme.dp(this, 16);
         body.setPadding(pad, pad, pad, pad);
         scroll.addView(body);
         Button back = button(body, "返回碎碎念");
         back.setOnClickListener(v -> finish());
         TextView heading = new TextView(this);
-        heading.setText("日记小标题"); heading.setTextSize(26); heading.setTextColor(WorkbenchTheme.color(heading.getContext(),WorkbenchTheme.INK));
+        heading.setText("日记小标题"); heading.setTextSize(22);heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);heading.setMinimumHeight(WorkbenchTheme.dp(this,48));heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true); heading.setTextColor(WorkbenchTheme.color(heading.getContext(),WorkbenchTheme.INK));
         body.addView(heading);
         TextView day = new TextView(this);
         day.setText(date); day.setTextColor(WorkbenchTheme.color(day.getContext(),WorkbenchTheme.MUTED)); body.addView(day);
