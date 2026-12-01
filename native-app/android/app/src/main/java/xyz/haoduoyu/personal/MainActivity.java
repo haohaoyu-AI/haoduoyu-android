@@ -59,11 +59,14 @@ public final class MainActivity extends Activity {
     public static final String EXPLICIT_WEB_EXTRA = "xyz.haoduoyu.personal.explicit_web_workspace";
     private int nextFileRequest = 1000;
     private int activeFileRequest;
-    private static final int PAPER = Color.rgb(247, 239, 231);
+    private static final int PAPER = Color.rgb(238, 231, 226);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<WebView> popups = new ArrayList<>();
     private final ExecutorService fileChecks = Executors.newSingleThreadExecutor();
-    private String backScript;
+    private String backScript, feelScript;
+    private android.webkit.WebMessagePort feedbackPort;
+    private PermissionRequest microphone;
+    private boolean askingMicrophone, wasStopped;
     private WebView web;
     private FrameLayout webFrame;
     private LinearLayout errorPanel;
@@ -90,12 +93,12 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
-        if (routeToNativeUnlessExplicitWeb()) return;
         if (savedState != null && savedState.containsKey("legacyRecoveryPending"))
             getIntent().putExtra("legacyRecoveryPending", savedState.getBoolean("legacyRecoveryPending"));
         recoveryPromptShown = savedState != null && savedState.getBoolean("recoveryPromptShown", false);
         buildLayout();
-        backScript = readBackScript();
+        backScript = readScript("android-back.js");
+        feelScript = readScript("shell-feel.js");
         createWebView();
         legacy = LegacyRecoveryRuntime.get(this);
         refreshLegacy();
@@ -113,17 +116,6 @@ public final class MainActivity extends Activity {
             web.loadUrl(UrlPolicy.HOME);
         }
         handler.post(this::showPendingRecoveryIfNeeded);
-    }
-
-    private boolean routeToNativeUnlessExplicitWeb() {
-        if (getIntent() != null && getIntent().getBooleanExtra(EXPLICIT_WEB_EXTRA, false)) return false;
-        Intent target = new Intent(this, NativeWorkbenchActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if (getIntent() != null && getIntent().getBooleanExtra("legacyRecoveryPending", false))
-            target.putExtra("legacyRecoveryPending", true);
-        startActivity(target);
-        finish();
-        return true;
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -197,7 +189,10 @@ public final class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setBuiltInZoomControls(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setTextZoom(Math.round(100 * getResources().getConfiguration().fontScale));
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         // IndexedDB/Service Workers use the same persistent first-party WebView profile, not a second native store.
@@ -265,7 +260,6 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
-        if (routeToNativeUnlessExplicitWeb()) return;
         refreshLegacy();
         if (intent.getBooleanExtra("legacyRecoveryPending", false)) {
             recoveryPromptShown = false; handler.post(this::showPendingRecoveryIfNeeded);
@@ -305,7 +299,7 @@ public final class MainActivity extends Activity {
     private void showError(String message) {
         if (isFinishing() || isDestroyed()) return;
         errorText.setText(message + "\n\n可检查网络后手动重试；本应用需要联网。");
-        continueButton.setVisibility(web == null ? View.GONE : View.VISIBLE);
+        continueButton.setVisibility(web == null || failed ? View.GONE : View.VISIBLE);
         errorPanel.setVisibility(View.VISIBLE);
         progress.setVisibility(View.GONE);
     }
@@ -325,6 +319,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             cancelFileChooser();
+            closeDocument();
             documentGeneration++;
             backGeneration++;
             backPending = false;
@@ -345,6 +340,7 @@ public final class MainActivity extends Activity {
             if (web != view || !UrlPolicy.isTrustedWebsite(url)) return;
             CookieManager.getInstance().flush();
             if (failed) return; // WebView can call onPageFinished even after a network/TLS failure.
+            connectDocument(view);
             final int ticket = ++loadGeneration;
             progress.setVisibility(View.GONE);
             errorPanel.setVisibility(View.GONE);
@@ -386,6 +382,7 @@ public final class MainActivity extends Activity {
             ++loadGeneration;
             ++backGeneration;
             backPending = false;
+            closeDocument();
             webFrame.removeView(view);
             view.destroy();
             if (web == view) web = null;
@@ -400,7 +397,25 @@ public final class MainActivity extends Activity {
             if (web == view && !failed) progress.setProgress(value);
         }
 
-        @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+        @Override public void onPermissionRequest(PermissionRequest request) {
+            String[] resources = request.getResources();
+            if (askingMicrophone || !foreground || !trustedMicrophone(request) || resources.length != 1
+                    || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                request.deny();
+                return;
+            }
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                return;
+            }
+            microphone = request;
+            askingMicrophone = true;
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 501);
+        }
+        @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (request == microphone) microphone = null;
+        }
         @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
             callback.invoke(origin, false, false);
         }
@@ -524,9 +539,50 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private String readBackScript() {
+    private boolean trustedMicrophone(PermissionRequest request) {
+        return web != null && !failed && UrlPolicy.isTrustedWebsite(web.getUrl())
+                && UrlPolicy.isTrustedWebsite(request.getOrigin().toString());
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code != 501) return;
+        askingMicrophone = false;
+        PermissionRequest pending = microphone;
+        microphone = null;
+        if (pending == null) return;
+        if (!isFinishing() && trustedMicrophone(pending) && results.length == 1
+                && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            pending.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        else pending.deny();
+    }
+
+    private void closeDocument() {
+        if (microphone != null) { microphone.deny(); microphone = null; }
+        if (feedbackPort != null) { feedbackPort.close(); feedbackPort = null; }
+    }
+
+    private void connectDocument(WebView view) {
+        final int generation = documentGeneration;
+        view.evaluateJavascript(feelScript, ready -> {
+            if (!"true".equals(ready) || generation != documentGeneration || view != web || failed) return;
+            if (feedbackPort != null) feedbackPort.close();
+            android.webkit.WebMessagePort[] ports = view.createWebMessageChannel();
+            feedbackPort = ports[0];
+            feedbackPort.setWebMessageCallback(new android.webkit.WebMessagePort.WebMessageCallback() {
+                @Override public void onMessage(android.webkit.WebMessagePort port, android.webkit.WebMessage msg) {
+                    if (port == feedbackPort && foreground && "tap".equals(msg.getData()))
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                }
+            });
+            view.postWebMessage(new android.webkit.WebMessage("shell-feedback", new android.webkit.WebMessagePort[]{ports[1]}),
+                    Uri.parse("https://haoduoyu.xyz"));
+        });
+    }
+
+    private String readScript(String name) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("android-back.js"), StandardCharsets.UTF_8))) {
+                getAssets().open(name), StandardCharsets.UTF_8))) {
             StringBuilder script = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) script.append(line).append('\n');
@@ -557,12 +613,12 @@ public final class MainActivity extends Activity {
     private void handleBack() {
         if (hideKeyboard()) { lastBack = 0; return; }
         if (backPending) return;
-        if (errorPanel.getVisibility() == View.VISIBLE && web != null) {
+        if (!failed && errorPanel.getVisibility() == View.VISIBLE && web != null) {
             errorPanel.setVisibility(View.GONE);
             lastBack = 0;
             return;
         }
-        if (web == null || !UrlPolicy.isTrustedWebsite(web.getUrl())) { backOrMinimize(); return; }
+        if (failed || web == null || !UrlPolicy.isTrustedWebsite(web.getUrl())) { backOrMinimize(); return; }
         final WebView current = web;
         backPending = true;
         final int ticket = ++backGeneration;
@@ -584,8 +640,8 @@ public final class MainActivity extends Activity {
             recoveryPromptShown = false; showPendingRecoveryIfNeeded(); return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (now - lastBack < 2200) { moveTaskToBack(true); lastBack = 0; }
-        else { lastBack = now; showMessage("再次返回收起好多鱼"); }
+        if (lastBack != 0 && now - lastBack < 2200) { finish(); lastBack = 0; }
+        else { lastBack = now; showMessage("再按一次返回退出好多鱼"); }
     }
 
     @SuppressWarnings("deprecation")
@@ -611,16 +667,23 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        super.onStop();
+        wasStopped = true;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (web == null) return;
         foreground = true;
         if (web != null) web.onResume();
         if (legacy != null) { legacy.listen(legacyListener); legacy.request(); refreshLegacy(); }
+        if (wasStopped) { wasStopped = false; emitNative("window.hdyRefreshPage?.()"); }
         if (observedNetwork) emitNative(NativeBridgeScripts.online());
     }
 
     @Override protected void onDestroy() {
+        closeDocument();
         handler.removeCallbacksAndMessages(null);
         if (legacy != null) legacy.unlisten(legacyListener);
         if (connectivity != null && networkCallback != null) {
