@@ -19,7 +19,9 @@ final class QuickCaptureSheet {
     final EditText editor;
     final com.google.android.material.button.MaterialButton note;
     final LinearLayout labels;
-    private final String day, slot, scope, account, category;
+    private final String day, scope, account, category;
+    final String slot;
+    boolean submitted;
     private final boolean future;
     private final Activity activity;
     private final OfflineRuntime runtime;
@@ -28,7 +30,7 @@ final class QuickCaptureSheet {
     private boolean busy;
 
     QuickCaptureSheet(Activity activity, OfflineRuntime runtime, NativeVoiceInput voice, boolean notes,
-                      String day, String category, boolean future, String legacySlot, String legacyText, boolean keyboard, Bundle restored) throws Exception {
+                      String day, String category, boolean future, String legacySlot, String legacyText, boolean keyboard, java.util.function.Consumer<String> mirror, Bundle restored) throws Exception {
         this.activity = activity;
         this.runtime = runtime;
         this.voice = voice;
@@ -50,6 +52,8 @@ final class QuickCaptureSheet {
         panel.addView(types);
         editor = new EditText(activity);
         editor.setHint("记下此刻的事");
+        editor.setTextColor(activity.getColor(R.color.color_text));
+        editor.setHintTextColor(activity.getColor(R.color.color_text_secondary));editor.setTextSize(16);
         editor.setMinLines(3);
         editor.setText(slot.equals(legacySlot) ? legacyText : runtime.repository.draft(slot));
         int end = editor.length();
@@ -78,6 +82,8 @@ final class QuickCaptureSheet {
         for (int i=0; i<names.length(); i++) {
             com.google.android.material.chip.Chip choice = new com.google.android.material.chip.Chip(activity);
             choice.setCheckable(true);choice.setEnsureMinTouchTargetSize(true);
+            choice.setCheckedIconVisible(true);choice.setTextColor(activity.getColor(R.color.color_text));
+            choice.setChipBackgroundColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{activity.getColor(R.color.color_primary_muted),activity.getColor(R.color.color_background)}));
             String name = names.getString(i);
             choice.setText(name);
             choice.setMinimumHeight(WorkbenchTheme.dp(activity,48));
@@ -98,6 +104,7 @@ final class QuickCaptureSheet {
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence text,int start,int count,int after) {}
             public void onTextChanged(CharSequence text,int start,int before,int count) {
+                if(slot.equals(legacySlot))mirror.accept(text.toString());
                 runtime.queueDraft(slot,text.toString(),()->activity.runOnUiThread(()->editor.setError("草稿未保存，请保留原文")));
             }
             public void afterTextChanged(Editable value) {}
@@ -107,6 +114,11 @@ final class QuickCaptureSheet {
     private com.google.android.material.button.MaterialButton type(com.google.android.material.button.MaterialButtonToggleGroup group,String label) {
         com.google.android.material.button.MaterialButton b=new com.google.android.material.button.MaterialButton(activity,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
         b.setId(View.generateViewId());b.setCheckable(true);b.setText(label);b.setAllCaps(false);b.setTextSize(16);
+        b.setTextColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
+                new int[]{activity.getColor(R.color.color_primary),activity.getColor(R.color.color_text_secondary)}));
+        b.setBackgroundTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
+                new int[]{activity.getColor(R.color.color_primary_muted),activity.getColor(R.color.color_surface)}));
+        b.setStrokeColor(android.content.res.ColorStateList.valueOf(activity.getColor(R.color.color_outline)));
         b.setMinWidth(0);b.setMinimumHeight(WorkbenchTheme.dp(activity,48));
         group.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
     }
@@ -156,7 +168,7 @@ final class QuickCaptureSheet {
                 }
                 runtime.changed();
                 runtime.requestSync();
-                activity.runOnUiThread(dialog::dismiss);
+                activity.runOnUiThread(()->{submitted=true;dialog.dismiss();});
             } catch(Exception failed) {
                 activity.runOnUiThread(()->{
                     busy=false;

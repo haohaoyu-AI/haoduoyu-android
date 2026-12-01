@@ -73,7 +73,7 @@ final class NativeNotesPanel extends ScrollView {
     private final Button editorLabels;
     private String selectedView = "today";
     final TextView pageStatus, empty;
-    final Button previous, dateControl, next, todayControl, add, collapse;
+    final Button add, collapse;
     final NoteEditText editor;
     private final TextView editorTime, editorStatus, editorMessage;
     private final LinearLayout confirmation, resolution;
@@ -149,11 +149,6 @@ final class NativeNotesPanel extends ScrollView {
         labelRows = column();
         labelsPane.addView(labelRows);
         content.addView(labelsPane, new LinearLayout.LayoutParams(-1, -2));
-        WrapRow toolbar = new WrapRow(activity, 6);
-        previous = button("‹", false); previous.setTextSize(22); previous.setContentDescription("前一天"); previous.setOnClickListener(v -> navigateDate(LocalDate.parse(date).minusDays(1).toString())); toolbar.addView(previous, new ViewGroup.LayoutParams(dp(48), dp(48)));
-        dateControl = button(date, false); dateControl.setTextSize(16); dateControl.setContentDescription("选择碎碎念日期"); dateControl.setBackground(WorkbenchTheme.input(activity, 0xbdffffff)); dateControl.setOnClickListener(v -> chooseDate()); toolbar.addView(dateControl, new ViewGroup.LayoutParams(Math.round(dp(154)*Math.min(1.65f,getResources().getConfiguration().fontScale)), -2));
-        next = button("›", false); next.setTextSize(22); next.setContentDescription("后一天"); next.setOnClickListener(v -> navigateDate(LocalDate.parse(date).plusDays(1).toString())); toolbar.addView(next, new ViewGroup.LayoutParams(dp(48), dp(48)));
-        todayControl = button("今天", true); todayControl.setOnClickListener(v -> navigateDate(today())); toolbar.addView(todayControl, new ViewGroup.LayoutParams(dp(48), dp(48)));
         pageStatus = label("", 12, WorkbenchTheme.MUTED); pageStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); pageStatus.setVisibility(GONE); LinearLayout.LayoutParams statusLayout=new LinearLayout.LayoutParams(-1,-2);statusLayout.topMargin=dp(12);todayPane.addView(pageStatus,statusLayout);
         retained = column(); retained.setVisibility(GONE); todayPane.addView(retained);
         LinearLayout addToolbar = new LinearLayout(activity); addToolbar.setGravity(Gravity.CENTER_VERTICAL); add = button("写下一点想说的话…", false);
@@ -268,8 +263,7 @@ final class NativeNotesPanel extends ScrollView {
             choice.setSelected(selected);
             choice.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(choice.getContext(),selected ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
             choice.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-            choice.setBackground(selected ? WorkbenchTheme.surface(activity, 0xe0ffffff, 12, true)
-                    : new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            choice.setBackground(WorkbenchChrome.tab(activity,selected));
         }
     }
 
@@ -302,7 +296,6 @@ final class NativeNotesPanel extends ScrollView {
             recover(restoredOwner);
             if (active == null && !category.equals(restoredOwner)) recover(category);
         }
-        dateControl.setText(date); next.setEnabled(date.compareTo(today()) < 0); next.setAlpha(next.isEnabled() ? 1 : .45f);
         if(active!=null&&!active.dirty&&!active.saving&&!active.legacy&&row(active.key)!=null){active.text=row(active.key).optString("text");active.selectionStart=Math.min(active.selectionStart,active.text.length());active.selectionEnd=Math.min(active.selectionEnd,active.text.length());}
         bindEditor(); paintCards(); paintRetained();
         ideas.bind(ready, state);
@@ -718,9 +711,6 @@ final class NativeNotesPanel extends ScrollView {
         schedule();
     }
 
-    private void chooseDate() {
-        LocalDate day = LocalDate.parse(date); DatePickerDialog picker = new DatePickerDialog(activity, (v, y, m, d) -> navigateDate(LocalDate.of(y, m + 1, d).toString()), day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth()); picker.getDatePicker().setMaxDate(LocalDate.now(BEIJING).plusDays(1).atStartOfDay(BEIJING).toInstant().toEpochMilli() - 1); picker.show();
-    }
     boolean canSwipeDay(){return "today".equals(selectedView)&&active==null;}
     void navigateDate(String value) { if (value.compareTo(today()) <= 0) host.navigate(category, value); }
     void persist() { if (active == null || runtime == null) return; active.selectionStart = Math.max(0, editor.getSelectionStart()); active.selectionEnd = Math.max(0, editor.getSelectionEnd()); if (active.dirty && !active.legacy && !active.unknownCreate && (!active.saving||active.revision!=active.savingRevision)) queueDraft(active); }
@@ -902,29 +892,4 @@ final class NativeNotesPanel extends ScrollView {
         }; }
     }
 
-    /** The old CSS flex-wrap row: only the final 今天 wraps on a 320 dp viewport. */
-    private static final class WrapRow extends ViewGroup {
-        private final int gap;
-        WrapRow(Context context, int gapDp) { super(context); gap = Math.round(gapDp * getResources().getDisplayMetrics().density); }
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = MeasureSpec.getSize(widthSpec), x = 0, y = 0, rowHeight = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
-                LayoutParams params = child.getLayoutParams();
-                int childWidth = params.width < 0 ? width : Math.min(width,params.width);
-                child.measure(MeasureSpec.makeMeasureSpec(childWidth,MeasureSpec.EXACTLY),
-                        getChildMeasureSpec(heightSpec,0,params.height));
-                if (x > 0 && x + child.getMeasuredWidth() > width) {
-                    y += rowHeight + gap;
-                    x = 0;
-                    rowHeight = 0;
-                }
-                x += child.getMeasuredWidth() + gap;
-                rowHeight = Math.max(rowHeight,child.getMeasuredHeight());
-            }
-            setMeasuredDimension(width,resolveSize(y + rowHeight,heightSpec));
-        }
-        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) { int width = right - left, x = 0, y = 0, rowHeight = 0; for (int i = 0; i < getChildCount(); i++) { View child = getChildAt(i); if (child.getVisibility() == GONE) continue; if (x > 0 && x + child.getMeasuredWidth() > width) { y += rowHeight + gap; x = 0; rowHeight = 0; } child.layout(x, y, x + child.getMeasuredWidth(), y + child.getMeasuredHeight()); x += child.getMeasuredWidth() + gap; rowHeight = Math.max(rowHeight, child.getMeasuredHeight()); } }
-    }
 }

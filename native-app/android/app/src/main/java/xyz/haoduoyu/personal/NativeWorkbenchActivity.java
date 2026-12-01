@@ -80,7 +80,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private com.google.android.material.bottomsheet.BottomSheetDialog conflictSheet,dateSheet,statusSheet;
     private NativeNotesPanel nativeNotes;
     private NativeTodoRemarkEditor todoRemarkEditor;
-    private Button settingsButton, previousDay, nextDay, todoVoice;
+    private Button settingsButton;
     private NativeVoiceInput voiceInput;
     private QuickCaptureSheet quickCapture;
     private boolean startQuickVoiceWhenGranted;
@@ -91,11 +91,12 @@ public final class NativeWorkbenchActivity extends Activity {
                 quickCapture = new QuickCaptureSheet(this,runtime,voiceInput,
                         saved == null ? notesTab() : saved.getBoolean("quick_note"),
                         saved == null ? date : saved.getString("quick_day"),composeCategory(),futurePanel(),slot,
-                        "todo".equals(tab)?composer.getText().toString():"",!record,saved);
-                String openedSlot=slot;
-                quickCapture.dialog.setOnDismissListener(ignored->{
-                    if(runtime!=null && openedSlot.equals(slot) && "todo".equals(tab)){
-                        latestDrafts.remove(openedSlot); restoreComposer();
+                        "todo".equals(tab)?composer.getText().toString():"",!record,value->{setComposer(value);latestDrafts.put(slot,value);},saved);
+                QuickCaptureSheet opened=quickCapture;
+                opened.dialog.setOnDismissListener(ignored->{
+                    if(opened.submitted && opened.slot.equals(slot)){
+                        latestDrafts.remove(slot);setComposer("");
+                        if(slot.contains(":copy-") || slot.contains(":launch-"))restoreComposer();
                     }
                 });
                 quickCapture.dialog.show();
@@ -187,11 +188,11 @@ public final class NativeWorkbenchActivity extends Activity {
         try { LocalDate.parse(date); } catch (Exception badDate) { date = today(); }
         if (!NativeModuleCatalog.isCoreTab(tab)) tab = "todo";
         buildLayout(saved);
-        if(saved!=null)search.setText(saved.getString("query",""));
+        if(saved!=null){searching=!saved.getString("query","").isEmpty();search.setText(saved.getString("query",""));}
         save.setEnabled(false); dateButton.setEnabled(false);
         for(int i=0;i<tabs.getChildCount();i++)tabs.getChildAt(i).setEnabled(false);
         for(int i=0;i<todoPanels.getChildCount();i++)todoPanels.getChildAt(i).setEnabled(false);
-        status.setText("正在读取本机资料，可以先输入…");
+        status.setContentDescription("正在读取本机资料");composeBar.setVisibility("memo".equals(tab)?View.VISIBLE:View.GONE);
         if (!notesTab() && saved != null && NativeModuleCatalog.isCoreTab(saved.getString("tab","todo")) && saved.containsKey("draft")) setComposer(saved.getString("draft", ""));
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::handleBack;
@@ -249,7 +250,7 @@ public final class NativeWorkbenchActivity extends Activity {
                         if(entry!=null&&entry.optJSONObject("local")!=null&&!deleted(entry.optJSONObject("local")))editRecord(entry.optJSONObject("local"));
                     }
                 }));
-            }catch(Exception failure){main.post(()->{if(alive){status.setText("本机资料暂时无法读取；没有清空或重建数据库。输入尚未保存，请先复制保留。");status.setVisibility(View.VISIBLE);save.setEnabled(false);}});}
+            }catch(Exception failure){main.post(()->{if(alive){WorkbenchChrome.iconButton((Button)status,"conflict","本机资料暂时无法读取",getColor(R.color.color_danger));status.setOnClickListener(v->error("本机资料暂时无法读取，原记录仍保留"));status.setVisibility(View.VISIBLE);save.setEnabled(false);}});}
         });
     }
 
@@ -305,11 +306,9 @@ public final class NativeWorkbenchActivity extends Activity {
         dateToolbar.setGravity(Gravity.CENTER_VERTICAL);
         dateButton=button(date);dateButton.setTextSize(14);dateButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);dateButton.setPadding(0,0,0,0);
         dateButton.setTypeface(null,Typeface.NORMAL);dateButton.setSingleLine(true);dateButton.setBackgroundColor(Color.TRANSPARENT);dateButton.setOnClickListener(v -> { if (futurePanel()) refreshFutureDetails(true); else chooseDate(); });
-        previousDay = dateStep(dateToolbar, "‹", "前一天", -1);
         dateButton.setTextColor(getColor(R.color.color_text_secondary));
         dateButton.setPadding(dp(24),0,dp(16),0);dateButton.setCompoundDrawablePadding(dp(8));
         root.addView(dateButton,root.indexOfChild(headingRow)+1,new LinearLayout.LayoutParams(-2,-2));
-        nextDay = dateStep(dateToolbar, "›", "后一天", 1);
         memoGroupButton=button("全部分组");memoGroupButton.setTextSize(13);memoGroupButton.setMaxLines(1);memoGroupButton.setEllipsize(TextUtils.TruncateAt.END);
         memoGroupButton.setVisibility(View.GONE);memoGroupButton.setOnClickListener(v->chooseMemoGroup());dateToolbar.addView(memoGroupButton,new LinearLayout.LayoutParams(dp(132),dp(48)));
         pageControls.addView(dateToolbar,new LinearLayout.LayoutParams(-1,-2));dateToolbar.setVisibility(View.GONE);
@@ -332,15 +331,6 @@ public final class NativeWorkbenchActivity extends Activity {
         composer.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         composer.setContentDescription("本机输入，草稿自动保存；上传需要同步授权");
         composeBar.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
-        todoVoice = button("语音");
-        todoVoice.setPadding(0, 0, 0, 0);
-        todoVoice.setContentDescription("待办语音转文字");
-        todoVoice.setOnClickListener(v -> {
-            final String target = slot;
-            voiceInput.open(composer, true, () -> runtime != null && !saving && save.isEnabled()
-                    && "todo".equals(tab) && !futurePanel() && target.equals(slot));
-        });
-        dateToolbar.addView(todoVoice, new LinearLayout.LayoutParams(dp(50), dp(48)));
         save=button("添加");save.setTextSize(13);save.setTextColor(getColor(R.color.color_on_primary));save.setBackground(WorkbenchTheme.surface(this,ACCENT,12,false));save.setOnClickListener(v->saveComposer());
         LinearLayout.LayoutParams saveLayout=new LinearLayout.LayoutParams(dp(66),dp(50));saveLayout.leftMargin=dp(8);composeBar.addView(save,saveLayout);pageControls.addView(composeBar,new LinearLayout.LayoutParams(-1,-2));
         quickChips=new LinearLayout(this);quickChips.setOrientation(LinearLayout.VERTICAL);
@@ -632,19 +622,6 @@ public final class NativeWorkbenchActivity extends Activity {
         final String selected=value;runtime.local.execute(()->{try{runtime.repository.setUiState("todo_panel",selected);}catch(Exception failure){error("待办视图尚未保存");}});
         int position=0;try{position=Integer.parseInt(runtime.repository.uiState(scrollKey(),"0"));}catch(NumberFormatException ignored){}final int y=position;list.post(()->list.setSelection(y));
     }
-    private Button dateStep(LinearLayout row, String label, String description, int days) {
-        Button step = button(label);
-        step.setTextSize(22);
-        step.setPadding(0, 0, 0, 0);
-        step.setContentDescription(description);
-        step.setOnClickListener(v -> {
-            if (dateButton.isEnabled() && "todo".equals(tab) && !futurePanel())
-                selectDay(LocalDate.parse(date).plusDays(days));
-        });
-        row.addView(step, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        return step;
-    }
-
     private void selectDay(LocalDate selected) {
         String target = selected.toString();
         if (runtime == null || saving || !validDate(target) || target.equals(date)) return;
@@ -664,7 +641,13 @@ public final class NativeWorkbenchActivity extends Activity {
         calendar.setDate(LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli());
         panel.addView(calendar);
         calendar.setOnDateChangeListener((v,y,m,d)->{dateSheet.dismiss();navigateDay(LocalDate.of(y,m+1,d));});
-        Button now=button("回到今天");now.setOnClickListener(v->{dateSheet.dismiss();navigateDay(LocalDate.parse(today()));});panel.addView(now);
+        LinearLayout steps=new LinearLayout(this);panel.addView(steps);
+        for(int delta:new int[]{-1,0,1}){
+            Button step=button(delta==0?"回到今天":delta<0?"前一天":"后一天");
+            LocalDate target=delta==0?LocalDate.parse(today()):LocalDate.parse(date).plusDays(delta);
+            step.setEnabled(!notesTab()||!target.isAfter(LocalDate.parse(today())));
+            step.setOnClickListener(v->{dateSheet.dismiss();navigateDay(target);});steps.addView(step,new LinearLayout.LayoutParams(0,-2,1));
+        }
         dateSheet=WorkbenchChrome.sheet(this,panel,"选择日期");dateSheet.show();
     }
 
@@ -805,10 +788,10 @@ public final class NativeWorkbenchActivity extends Activity {
         boolean uploadAllowed = publicTarget && target.optBoolean("upload_consented");
         status.setOnClickListener(view -> showWebsiteRead());
         int conflicts=0;if(operations!=null)for(int i=0;i<operations.length();i++){JSONObject op=operations.optJSONObject(i);if(op!=null&&"conflict".equals(op.optString("status")))conflicts++;}
-        status.setText((uploadAllowed ? "本机工作台 · 同步已开启" : target.has("paused_at")?"本机工作台 · 上传已暂停":"本机工作台 · 上传尚未授权")
-                +(pending==0?"":" · "+pending+" 项待处理")+(conflicts==0?"":" · "+conflicts+" 项冲突")+(label.isEmpty()?"":"\n"+label));
+        syncDetailText=(uploadAllowed ? "本机工作台 · 同步已开启" : target.has("paused_at")?"本机工作台 · 上传已暂停":"本机工作台 · 上传尚未授权")
+                +(pending==0?"":" · "+pending+" 项待处理")+(conflicts==0?"":" · "+conflicts+" 项冲突")+(label.isEmpty()?"":"\n"+label);
         JSONObject websiteRead = runtime.repository.websiteReadState();
-        if (!websiteRead.optString("message").isEmpty()) status.append("\n" + websiteRead.optString("message"));
+        if (!websiteRead.optString("message").isEmpty()) syncDetailText+="\n" + websiteRead.optString("message");
         for (int i=0; i<tabs.getChildCount(); i++) {
             Button item = (Button) tabs.getChildAt(i); boolean active = tab.equals(item.getTag())||"notes".equals(item.getTag())&&notesTab(); item.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(item.getContext(),active ? ACCENT : MUTED)); item.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);item.setSelected(active);item.setBackgroundColor(Color.TRANSPARENT);item.setCompoundDrawables(null,WorkbenchChrome.navIcon(this,NativeModuleCatalog.iconName(String.valueOf(item.getTag())),active),null,null);
         }
@@ -824,9 +807,6 @@ public final class NativeWorkbenchActivity extends Activity {
         nativeNotes.pause();nativeNotes.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);
         boolean daily="todo".equals(tab)&&!futurePanel();
         todoPanels.setVisibility("todo".equals(tab)?View.VISIBLE:View.GONE);
-        previousDay.setVisibility(daily ? View.VISIBLE : View.GONE);
-        nextDay.setVisibility(daily ? View.VISIBLE : View.GONE);
-        todoVoice.setVisibility(daily ? View.VISIBLE : View.GONE);
         int inset = getResources().getDimensionPixelSize(R.dimen.space_page);
         pageControls.setPadding(inset,0,inset,0);
         search.setVisibility(searching?View.VISIBLE:View.GONE);composeBar.setVisibility("memo".equals(tab)?View.VISIBLE:View.GONE);
@@ -915,7 +895,7 @@ public final class NativeWorkbenchActivity extends Activity {
         if(daily) {
             if(!hideCompleted && completed>0) {
                 completedToggle.setText((completedExpanded?"⌃  ":"⌄  ")+"已完成 ("+completed+")");
-                if(!completedExpanded)visible.removeIf(row->row.optBoolean("completed",row.optInt("completed")==1));
+                if(!completedExpanded)visible.removeIf(row->!row.optString("entity_id").equals(animateCompletedKey)&&row.optBoolean("completed",row.optInt("completed")==1));
                 else visible.sort(Comparator.comparing(row->row.optBoolean("completed",row.optInt("completed")==1)));
             }
             completedToggle.setVisibility(!hideCompleted&&completed>0?View.VISIBLE:View.GONE);
@@ -1119,8 +1099,8 @@ public final class NativeWorkbenchActivity extends Activity {
         holder.actions.setVisibility(dailyRow?View.GONE:View.VISIBLE);
         if(group!=null){holder.circle.setText("+1");holder.circle.setTextSize(14);holder.circle.setBackground(WorkbenchTheme.surface(this,WorkbenchTheme.SURFACE,20,true));}
         if (group == null && ("todo".equals(source)||future) && row.optBoolean("completed",row.optInt("completed")==1)) { valueView.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(valueView.getContext(),MUTED)); valueView.setPaintFlags(valueView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG); }
+        if (!key.equals(animateCompletedKey)){valueView.animate().cancel();holder.circle.animate().cancel();valueView.setAlpha(1f);holder.circle.setScaleX(1f);holder.circle.setScaleY(1f);}
         if (key.equals(animateCompletedKey)) {
-            animateCompletedKey="";
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 valueView.setAlpha(.55f);
                 valueView.animate().alpha(1f).setDuration(180).start();
@@ -1152,12 +1132,17 @@ public final class NativeWorkbenchActivity extends Activity {
     }
 
     /** A repeated tap cannot enqueue the same stale completion state twice. */
-    private void setTodoCompletion(String key,boolean complete){
+    private void setTodoCompletion(String key,boolean complete){setTodoCompletion(key,complete,null);}
+    private void setTodoCompletion(String key,boolean complete,Runnable durable){
         if(runtime==null||!pendingRecordWrites.add(key))return;
         if (complete) list.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         adapter.notifyDataSetChanged();
         runtime.local.execute(()->{
-            try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);if(complete)animateCompletedKey=key;render();runtime.requestSync();}});}
+            try{runtime.repository.setComplete(key,complete);main.post(()->{if(alive){pendingRecordWrites.remove(key);if(complete){
+                    animateCompletedKey=key;
+                    main.postDelayed(()->{if(alive && key.equals(animateCompletedKey)){animateCompletedKey="";render();}},220);
+                }
+                render();if(durable!=null)durable.run();runtime.requestSync();}});}
             catch(Exception failure){main.post(()->{if(alive){pendingRecordWrites.remove(key);adapter.notifyDataSetChanged();error("未完成保存："+safeMessage(failure));}});}
         });
     }
@@ -1165,9 +1150,8 @@ public final class NativeWorkbenchActivity extends Activity {
     private void swipeTodo(JSONObject row,WorkbenchList.Action action) {
         if(action==WorkbenchList.Action.COMPLETE) {
             String key=row.optString("entity_id");
-            setTodoCompletion(key,true);
-            com.google.android.material.snackbar.Snackbar.make(pageSurface,"已完成",com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
-                    .setAction("撤销",v->setTodoCompletion(key,false)).show();
+            setTodoCompletion(key,true,()->com.google.android.material.snackbar.Snackbar.make(pageSurface,"已完成",com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                    .setAction("撤销",v->setTodoCompletion(key,false)).show());
         } else if(action!=WorkbenchList.Action.NONE)stageTodoAction(row,action==WorkbenchList.Action.POSTPONE);
     }
 
@@ -1624,7 +1608,6 @@ public final class NativeWorkbenchActivity extends Activity {
         android.net.ConnectivityManager connectivity=getSystemService(android.net.ConnectivityManager.class);
         boolean connected=connectivity!=null && connectivity.getActiveNetwork()!=null;
         int pending = operations == null ? 0 : operations.length();
-        syncDetailText = status.getText().toString();
         JSONObject workspace = runtime.repository.workspace();
         boolean uploadAllowed = workspace.optBoolean("upload_consented");
         String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
