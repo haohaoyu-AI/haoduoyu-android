@@ -211,8 +211,44 @@ public final class IdeaPool {
                     updated = new JSONArray();
                     updatedLinks.put(noteKey, updated);
                 }
-                updated.put(new JSONObject().put("action_id", actionId).put("todo_key", todoKey));
+                updated.put(new JSONObject().put("action_id", actionId).put("todo_key", todoKey).put("pending_link", true));
             });
+        }
+    }
+
+    interface LinkSender { JSONObject send(String noteId, String todoId) throws Exception; }
+
+    // The server deduplicates by (note UUID, todo UUID) and returns the linked todo list.
+    // Replaying the same pair after a lost response never creates a second todo.
+    void flushLinks(LinkSender sender) throws Exception {
+        JSONObject links = core.nativeFeaturesState().optJSONObject(LINKS);
+        if (links == null) return;
+        for (java.util.Iterator<String> keys = links.keys(); keys.hasNext();) {
+            String key = keys.next();
+            JSONArray rows = links.getJSONArray(key);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject link = rows.getJSONObject(i);
+                if (!link.optBoolean("pending_link")) continue;
+                String todoKey = link.getString("todo_key");
+                JSONObject note = core.confirmed(key), todo = core.confirmed(todoKey);
+                if (!live(note) || !live(todo)) continue;
+                String noteId = note.getString("source_id"), todoId = todo.getString("source_id");
+                if (!UUID_PATTERN.matcher(noteId).matches() || !UUID_PATTERN.matcher(todoId).matches())
+                    throw new IOException("关联记录标识无效");
+                JSONObject receipt = sender.send(noteId, todoId);
+                JSONArray confirmed = receipt.getJSONArray("todos");
+                boolean found = false;
+                for (int j = 0; j < confirmed.length(); j++)
+                    if (todoId.equals(confirmed.getJSONObject(j).optString("id"))) found = true;
+                if (!noteId.equals(receipt.optString("id")) || !found) throw new IOException("关联回执待核对");
+                core.mutateNativeFeatures(features -> {
+                    JSONArray current = features.getJSONObject(LINKS).getJSONArray(key);
+                    for (int j = 0; j < current.length(); j++) {
+                        JSONObject item = current.getJSONObject(j);
+                        if (todoKey.equals(item.optString("todo_key"))) item.remove("pending_link");
+                    }
+                });
+            }
         }
     }
 

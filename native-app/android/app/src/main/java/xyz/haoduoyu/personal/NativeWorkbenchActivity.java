@@ -822,6 +822,10 @@ public final class NativeWorkbenchActivity extends Activity {
                 for (JSONObject extra : repeatGroup.extras) folded.add(extra.optString("entity_id"));
             }
             visible.removeIf(row -> folded.contains(row.optString("entity_id")));
+            visible.sort(Comparator.comparing(row -> {
+                JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(state, row.optString("entity_id"));
+                return detail == null || detail.optString("due_date").isEmpty() ? "9999" : detail.optString("due_date");
+            }));
             futureActive = visible.size() - futurePending;
         }
         // The 3.0.1 list keeps its existing item order when a checkbox changes.
@@ -1063,7 +1067,7 @@ public final class NativeWorkbenchActivity extends Activity {
     private void futureActions(JSONObject row){
         JSONObject state=runtime.repository.snapshot(),entry=state.optJSONObject("entities").optJSONObject(row.optString("entity_id"));
         JSONObject transition=entry==null?null:entry.optJSONObject("pending_transition");
-        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站","排期详情","设置重复规则"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
+        String[] actions=transition==null?new String[]{"移至指定日期","完成并移入今天","复制内容","移到回收站","排期详情","设置重复规则","设置截止日","清除截止日"}:new String[]{"查看目标日期","核对排期结果","冲突与保留副本","复制内容"};
         new AlertDialog.Builder(this).setTitle(transition==null?"未来待办操作":transitionLabel(entry,state)).setItems(actions,(dialog,index)->{
             if(transition!=null){
                 if(index==0){String targetDate=transition.optString("date");if(validDate(targetDate)){persistPosition();todoPanel="daily";date=targetDate;restoreComposer();search.setText("");render();list.setSelection(0);}}
@@ -1073,9 +1077,23 @@ public final class NativeWorkbenchActivity extends Activity {
             else if(index==1)submitFutureTransition(row,today(),true);
             else if(index==4)showFutureSchedule(row);
             else if(index==5)chooseFutureRecurrence(row);
+            else if(index==6 || index==7)editDeadline(row, index==7);
             else if(index==2)copy(row.optString("text"));
             else new AlertDialog.Builder(this).setTitle("移到回收站？").setMessage("未来待办会先在本机保留为软删除，可在回收站恢复；已有同步操作不会被静默丢弃。").setPositiveButton("移到回收站",(selected,which)->local(()->runtime.repository.remove(row.getString("entity_id")))).setNegativeButton("取消",null).show();
         }).show();
+    }
+
+    private void editDeadline(JSONObject row, boolean clear) {
+        String key = row.optString("entity_id");
+        JSONObject detail = xyz.haoduoyu.personal.offline.FutureTodoSchedule.cached(runtime.repository.snapshot(), key);
+        if (detail == null) { refreshFutureDetails(true); error("请刷新排期后重试"); return; }
+        java.util.function.Consumer<String> update = due -> local(() -> runtime.repository.setFutureDueDate(
+                key, row.getLong("version"), detail.getString("scope"), due));
+        if (clear) { update.accept(""); return; }
+        LocalDate initial = LocalDate.parse(detail.optString("due_date").isEmpty() ? today() : detail.optString("due_date"));
+        new android.app.DatePickerDialog(this, (picker, year, month, day) ->
+                update.accept(LocalDate.of(year, month + 1, day).toString()), initial.getYear(),
+                initial.getMonthValue() - 1, initial.getDayOfMonth()).show();
     }
 
     private void chooseFutureRecurrence(JSONObject row) {
@@ -1095,7 +1113,13 @@ public final class NativeWorkbenchActivity extends Activity {
         if (!period.isEmpty()) values.add(period);
         if ("week".equals(repeat)) values.add("每周重复");
         else if ("month".equals(repeat)) values.add("每月重复");
-        if (!due.isEmpty()) values.add("截止 " + due);
+        if (!due.isEmpty()) {
+            LocalDate now = LocalDate.parse(today()), end = LocalDate.parse(due);
+            LocalDate sunday = now.plusDays(7 - now.getDayOfWeek().getValue());
+            String group = !end.isAfter(sunday) ? "本周" : !end.isAfter(sunday.plusWeeks(1)) ? "下周" :
+                    end.getMonth() == now.getMonth() && end.getYear() == now.getYear() ? "本月" : "以后";
+            values.add(group + " · 截止 " + due);
+        }
         return values.isEmpty() ? "未设排期" : TextUtils.join(" · ", values);
     }
 

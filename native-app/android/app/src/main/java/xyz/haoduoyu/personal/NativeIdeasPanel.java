@@ -354,7 +354,7 @@ final class NativeIdeasPanel extends LinearLayout {
             if (id == other.getId() && custom[0] == null) calendar.performClick();
         });
         form.addView(calendar, new LayoutParams(-2, -2));
-        if (ideaKey != null) form.addView(label("关联保存在本机。", 13, WorkbenchTheme.MUTED), verticalSpace(6));
+        if (ideaKey != null) form.addView(label("先保存到本机，开启同步后关联网站待办。", 13, WorkbenchTheme.MUTED), verticalSpace(6));
         TextView error = label("", 13, WorkbenchTheme.ACCENT);
         error.setVisibility(GONE);
         form.addView(error, verticalSpace(6));

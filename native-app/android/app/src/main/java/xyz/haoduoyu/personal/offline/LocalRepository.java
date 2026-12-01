@@ -695,6 +695,25 @@ public final class LocalRepository {
         });
     }
 
+    public synchronized void setFutureDueDate(String key, long version, String scope, String due) throws Exception {
+        if (!due.isEmpty() && !java.time.LocalDate.parse(due).toString().equals(due))
+            throw new IllegalArgumentException("截止日无效");
+        change(candidate -> {
+            JSONObject entry = editableEntry(candidate, key);
+            JSONObject detail = FutureTodoSchedule.confirmed(candidate, key, entry);
+            if (detail == null || !scope.equals(candidate.optString("scope_id")) || version != detail.getLong("version")
+                    || entry.optBoolean("dirty") || entry.has("pending_transition"))
+                throw new IllegalStateException("请先同步并重新核对排期");
+            if (due.equals(detail.optString("due_date"))) return;
+            JSONObject intent = new JSONObject().put("period", detail.optString("period"))
+                    .put("recurrence", detail.optString("recurrence")).put("due_date", due);
+            entry.put("dirty", true).put("future_schedule_pending", intent);
+            JSONObject payload = JsonUtil.copy(entry.getJSONObject("local"));
+            for (String field : new String[]{"period", "recurrence", "due_date"}) payload.put(field, intent.get(field));
+            enqueue(candidate, payload, "schedule");
+        });
+    }
+
     private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
         JSONObject entry = candidate.getJSONObject("entities").getJSONObject(key);
         entry.put("dirty", true).put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
