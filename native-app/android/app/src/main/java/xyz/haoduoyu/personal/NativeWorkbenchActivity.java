@@ -1559,7 +1559,9 @@ public final class NativeWorkbenchActivity extends Activity {
         String summary = conflict ? "同步冲突" : reading || runtime.isSyncRunning() ? "同步中" :
                 !connected ? "离线" : pending > 0 ? "等待同步" : code.startsWith("synced") ? "已同步" : "本机记录";
         String pendingText = pending == 0 ? "" : " · " + pending + " 项待处理";
-        status.setText(summary + pendingText + (visible && !conflict && !reading ? " · 从网页版读取数据" : ""));
+        JSONObject workspace = runtime.repository.workspace();
+        String paused = workspace.has("paused_at") && !workspace.optBoolean("upload_consented") ? " · 上传已暂停" : "";
+        status.setText(summary + paused + pendingText + (visible && !conflict && !reading ? " · 从网页版读取数据" : ""));
         status.setContentDescription(status.getText());
         if(conflict)status.setOnClickListener(v->showConflicts());
         else if(!visible)status.setOnClickListener(v->showSyncDetails());
