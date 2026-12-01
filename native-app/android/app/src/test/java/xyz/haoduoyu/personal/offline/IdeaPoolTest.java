@@ -185,6 +185,31 @@ public final class IdeaPoolTest {
         return repository.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local");
     }
 
+    @Test public void lostLinkResponseReplaysOriginalPair() throws Exception {
+        MemoryStore store=new MemoryStore();
+        LocalRepository repo=new LocalRepository(store);
+        String key=note(repo,"整理访谈",IdeaPool.LABEL);
+        String todo=new IdeaPool(repo).convert(key,"采访提纲",TODAY,FIRST);
+        JSONObject state=repo.snapshot();
+        for(String id:new String[]{key,todo}) {
+            JSONObject entry=state.getJSONObject("entities").getJSONObject(id);
+            entry.put("server",new JSONObject(entry.getJSONObject("local").toString()).put("version",1));
+        }
+        store.write(state);
+        java.util.List<String> attempts=new java.util.ArrayList<>();
+        IdeaPool first=new IdeaPool(new LocalRepository(store));
+        assertThrows(IOException.class,()->first.flushLinks((n,t)->{
+            attempts.add(n+":"+t); throw new IOException("synthetic lost receipt");
+        }));
+        new IdeaPool(new LocalRepository(store)).flushLinks((n,t)->{
+            attempts.add(n+":"+t);
+            return new JSONObject().put("id",n).put("todos",new JSONArray().put(new JSONObject().put("id",t)));
+        });
+        assertEquals(2,attempts.size());
+        assertEquals(attempts.get(0),attempts.get(1));
+        new IdeaPool(new LocalRepository(store)).flushLinks((n,t)->{throw new AssertionError("already linked");});
+    }
+
     private static final class MemoryStore implements LocalRepository.Store {
         String persisted;
         int writes;

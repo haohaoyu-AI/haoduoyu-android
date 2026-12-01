@@ -32,6 +32,6 @@ jobs:
         with:
           name: android-screenshots
           path: |
-            validation/native-r26-current-renders/*.png
-            validation/native-current-review/*.png
+            validation/p0/*.png
+            validation/native-current-review/*-review-360.png
           if-no-files-found: error

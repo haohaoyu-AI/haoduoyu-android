@@ -21,7 +21,7 @@
 | 文章指标与详情（review-article-list、review-traffic-card、review-remarks） | 已有但落后 | 已有阅读/展现、点击率、套路、原文与参考文章。网页详情还组合流量来源、读完曲线和关联备注；原生主详情未呈现完整组合。应区分无数据和真实零。 | 大 |
 | 对标账号与爆文库（content-review、review-benchmark-library） | 已有且一致 | NativeReviewParity 对应 benchmarkAccounts、benchmarkArticles；主页面有特征、分页和仿写引用。 | 小 |
 | 规则与提示词（content-review、review-prompt-page） | 已有且一致 | NativeReviewParity、NativeContentReviewActivity 按账号显示手册和提示词，分页检查 read_revision，支持复制全文。 | 小 |
-| AI 与授权、安全管理（settings、ai-settings-controller） | 缺失 | 原生设置已有本机恢复和诊断；缺网页的账号范围凭证创建/撤销、安全设置及 AI 配置入口。需复用站长身份与服务端权限。 | 大 |
-| 操作日志（settings） | 已有但落后 | AuditActivity/AuditReader 有 /audit 的读取页；入口在设置→工作台工具，比网页日志页多一层；核对动作名称、筛选与可见范围。 | 小 |
+| AI 与授权、安全管理（settings、ai-settings-controller） | 有意只放网页端 | 原生设置已有本机恢复和诊断；缺网页的账号范围凭证创建/撤销、安全设置及 AI 配置入口。此项属于网站管理端，APP 不安排实现。 | — |
+| 操作日志（settings） | 已有但落后 | AuditActivity/AuditReader 有 /audit 的读取页；入口在设置→工作台工具，比网页日志页多一层；按架构审查意见保持只读。 | 小 |
 
-共 19 项：一致 6，落后 8，缺失 5。建议先处理想法转待办跨端关联、未来待办截止日、待拍板与周报、文章详情指标、待办智能指令。前两项影响跨端数据完整和到期提醒；后三项影响每日决策、阅读判断和高频录入。验证使用模拟身份、两个设备版本、跨北京时间零点样例；写入先读并携带 version，遇到冲突让用户选择，接口允许时复用原请求标识。状态来自源码，本轮未操作生产数据。
+共 19 项：阶段一基线一致 6，落后 8，缺失 4，有意只放网页端 1。建议先处理想法转待办跨端关联、未来待办截止日、待拍板与周报、文章详情指标、待办智能指令。前两项影响跨端数据完整和到期提醒；后三项影响每日决策、阅读判断和高频录入。验证使用模拟身份、两个设备版本、跨北京时间零点样例；写入先读并携带 version，遇到冲突让用户选择，接口允许时复用原请求标识。状态来自源码，本轮未操作生产数据。

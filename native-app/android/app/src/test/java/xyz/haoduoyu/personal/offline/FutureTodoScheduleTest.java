@@ -36,6 +36,19 @@ public final class FutureTodoScheduleTest {
                 new JSONObject().put("scope_id", SCOPE).put("snapshot_format", SyncEngine.FORMAT_V2).put("complete", true));
     }
 
+    @Test public void deadlineWritesSurviveRestartAndKeepRecurrence() throws Exception {
+        for (String due : new String[]{"2026-12-31", ""}) {
+            Memory memory = new Memory();
+            LocalRepository repository = repository(memory);
+            FutureTodoSchedule.refresh(repository,new ApiClient(new Server()),KEY);
+            repository.setFutureDueDate(KEY,1,SCOPE,due);
+            JSONObject payload=new LocalRepository(memory).nextOperation().getJSONObject("payload");
+            assertEquals(due,payload.getString("due_date"));
+            assertEquals("week",payload.getString("recurrence"));
+            assertThrows(IllegalStateException.class,()->repository.setFutureDueDate(KEY,1,SCOPE,due));
+        }
+    }
+
     private static final class Server implements ApiClient.Transport {
         final List<String> calls = new ArrayList<>();
         int scopeCount, version = 1;

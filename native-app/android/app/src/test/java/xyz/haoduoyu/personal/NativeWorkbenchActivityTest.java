@@ -1851,6 +1851,70 @@ public final class NativeWorkbenchActivityTest {
 
     private static void openFirstConflict(NativeWorkbenchActivity activity){button(activity,"设置").performClick();clickSettingsAction(activity,2);AlertDialog list=ShadowAlertDialog.getLatestAlertDialog();list.getListView().performItemClick(null,0,0);}
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-notnight-mdpi")
+    public void captureP0Light() throws Exception { captureP0("light"); }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-night-mdpi")
+    public void captureP0Dark() throws Exception { captureP0("dark"); }
+
+    private void captureP0(String mode) throws Exception {
+        NativeWorkbenchActivity activity=launch(null);
+        OfflineRuntime runtime=ready(activity);
+        String key=runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","整理今天的采访提纲"));
+        runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","核对周报数据"));
+        runtime.repository.create("note_entry","life",beijingToday(),new JSONObject().put("text","傍晚散步时，记下了一个新的选题。"));
+        runtime.changed();
+        WorkbenchList list=field(activity,"list",WorkbenchList.class);
+        await("Daily rows not rendered",()->list.records.getCount()==2);
+        measureWorkbench(activity,360,800);
+        captureView(activity,workbenchRoot(activity),mode+"-today");
+        View fab=workbenchRoot(activity).findViewWithTag("quick_capture");
+        fab.performClick();
+        QuickCaptureSheet sheet=field(activity,"quickCapture",QuickCaptureSheet.class);
+        assertTrue(sheet.dialog.isShowing());
+        sheet.note.setChecked(true);
+        sheet.editor.setText("读完访谈后，先整理三个问题");
+        captureView(activity,sheet.dialog.getWindow().getDecorView(),mode+"-capture");
+        findButton(sheet.dialog.getWindow().getDecorView(),"保存记录").performClick();
+        await("Capture was not saved",()->!sheet.dialog.isShowing());
+        button(activity,"碎碎念").performClick();
+        await("Saved note not visible",()->viewText(workbenchRoot(activity)).contains("读完访谈后"));
+        measureWorkbench(activity,360,800);
+        captureView(activity,workbenchRoot(activity),mode+"-notes");
+        JSONObject state=runtime.repository.snapshot();
+        JSONObject op=state.getJSONArray("operations").getJSONObject(0);
+        JSONObject remote=new JSONObject(state.getJSONObject("entities").getJSONObject(key).getJSONObject("local").toString());
+        remote.put("text","补上采访时间与地点").put("version",2);
+        runtime.repository.markConflict(op.getString("op_id"),remote,"另一台设备已更新");
+        runtime.changed(); drain(runtime);
+        field(activity,"status",TextView.class).performClick();
+        AlertDialog conflicts=ShadowAlertDialog.getLatestAlertDialog();
+        conflicts.getListView().performItemClick(null,0,0);
+        AlertDialog compare=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(viewText(compare.getWindow().getDecorView()).contains("补上采访时间与地点"));
+        captureView(activity,compare.getWindow().getDecorView(),mode+"-conflict");
+    }
+
+    private static void captureView(NativeWorkbenchActivity activity, View root, String name) throws Exception {
+        int width=360, height=800;
+        root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        root.layout(0,0,width,height);
+        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(bitmap);
+        if (root!=workbenchRoot(activity)) {
+            workbenchRoot(activity).draw(canvas);
+            canvas.drawColor(0x66000000);
+        }
+        root.draw(canvas);
+        File dir=new File("../../../validation/p0");
+        assertTrue(dir.isDirectory()||dir.mkdirs());
+        try(FileOutputStream out=new FileOutputStream(new File(dir,name+".png"))) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));
+        }
+        bitmap.recycle();
+    }
+
     private static String beijingToday(){return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();}
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
     public void notesLiveInputWaitsForCompositionAndDebouncesWithoutDuplicatingItsRecord() throws Exception {
@@ -2294,7 +2358,7 @@ public final class NativeWorkbenchActivityTest {
         controller = intent==null?Robolectric.buildActivity(NativeWorkbenchActivity.class):Robolectric.buildActivity(NativeWorkbenchActivity.class,intent);
         // manifest=--none is deliberate in this JVM harness. Apply the real AppTheme's
         // framework parent before onCreate so Android does not reserve a host ActionBar.
-        controller.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        controller.get().setTheme(R.style.AppTheme);
         if (state == null) controller.create().start().resume().visible();
         else controller.create(state).start().restoreInstanceState(state).resume().visible();
         System.err.println("[native-startup] launch returned hostElapsedMs=" + (hostMillis() - started));
