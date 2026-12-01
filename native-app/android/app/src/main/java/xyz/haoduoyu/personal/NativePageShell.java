@@ -34,7 +34,7 @@ public final class NativePageShell {
 
     public NativePageShell(Activity activity, String selectedTab, Callbacks callbacks) {
         this.activity=activity;
-        host=new FrameLayout(activity);host.setBackground(WorkbenchTheme.backdrop());
+        host=new FrameLayout(activity);host.setBackground(WorkbenchTheme.backdrop(activity));
         root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);
         host.addView(root,new FrameLayout.LayoutParams(-1,-1));
         headingRow=new LinearLayout(activity);headingRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -59,7 +59,7 @@ public final class NativePageShell {
         background.setCornerRadii(new float[]{dp(20),dp(20),dp(20),dp(20),0,0,0,0});navigation.setBackground(background);navigation.setElevation(dp(2));
         for(NativeModuleCatalog.Entry item:NativeModuleCatalog.mobile()){
             boolean selected=item.id.equals(NativeModuleCatalog.normalize(selectedTab));Button tab=button(item.label);tab.setTag("native_tab_"+item.id);tab.setTextSize(12);
-            tab.setTextColor(selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED);tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
+            tab.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(tab.getContext(),selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED));tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
             tab.setCompoundDrawables(null,icon(item.icon,selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED,18),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
             tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,dp(68),1));
         }
@@ -87,7 +87,7 @@ public final class NativePageShell {
         editor.requestLayout();
     }
     public int dp(int value){return WorkbenchTheme.dp(activity,value);}
-    public TextView text(String value,int size,int color){TextView view=new TextView(activity);view.setText(value);view.setTextSize(size);view.setTextColor(color);return view;}
+    public TextView text(String value,int size,int color){TextView view=new TextView(activity);view.setText(value);view.setTextSize(size);view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color));return view;}
     public Button button(String value){Button view=new Button(activity);view.setText(value);view.setTextSize(13);WorkbenchTheme.button(view);return view;}
     public Drawable icon(String name,int color,int size){Drawable icon=WorkbenchTheme.icon(activity,name,color);icon.setBounds(0,0,dp(size),dp(size));return icon;}
 }

@@ -23,7 +23,7 @@ public final class ModuleBackupExportActivity extends Activity {
     private final Runnable poll=()->{if(alive&&resumed){renderReceipt();if(listing==null)load();updateControls();}};
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);alive=true;if(state!=null)selectedKey=state.getString("selected_unit_key","");
-        LinearLayout root=column();root.setTag("module_export_host");root.setBackground(WorkbenchTheme.backdrop());
+        LinearLayout root=column();root.setTag("module_export_host");root.setBackground(WorkbenchTheme.backdrop(this));
         if(Build.VERSION.SDK_INT>=30){getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return WindowInsets.CONSUMED;});}else root.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(8),dp(8),dp(8),dp(8));header.addView(button("返回",this::finish),new LinearLayout.LayoutParams(dp(64),dp(48)));TextView title=text("按范围导出",23);title.setTypeface(null,android.graphics.Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));root.addView(header);
         ScrollView scroll=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(16),dp(8),dp(16),dp(20));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));

@@ -61,7 +61,7 @@ public final class NativeDiaryTitleActivity extends Activity {
         } catch (RuntimeException invalid) { finish(); return; }
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
-        scroll.setBackground(WorkbenchTheme.backdrop());
+        scroll.setBackground(WorkbenchTheme.backdrop(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         int pad = WorkbenchTheme.dp(this, 18);

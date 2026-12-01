@@ -1,0 +1,10 @@
+<resources>
+    <color name="color_background">#191512</color>
+    <color name="color_surface">#292320</color>
+    <color name="color_text">#f5e9e2</color>
+    <color name="color_text_secondary">#d0bfb5</color>
+    <color name="color_primary">#ffb59c</color>
+    <color name="color_primary_muted">#553226</color>
+    <color name="color_outline">#554943</color>
+    <bool name="light_bars">false</bool>
+</resources>

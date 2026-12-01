@@ -167,8 +167,8 @@ final class NativeNotesHistoryPanel extends LinearLayout {
         labelButton.setText(filter.isEmpty() ? "全部标签" : "标签 · " + filter);
         calendarButton.setSelected(!timeline);
         timelineButton.setSelected(timeline);
-        calendarButton.setTextColor(timeline ? WorkbenchTheme.INK : WorkbenchTheme.ACCENT);
-        timelineButton.setTextColor(timeline ? WorkbenchTheme.ACCENT : WorkbenchTheme.INK);
+        calendarButton.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(calendarButton.getContext(),timeline ? WorkbenchTheme.INK : WorkbenchTheme.ACCENT));
+        timelineButton.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(timelineButton.getContext(),timeline ? WorkbenchTheme.ACCENT : WorkbenchTheme.INK));
         orderButton.setVisibility(timeline ? VISIBLE : GONE);
         orderButton.setText(oldestFirst ? "时间：从旧到新" : "时间：从新到旧");
         calendar.setVisibility(timeline ? GONE : VISIBLE);
@@ -246,7 +246,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
                 Button button = button(Integer.toString(number), () -> { day = date; limit = 30; render(); });
                 button.setContentDescription(date);
                 button.setSelected(date.equals(day));
-                if (date.equals(day)) button.setTextColor(WorkbenchTheme.ACCENT);
+                if (date.equals(day)) button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),WorkbenchTheme.ACCENT));
                 week.addView(button, weight());
             }
             calendar.addView(week);
@@ -260,7 +260,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
     private TextView text(String value) {
         TextView view = new TextView(activity);
         view.setText(value);
-        view.setTextColor(WorkbenchTheme.INK);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),WorkbenchTheme.INK));
         view.setTextSize(14);
         return view;
     }
@@ -273,7 +273,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
         view.setMinWidth(0);
         view.setMinimumWidth(0);
         view.setPadding(0, dp(4), 0, dp(4));
-        view.setTextColor(WorkbenchTheme.INK);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),WorkbenchTheme.INK));
         WorkbenchTheme.button(view);
         view.setOnClickListener(v -> action.run());
         return view;

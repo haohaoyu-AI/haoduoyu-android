@@ -45,7 +45,7 @@ public final class RecoveredModulesActivity extends Activity {
         super.onCreate(state);alive=true;compactLayout=getResources().getConfiguration().screenHeightDp<480;
         String value=getIntent().getStringExtra(EXTRA_ARCHIVE);if(NativeBackupArchiveStore.validActionId(value))archiveId=value;
         if(state!=null){groupIndex=Math.max(0,state.getInt("recovery.group",0));recordIndex=state.getInt("recovery.record",-1);partIndex=Math.max(0,state.getInt("recovery.part",0));pageIndex=Math.max(0,state.getInt("recovery.page",0));}
-        LinearLayout root=column();root.setTag("recovered_modules_host");root.setBackground(WorkbenchTheme.backdrop());root.setSaveEnabled(false);
+        LinearLayout root=column();root.setTag("recovered_modules_host");root.setBackground(WorkbenchTheme.backdrop(this));root.setSaveEnabled(false);
         if(Build.VERSION.SDK_INT>=30){getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return WindowInsets.CONSUMED;});}else root.setFitsSystemWindows(true);
         LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(8),dp(8),dp(8),dp(8));
         back=button("返回",this::goBack);back.setTag("recovery_back");header.addView(back,new LinearLayout.LayoutParams(dp(64),dp(48)));

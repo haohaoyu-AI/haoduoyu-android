@@ -268,7 +268,7 @@ final class NativeIdeasPanel extends LinearLayout {
         actions.addView(note);
         if (matches(0, item)) {
             Button convert = button("转成待办");
-            convert.setTextColor(WorkbenchTheme.ACCENT);
+            convert.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(convert.getContext(),WorkbenchTheme.ACCENT));
             convert.setOnClickListener(v -> openConversion(item.key, item.text));
             actions.addView(convert);
         }
@@ -440,7 +440,7 @@ final class NativeIdeasPanel extends LinearLayout {
         TextView view = new TextView(activity);
         view.setText(text);
         view.setTextSize(size);
-        view.setTextColor(color);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color));
         return view;
     }
 

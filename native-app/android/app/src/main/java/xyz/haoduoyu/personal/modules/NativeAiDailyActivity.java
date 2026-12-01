@@ -96,7 +96,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         for (Button button : new Button[]{remindersTab, reportsTab, onePageTab}) {
             boolean active = button == ("reminders".equals(selectedTab) ? remindersTab : "reports".equals(selectedTab) ? reportsTab : onePageTab);
             button.setSelected(active);
-            button.setTextColor(active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
+            button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED));
         }
         calendar.setVisibility("onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
     }

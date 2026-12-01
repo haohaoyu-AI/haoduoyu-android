@@ -68,7 +68,7 @@ public final class NativeSettingsSheet {
             @SuppressWarnings("deprecation") @Override public void onBackPressed() { handleBack(); }
         };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        FrameLayout host = new FrameLayout(activity); host.setBackground(WorkbenchTheme.backdrop());
+        FrameLayout host = new FrameLayout(activity); host.setBackground(WorkbenchTheme.backdrop(activity));
         host.setTag("native_settings_host");
         panel = new LinearLayout(activity); panel.setOrientation(LinearLayout.VERTICAL);
         host.addView(panel, new FrameLayout.LayoutParams(-1, -1));
@@ -212,6 +212,6 @@ public final class NativeSettingsSheet {
     }
     private LinearLayout.LayoutParams rowParams() { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(10); return lp; }
     private int dp(int value) { return WorkbenchTheme.dp(activity, value); }
-    private TextView text(String value, int size, int color) { TextView v = new TextView(activity); v.setText(value); v.setTextSize(size); v.setTextColor(color); return v; }
+    private TextView text(String value, int size, int color) { TextView v = new TextView(activity); v.setText(value); v.setTextSize(size); v.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(v.getContext(),color)); return v; }
     private Button button(String value) { Button v = new Button(activity); v.setText(value); WorkbenchTheme.button(v); return v; }
 }

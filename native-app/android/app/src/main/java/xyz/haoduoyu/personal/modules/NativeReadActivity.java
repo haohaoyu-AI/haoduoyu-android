@@ -58,7 +58,7 @@ public abstract class NativeReadActivity extends Activity {
         v.setMinHeight(dp(48)); v.setMinimumHeight(dp(48)); v.setPadding(dp(8),dp(4),dp(8),dp(4));xyz.haoduoyu.personal.WorkbenchTheme.button(v);return v;
     }
     protected void createPage(String title) {
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackground(xyz.haoduoyu.personal.WorkbenchTheme.backdrop());
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackground(xyz.haoduoyu.personal.WorkbenchTheme.backdrop(this));
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
