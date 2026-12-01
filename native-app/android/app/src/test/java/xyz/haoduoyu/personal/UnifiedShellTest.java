@@ -97,6 +97,47 @@ public final class UnifiedShellTest {
         assertEquals(previous,Shadows.shadowOf(web).getLastEvaluatedJavascript());
     }
 
+    private static final class AudioRequest extends android.webkit.PermissionRequest {
+        final android.net.Uri origin;
+        final String[] requested;
+        String[] granted;
+        boolean denied;
+        AudioRequest(String source, String... resources) {
+            origin = android.net.Uri.parse(source);
+            requested = resources;
+        }
+        public android.net.Uri getOrigin() { return origin; }
+        public String[] getResources() { return requested; }
+        public void grant(String[] resources) { granted = resources; }
+        public void deny() { denied = true; }
+    }
+
+    @Test public void microphoneRequiresCurrentTrustedPageAndAudioOnlyRuntimeGrant() throws Exception {
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        WebView web = (WebView) field(MainActivity.class, "web").get(activity);
+        android.webkit.WebChromeClient chrome = Shadows.shadowOf(web).getWebChromeClient();
+        String audio = android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE;
+        AudioRequest foreign = new AudioRequest("https://example.org", audio);
+        chrome.onPermissionRequest(foreign);
+        assertTrue(foreign.denied);
+        AudioRequest mixed = new AudioRequest("https://haoduoyu.xyz", audio,
+                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+        chrome.onPermissionRequest(mixed);
+        assertTrue(mixed.denied);
+        AudioRequest trusted = new AudioRequest("https://haoduoyu.xyz", audio);
+        chrome.onPermissionRequest(trusted);
+        assertNull(trusted.granted);
+        assertFalse(trusted.denied);
+        activity.onRequestPermissionsResult(501, new String[]{android.Manifest.permission.RECORD_AUDIO},
+                new int[]{android.content.pm.PackageManager.PERMISSION_GRANTED});
+        assertArrayEquals(new String[]{audio}, trusted.granted);
+        web.loadUrl("https://example.org");
+        AudioRequest stale = new AudioRequest("https://haoduoyu.xyz", audio);
+        chrome.onPermissionRequest(stale);
+        assertTrue(stale.denied);
+    }
+
     @Test public void ordinaryLaunchOpensTheShellWithoutAnExtra() throws Exception {
         controller = Robolectric.buildActivity(MainActivity.class).setup();
         WebView web = (WebView) field(MainActivity.class, "web").get(controller.get());
