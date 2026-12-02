@@ -82,6 +82,68 @@ jobs:
             validation/native-ai-daily-renders/ai-daily-reminders-360.png
             validation/native-current-review/*-review-360.png
           if-no-files-found: error
+  cold-start:
+    # Launcher entry and first screen on a real emulator: the PR base build versus this
+    # head, offline and online, with and without local records, plus an in-place upgrade.
+    # Synthetic records only; sync is never authorized, so nothing reaches the website.
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the base and head previews with one debug key
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/apks" validation/cold-start
+          for side in base head; do
+            root="$GITHUB_WORKSPACE"; [ "$side" = base ] && root="$RUNNER_TEMP/base"
+            cd "$root/native-app/android"
+            sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+            gradle --console=plain :app:assembleCloudPreview
+            name=after; [ "$side" = base ] && name=before
+            cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/apks/$name.apk"
+          done
+          cd "$GITHUB_WORKSPACE"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          for name in before after; do
+            "$bt/aapt" dump badging "$RUNNER_TEMP/apks/$name.apk" > "validation/cold-start/$name-badging.txt"
+            "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/apks/$name.apk" | grep 'certificate SHA-256' > "$RUNNER_TEMP/$name-cert.txt"
+          done
+          cmp "$RUNNER_TEMP/before-cert.txt" "$RUNNER_TEMP/after-cert.txt"
+          echo "base $BASE_SHA, head $HEAD_SHA (merge $(git rev-parse HEAD))" > validation/cold-start/builds.txt
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cold-start both builds on an Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/cold_start.py --before ${{ runner.temp }}/apks/before.apk --after ${{ runner.temp }}/apks/after.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-cold-start
+          path: validation/cold-start/
+          if-no-files-found: error
   baseline:
     runs-on: ubuntu-latest
     steps:
