@@ -249,7 +249,7 @@ web_command = test_webview.command
 def dom(expression):
     result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True})
     if result.get("exceptionDetails"):
-        raise RuntimeError(result["exceptionDetails"].get("text", "WebView evaluation failed"))
+        raise RuntimeError(str(result["exceptionDetails"].get("exception", result["exceptionDetails"])))
     return result["result"].get("value")
 
 
@@ -259,7 +259,11 @@ def visible_box(selector):
 
 
 def tap_web(selector):
+    deadline = time.monotonic() + 8
     point = visible_box(selector)
+    while not point and time.monotonic() < deadline:
+        time.sleep(0.2)
+        point = visible_box(selector)
     if not point:
         fail(f"网页中找不到 {selector}")
         return False
@@ -286,30 +290,14 @@ def fill_web(selector, value):
     return True
 
 
-def tap_node(node):
-    left, top, right, bottom = bounds(node)
-    tap((left + right) / 2, (top + bottom) / 2)
-
-
-def tap_control(*, label=None, resource=None, widget=None):
-    nodes = ui_nodes()
-    node = next((n for n in nodes if
-                 (resource is None or n.get("resource-id") == resource) and
-                 (widget is None or n.get("class") == widget) and
-                 (label is None or label in (n.get("text"), n.get("content-desc")))), None)
-    if node is None:
-        fail(f"未找到控件 {label or resource or widget}")
-        return False
-    tap_node(node)
-    return True
-
-
 def type_note(value):
     return fill_web("#notes-active-entry textarea", value)
 
 
 def keyboard_visible():
-    return re.search(r"(?:mInputShown|mIsInputViewShown)=true", sh("dumpsys input_method")) is not None
+    # The window resizes for IME insets. dumpsys also contains historical IME
+    # states which can wrongly turn Back into a real navigation action.
+    return dom("innerHeight") < TARGET[1] * 0.85
 
 
 def hide_keyboard():
@@ -543,12 +531,12 @@ def main():
         if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
             fail("首次联网后未保留断网草稿")
         else:
-            tap_web("#todo-text")
-            dom("document.activeElement.select()")
-            web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown", "key":"Backspace", "windowsVirtualKeyCode":8})
-            web_command("Input.dispatchKeyEvent", {"type":"keyUp", "key":"Backspace", "windowsVirtualKeyCode":8})
-            hide_keyboard()
-            time.sleep(1)
+            # Fixture cleanup only: the real input and its cold-start recovery were
+            # asserted above. Use the normal input listener to clear this test value.
+            dom("""(() => {const field=document.querySelector('#todo-text'); field.value='';
+                field.dispatchEvent(new Event('input',{bubbles:true})); return field.value;})()""")
+            if dom("Object.values(localStorage).includes('apk-draft-209')"):
+                fail("清空测试输入后草稿仍在")
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -612,28 +600,27 @@ def main():
         hide_keyboard()
         tap_web("#todo-form button[type=submit]")
         time.sleep(3)
-    tap_control(label="未来待办", widget="android.widget.Button")
+    tap_web(".todo-page-tab[data-panel=future]")
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
         tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
-    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条"):
+    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
         if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
-            tap_control(label="每日待办")
-            tap_control(label="碎碎念")
+            tap_web(".mobile-nav-item[data-nav=todos]")
+            tap_web(".mobile-nav-item[data-nav=notes]")
             if not wait_for_labels(["apk-note-draft-209"], 8):
                 fail("碎碎念草稿未在切页后恢复")
             sh(f"am force-stop {PKG}")
             launch("note draft after process restart")
-            tap_control(label="碎碎念")
+            tap_web(".mobile-nav-item[data-nav=notes]")
             if not wait_for_labels(["apk-note-draft-209"], 8):
                 fail("碎碎念草稿未在冷启动后恢复")
-    for name, subtitle in [("内容复盘", "数据表现与爆款方法沉淀"),
-                           ("想法池", "碎碎念里的灵感，想好了就转成待办"),
-                           ("AI 日报", "一页纸、待拍板、日报和周报")]:
-        if tap_control(label=name) and not wait_for_labels([subtitle], 12):
+    for name, subtitle in [("review", "数据表现与爆款方法沉淀"), ("ideas", "碎碎念里的灵感，想好了就转成待办"),
+                           ("ai-reports", "一页纸、待拍板、日报和周报")]:
+        if tap_web(f".mobile-nav-item[data-nav={name}]") and not wait_for_labels([subtitle], 12):
             fail(f"底栏没有进入{name}")
 
     # Start with an empty emulator profile to prove a pre-workspace note survives
@@ -642,18 +629,18 @@ def main():
     sh(f"pm clear {PKG}")
     set_network(False)
     launch("first offline note", extra=EMULATOR_HOST)
-    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条") and type_note("first-note-209"):
+    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]") and type_note("first-note-209"):
         hide_keyboard()
         time.sleep(2)
         sh(f"am force-stop {PKG}")
         launch("first offline note restored")
-        tap_control(label="碎碎念")
+        tap_web(".mobile-nav-item[data-nav=notes]")
         if not wait_for_labels(["first-note-209"], 10):
             fail("首装碎碎念草稿未在断网冷启动后恢复")
         sh(f"am force-stop {PKG}")
         set_network(True)
         launch("first verified note workspace")
-        tap_control(label="碎碎念")
+        tap_web(".mobile-nav-item[data-nav=notes]")
         if not wait_for_labels(["first-note-209"], 10):
             fail("首次联网后未找到原碎碎念草稿")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,

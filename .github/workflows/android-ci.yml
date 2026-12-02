@@ -86,6 +86,9 @@ jobs:
             validation/launcher/*.png
           if-no-files-found: error
   pwa-parity:
+    permissions:
+      contents: read
+      actions: read
     # The launcher page next to the production PWA: the same front-end files, the same viewport
     # and the same synthetic records from the website's own Worker, captured on an Android 14
     # emulator and in Chromium. Nothing is sent to the production website.
@@ -136,6 +139,19 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/cloudPreview/app-cloudPreview.apk | grep 'Android Debug'
           grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+      - name: Reuse the signed reviewer candidate for harness-only changes
+        if: github.head_ref == 'claude/pwa-local-shell' || github.ref_name == 'claude/pwa-local-shell'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Candidate 7b4fc149. The reviewer tests this exact binary. When the
+          # Android tree changes (or the artifact expires), use this run's build.
+          if [[ "$(git rev-parse HEAD:native-app/android)" == 10e872c0e691822cad34e803c4377f9c758f1b0f ]]; then
+            if gh run download 46929064293 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
+              (cd "$RUNNER_TEMP/handed-off" && echo 'a21bd159091084857f9dd2ba13a0220edb44066cdc1e73b7c4f0ccd37835bee3  app-cloudPreview.apk' | sha256sum -c -)
+              cp "$RUNNER_TEMP/handed-off/app-cloudPreview.apk" native-app/android/app/build/outputs/apk/cloudPreview/
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: cloud-preview
