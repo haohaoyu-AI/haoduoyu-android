@@ -100,12 +100,24 @@ def ui_nodes(save_as=None):
                                 capture_output=True, text=True, timeout=60)
         if "dumped" in dumped.stdout:
             raw = adb("exec-out", "cat", "/sdcard/ui.xml")
+            try:
+                nodes = list(ET.fromstring(raw).iter("node"))
+            except ET.ParseError:
+                continue
+            # Immediately after the locale reboot the runner's System UI sometimes
+            # offers to close *System UI*. Wait for that process. Never dismiss an
+            # ANR belonging to the app under test.
+            if any(n.get("text") == "系统界面没有响应" for n in nodes):
+                wait = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_wait"), None)
+                if wait is not None:
+                    (OUT / "runner-system-ui-anr.xml").write_text(raw, encoding="utf-8")
+                    l, t, r, b = bounds(wait)
+                    tap((l+r)/2, (t+b)/2)
+                    time.sleep(2)
+                    continue
             if save_as:
                 (OUT / f"{save_as}.xml").write_text(raw, encoding="utf-8")
-            try:
-                return list(ET.fromstring(raw).iter("node"))
-            except ET.ParseError:
-                pass
+            return nodes
         time.sleep(1)
     return []
 
@@ -247,10 +259,23 @@ web_command = test_webview.command
 
 
 def dom(expression):
-    result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True})
+    result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
     if result.get("exceptionDetails"):
         raise RuntimeError(str(result["exceptionDetails"].get("exception", result["exceptionDetails"])))
     return result["result"].get("value")
+
+
+def saved_composer_values():
+    return dom("""new Promise((resolve, reject) => {
+        const open = indexedDB.open('haoduoyu-apk-composers');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const read = db.transaction('meta').objectStore('meta').getAll();
+          read.onsuccess = () => { db.close(); resolve(read.result.map(row => row.value)); };
+          read.onerror = () => { db.close(); reject(read.error); };
+        };
+    })""")
 
 
 def visible_box(selector):
@@ -513,7 +538,7 @@ def main():
     # screenshot dataset. Clear the synthetic draft before taking the online pair.
     drafted = fill_web("#todo-text", "apk-draft-209")
     if drafted:
-        if not dom("Object.values(localStorage).includes('apk-draft-209')"):
+        if "apk-draft-209" not in saved_composer_values():
             fail("实际输入后，本机存储没有草稿")
         sh(f"am force-stop {PKG}")
         launch("fresh offline draft after process restart")
@@ -544,7 +569,7 @@ def main():
             # asserted above. Use the normal input listener to clear this test value.
             dom("""(() => {const field=document.querySelector('#todo-text'); field.value='';
                 field.dispatchEvent(new Event('input',{bubbles:true})); return field.value;})()""")
-            if dom("Object.values(localStorage).includes('apk-draft-209')"):
+            if "apk-draft-209" in saved_composer_values():
                 fail("清空测试输入后草稿仍在")
     screencap("today", box)
 
@@ -705,4 +730,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        fail(str(error))
+        (OUT / "runner-logcat.txt").write_text(adb("logcat", "-d", "-t", "800", check=False))
+        ui_nodes(save_as="runner-last-screen")
+        raise

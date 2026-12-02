@@ -4,6 +4,57 @@ let firstOffline = false, guestRuntime;
 const guestScope = "apk-first-install", websiteRuntime = getOfflineRuntime;
 getOfflineRuntime = () => firstOffline ? guestRuntime : websiteRuntime();
 
+const composerPrefix = "haoduoyu.apk.draft:";
+const recoveryPrefix = "pending:";
+const composerValues = new Map();
+let composerDatabase, openingComposers;
+const storedKeys = prefix => Object.keys(localStorage).filter(key => key.startsWith(prefix));
+async function loadComposers() {
+  const db = await openOfflineDB({name: "haoduoyu-apk-composers"});
+  const old = storedKeys(composerPrefix), pending = storedKeys(recoveryPrefix + composerPrefix);
+  const rows = await db.transaction(["meta"], "readwrite", async tx => {
+    // Earlier previews used WebView localStorage. Keep their unfinished entries.
+    if (!(await tx.get("meta", "imported"))) {
+      for (const key of old) {
+        await tx.put("meta", {key, value: localStorage.getItem(key)});
+      }
+      await tx.put("meta", {key: "imported"});
+    }
+    for (const saved of pending) {
+      const key = saved.slice(recoveryPrefix.length), value = localStorage.getItem(saved);
+      if (value) await tx.put("meta", {key, value});
+      else await tx.delete("meta", key);
+    }
+    return tx.getAll("meta");
+  });
+  for (const row of rows) if (row.key.startsWith(composerPrefix)) composerValues.set(row.key, row.value);
+  composerDatabase = db;
+  for (const key of [...old, ...pending]) localStorage.removeItem(key);
+}
+function saveComposers(changes) {
+  for (const [key, value] of changes) {
+    if (value) composerValues.set(key, value);
+    else composerValues.delete(key);
+  }
+  const backup = () => {
+    for (const [key] of changes) localStorage.setItem(recoveryPrefix + key, composerValues.get(key) || "");
+  };
+  if (!composerDatabase) { backup(); return; }
+  // The original website DB adapter uses a strict-durability IndexedDB transaction.
+  // localStorage can still lose the last typed text on abrupt Android process death.
+  composerDatabase.transaction(["meta"], "readwrite", async tx => {
+    for (const [key, value] of changes) {
+      if (value) await tx.put("meta", {key, value});
+      else await tx.delete("meta", key);
+    }
+  }).then(() => {
+    for (const [key] of changes) localStorage.removeItem(recoveryPrefix + key);
+  }).catch(() => {
+    backup();
+    toast("本机存储暂不可用，草稿已暂存。", true);
+  });
+}
+
 function offlineDraftRuntime(db) {
   const journal = createDraftJournal({db, getScope: () => guestScope});
   return {
@@ -55,6 +106,14 @@ async function localRead(path, options) {
   throw new Error("首次读取这项内容需要联网。");
 }
 api = async function(path, options = {}) {
+  if (path === "/auth/me") await (openingComposers ??= loadComposers().catch(() => {
+    for (const key of storedKeys(composerPrefix)) composerValues.set(key, localStorage.getItem(key));
+    for (const saved of storedKeys(recoveryPrefix + composerPrefix)) {
+      const key = saved.slice(recoveryPrefix.length), value = localStorage.getItem(saved);
+      if (value) composerValues.set(key, value);
+      else composerValues.delete(key);
+    }
+  }));
   if (path === "/auth/me" && !firstOffline && !navigator.onLine && !localStorage.getItem("apk.hasWorkspace")) {
     const db = await openOfflineDB();
     try {
@@ -71,7 +130,8 @@ api = async function(path, options = {}) {
     const verified = websiteRuntime()?.state.verifiedScope;
     if (verified) {
       localStorage.setItem("apk.hasWorkspace", "1");
-      if (localStorage.getItem("apk.firstOfflineDrafts")) await attachFirstDrafts(verified);
+      if (localStorage.getItem("apk.firstOfflineDrafts") ||
+          Array.from(composerValues.keys()).some(key => key.endsWith(":first-install"))) await attachFirstDrafts(verified);
     }
   }
   return value;
@@ -85,18 +145,16 @@ apiNetwork = function(path, options = {}) {
 function bindComposer(model, slot) {
   const scope = firstOffline ? null : getOfflineRuntime()?.state.scope;
   if (model.apkDraftKey || (!firstOffline && !scope)) return model;
-  const prefix = "haoduoyu.apk.draft:" + slot + ":";
+  const prefix = composerPrefix + slot + ":";
   const key = prefix + (scope || "first-install");
   const unbound = prefix + "first-install";
   if (scope && localStorage.getItem("apk.firstDraftScope") === scope &&
-      localStorage.getItem(key) === null && localStorage.getItem(unbound) !== null) {
-    localStorage.setItem(key, localStorage.getItem(unbound));
-    localStorage.removeItem(unbound);
+      !composerValues.has(key) && composerValues.has(unbound)) {
+    saveComposers([[key, composerValues.get(unbound)], [unbound, ""]]);
   }
-  let value = localStorage.getItem(key) ?? model.draft;
+  let value = composerValues.get(key) ?? model.draft;
   Object.defineProperty(model, "draft", {configurable: true, get: () => value, set: raw => {
-    if (raw) localStorage.setItem(key, raw);
-    else localStorage.removeItem(key);
+    if (value !== raw) saveComposers([[key, raw]]);
     value = raw;
   }});
   model.apkDraftKey = key;
