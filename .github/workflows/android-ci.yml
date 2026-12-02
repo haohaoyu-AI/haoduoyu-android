@@ -1,15 +1,14 @@
 name: Android CI
 on:
   pull_request:
+    branches-ignore: [claude/pwa-local-shell]
   push:
-    branches: [claude/pwa-local-shell]
-concurrency:
-  group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+    branches: ['codex/pwa-audit-run-*']
 permissions:
   contents: read
 jobs:
   preview:
+    if: github.event_name == 'pull_request'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -40,6 +39,11 @@ jobs:
           grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-preview
+          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
+          if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
         run: gradle --console=plain :app:testCloudPreviewUnitTest
@@ -86,6 +90,9 @@ jobs:
             validation/launcher/*.png
           if-no-files-found: error
   pwa-parity:
+    permissions:
+      actions: read
+      contents: read
     # The launcher page next to the production PWA: the same front-end files, the same viewport
     # and the same synthetic records from the website's own Worker, captured on an Android 14
     # emulator and in Chromium. Nothing is sent to the production website.
@@ -118,29 +125,24 @@ jobs:
                   bad.append(name)
           print("checked", len(source["files"]), "files against haoduoyu-web", source["source_commit"])
           sys.exit("differs from production: " + ", ".join(bad) if bad else 0)
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Build the preview APK
-        working-directory: native-app/android
+      - name: Read the pinned product artifact
+        id: candidate
         run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleCloudPreview
-          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
-            > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/cloudPreview/app-cloudPreview.apk | grep 'Android Debug'
-          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-          grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-      - uses: actions/upload-artifact@v4
+          echo "run=$(jq -r .run .github/pwa-parity/candidate.json)" >> "$GITHUB_OUTPUT"
+      - name: Download the candidate APK built for PR 7
+        uses: actions/download-artifact@v4
         with:
+          run-id: ${{ steps.candidate.outputs.run }}
           name: cloud-preview
-          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
-          if-no-files-found: error
+          github-token: ${{ github.token }}
+          path: validation/candidate
+      - name: Verify candidate APK identity
+        run: |
+          mkdir -p validation/pwa-parity
+          jq -r '.sha256 + "  validation/candidate/app-cloudPreview.apk"' .github/pwa-parity/candidate.json | sha256sum --check
+          cp .github/pwa-parity/candidate.json validation/pwa-parity/
+          sha256sum validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-sha256.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-badging.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -189,7 +191,10 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk --baseline ${{ runner.temp }}/baseline/docs/pwa-baseline/209/1x
+          script: python .github/scripts/pwa_parity.py --apk validation/candidate/app-cloudPreview.apk --baseline ${{ runner.temp }}/baseline/docs/pwa-baseline/209/1x
+      - name: Report differences by region at 360x800
+        if: always()
+        run: python .github/scripts/pwa_region_differences.py "$RUNNER_TEMP/baseline/docs/pwa-baseline/209/1x" validation/pwa-parity validation/pwa-parity/regions
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -197,6 +202,7 @@ jobs:
           path: validation/pwa-parity/
           if-no-files-found: error
   baseline:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
