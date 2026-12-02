@@ -15,9 +15,8 @@ import java.util.Set;
  * the installed Edge PWA, but the document, script, styles and icons always come from the package:
  * the first screen never waits for the network. Only {@code /api/} requests reach the website.
  *
- * <p>Two runtime adaptations make a WebView behave like the standalone PWA window, which WebView
- * cannot declare itself: {@code (display-mode: standalone)} is treated as true in the page's media
- * queries and in its one stylesheet rule. Nothing else in the files is changed.
+ * <p>The host adapts standalone media queries, touch focus and CJK text rendering. The packaged
+ * host module also preserves drafts before a website workspace has been verified.
  */
 public final class LocalShell {
     public static final String HOST = "haoduoyu.xyz";

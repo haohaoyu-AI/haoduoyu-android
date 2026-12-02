@@ -128,14 +128,14 @@ jobs:
       - name: Download the candidate APK built for PR 7
         uses: actions/download-artifact@v4
         with:
-          run-id: 46926604307
+          run-id: 46927519689
           name: cloud-preview
           github-token: ${{ github.token }}
           path: validation/candidate
       - name: Verify candidate APK identity
         run: |
           mkdir -p validation/pwa-parity
-          echo "eca651d13ecba81a02748b323e36ca0be2286edc5fa66de4588f974e201127d7  validation/candidate/app-cloudPreview.apk" | sha256sum --check
+          echo "d69e4d4b56c5265d6986a95aa28728f547c10647e711dd9e19064c481a65b334  validation/candidate/app-cloudPreview.apk" | sha256sum --check
           sha256sum validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-sha256.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-badging.txt
       - uses: actions/setup-node@v4
