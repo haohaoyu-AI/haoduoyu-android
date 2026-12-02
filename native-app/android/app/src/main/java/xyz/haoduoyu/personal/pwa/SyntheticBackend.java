@@ -26,7 +26,9 @@ import java.util.regex.Pattern;
  * points the page's {@code /api/} reads at a loopback test server running the website's own Worker
  * on synthetic records, so the PWA in a desktop browser and this APK show the same data. The page
  * itself still comes from the package. Writes are refused and every other request is blocked, so a
- * test run can never reach the production website. On a phone (non-emulator hardware) the extra is
+ * legacy fixtures can never reach the production website. The current fixture uses an adb-reversed
+ * loopback origin for genuine WebView requests, including request bodies and origins.
+ * On a phone (non-emulator hardware) the extra is
  * ignored and the stored value is never read.
  */
 public final class SyntheticBackend {

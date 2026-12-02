@@ -4,7 +4,7 @@
   "source_directory": "public",
   "production_release": "网页／PWA 第 209 版（2026-12-02 02:26 北京时间切流 100%）",
   "shell_version": "21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23",
-  "note": "Bytes are copied unchanged. The APK serves them at https://haoduoyu.xyz/ from the package; see LocalShell.java for the two runtime adaptations.",
+  "note": "Bytes are copied unchanged. The APK serves them at https://haoduoyu.xyz/ from the package; Android-only adaptations are in LocalShell.java and pwa-host.js (window mode, touch focus, CJK weight, first offline launch and draft persistence).",
   "files": {
     "app.js": "600aaf5ee5330ef726002f8a4da32f0053c4ff339e3487ebc7fbded2e41d41e1",
     "favicon.svg": "3e8f3efa9f1c0001145ff4f7f1f736c0feb815182e2a448b00f0d7b73238cb6b",

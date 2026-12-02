@@ -1,12 +1,50 @@
 // This prefix runs in the same module as the pinned website build. A first offline launch
 // has no verified website workspace. Its empty local view only holds unsubmitted drafts.
-let firstOffline = false;
+let firstOffline = false, guestRuntime;
+const guestScope = "apk-first-install", websiteRuntime = getOfflineRuntime;
+getOfflineRuntime = () => firstOffline ? guestRuntime : websiteRuntime();
+
+function offlineDraftRuntime(db) {
+  const journal = createDraftJournal({db, getScope: () => guestScope});
+  return {
+    state: {scope: guestScope, verifiedScope: null, online: false, phase: "offline"},
+    retainDrafts: journal.capture, retainedDrafts: journal.list, retainedDraftRecords: journal.records,
+    flushDrafts: journal.flush, discardUnsentNoteDraft: journal.discardUnsent,
+    discardSelectedDraft: journal.discardSelected, purgeVerifiedNoteDrafts: journal.purgeVerified,
+    purgeUserDeletedNoteDrafts: journal.purgeUserDeleted,
+  };
+}
+
+// Move only editor snapshots, in one local transaction. No request or outbox operation
+// is created. Archived copies retain their owner, write ID and original revision.
+async function attachFirstDrafts(scope) {
+  const db = await openOfflineDB();
+  try {
+    await db.transaction(["meta"], "readwrite", async tx => {
+      for (const row of await tx.getAll("meta")) {
+        if (row.scope !== guestScope || row.draft_kind !== "note_entry") continue;
+        const key = entityKey(scope, JSON.parse(row.key)[1]);
+        if (await tx.get("meta", key)) throw new Error("目标工作区草稿已存在，两个版本均已保留。");
+        await tx.put("meta", {...row, key, scope});
+        await tx.delete("meta", row.key);
+      }
+    });
+    localStorage.removeItem("apk.firstOfflineDrafts");
+  } finally { db.close(); }
+}
 const originalCall = api, originalNetwork = apiNetwork;
 const reconnectMessage = "首次连接网站后即可提交，本机草稿已保留。";
 async function localRead(path, options) {
   const route = path.split("?")[0];
-  if ((options.method || "GET") !== "GET") throw new Error(reconnectMessage);
+  if ((options.method || "GET") !== "GET") throw Object.assign(new Error(reconnectMessage), {localNotSaved: true});
   if (route === "/auth/me") return {id: "apk-local-draft", username: "本机草稿"};
+  const params = new URL(path, location.href).searchParams;
+  const date = params.get("date") || bjtDate();
+  const category = params.get("category") || "life";
+  if (route === "/note-entries") return {date, category, labels_version: 3, entries: [], can_edit: true};
+  if (route === "/note-entries/labels") return {labels_version: 3, labels: [], archived_labels: []};
+  if (route === "/daily-notes") return {date, text: "", version: 0, updated_at: null, deleted: false, can_edit: false};
+  if (route === "/daily-scores") return params.has("month") ? {items: []} : {date, score: null, version: 0, can_edit: false};
   if (route === "/accounts") return [];
   if (route === "/todos" || route === "/unscheduled-todos" || route === "/todo-templates")
     return {items: [], completed_mode: "strike", preferences_version: 0};
@@ -14,12 +52,26 @@ async function localRead(path, options) {
   throw new Error("首次读取这项内容需要联网。");
 }
 api = async function(path, options = {}) {
-  if (path === "/auth/me" && !firstOffline && !navigator.onLine) {
+  if (path === "/auth/me" && !firstOffline && !navigator.onLine && !localStorage.getItem("apk.hasWorkspace")) {
     const db = await openOfflineDB();
-    try { firstOffline = !(await identityMethods(db, Date.now).readIdentity()); }
-    finally { db.close(); }
+    try {
+      if (!(await identityMethods(db, Date.now).readIdentity())) {
+        guestRuntime = offlineDraftRuntime(db);
+        firstOffline = true;
+        localStorage.setItem("apk.firstOfflineDrafts", "1");
+      }
+    } finally { if (!firstOffline) db.close(); }
   }
-  return firstOffline ? localRead(path, options) : originalCall(path, options);
+  if (firstOffline) return localRead(path, options);
+  const value = await originalCall(path, options);
+  if (path === "/auth/me") {
+    const verified = websiteRuntime()?.state.verifiedScope;
+    if (verified) {
+      localStorage.setItem("apk.hasWorkspace", "1");
+      if (localStorage.getItem("apk.firstOfflineDrafts")) await attachFirstDrafts(verified);
+    }
+  }
+  return value;
 };
 apiNetwork = function(path, options = {}) {
   return firstOffline ? localRead(path, options) : originalNetwork(path, options);
@@ -61,7 +113,8 @@ current2 = function() {
 };
 
 window.addEventListener("online", () => {
-  if (firstOffline) location.reload();
+  if (firstOffline) guestRuntime.flushDrafts().then(() => location.reload()).catch(() =>
+    toast("草稿暂未保存，请保留页面并重试。", true));
 });
 
 // reportFullyDrawn is meaningful only after today's read succeeded and its controls
@@ -99,3 +152,34 @@ function distinguishChineseWeights() {
     document.documentElement.style.setProperty("--apk-semibold", "650");
 }
 distinguishChineseWeights();
+
+// Opening a note uses the website's own focus and "nearest" scroll. WebView shrinks
+// the layout for the IME. Restore the full-height alignment when it expands again,
+// unless the user has scrolled the document or left the editor in the meantime.
+let notePlacement;
+const websiteOpenEditor = openEditor;
+openEditor = function(key) {
+  const height = innerHeight;
+  const previousTop = scrollY;
+  websiteOpenEditor(key);
+  const card = document.querySelector("#notes-composer");
+  if (!card || !card.contains(document.activeElement)) return;
+  const rect = card.getBoundingClientRect();
+  const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  const visibleBottom = height - padding;
+  if (rect.height >= visibleBottom) return;
+  const top = rect.top + scrollY;
+  const desired = Math.max(0, Math.min(previousTop, top), rect.bottom + scrollY - visibleBottom);
+  notePlacement = {height, desired, card, shrank: false};
+};
+addEventListener("touchmove", () => { notePlacement = null; }, {passive: true});
+addEventListener("resize", () => {
+  const p = notePlacement;
+  if (!p) return;
+  if (!p.card.isConnected || p.card.hidden) { notePlacement = null; return; }
+  if (innerHeight < p.height - 80) p.shrank = true;
+  if (p.shrank && innerHeight >= p.height - 1) {
+    notePlacement = null;
+    requestAnimationFrame(() => { if (p.card.isConnected && !p.card.hidden) scrollTo(0, p.desired); });
+  }
+});

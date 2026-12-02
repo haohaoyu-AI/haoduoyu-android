@@ -3,7 +3,7 @@
 
 The website's own Worker runs on the runner with synthetic records (pwa_fixture_server.mjs).
 The APK under test is the CI-built preview, installed on an Android 14 emulator; it loads its
-packaged front end and, on the emulator only, reads /api/ from that fixture through 10.0.2.2.
+packaged front end and, on the emulator only, sends /api/ to that fixture over adb reverse.
 The emulator display is set so the APK's WebView is exactly 360x800 CSS px at 3x, the size the
 independent PWA baseline uses. The PWA side is the same production front-end build in Chromium as
 an installed phone app (standalone, touch, Edge Android user agent) at that size. Pages are reached
@@ -184,6 +184,34 @@ def screencap(name, box):
 
 def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
+
+
+def tap_node(node):
+    left, top, right, bottom = bounds(node)
+    tap((left + right) / 2, (top + bottom) / 2)
+
+
+def tap_control(*, label=None, resource=None, widget=None):
+    nodes = ui_nodes()
+    node = next((n for n in nodes if
+                 (resource is None or n.get("resource-id") == resource) and
+                 (widget is None or n.get("class") == widget) and
+                 (label is None or label in (n.get("text"), n.get("content-desc")))), None)
+    if node is None:
+        fail(f"未找到控件 {label or resource or widget}")
+        return False
+    tap_node(node)
+    return True
+
+
+def keyboard_visible():
+    return re.search(r"(?:mInputShown|mIsInputViewShown)=true", sh("dumpsys input_method")) is not None
+
+
+def hide_keyboard():
+    if keyboard_visible():
+        sh("input keyevent KEYCODE_BACK")
+        time.sleep(0.5)
 
 
 def tap_label(label, fallback):
@@ -435,8 +463,15 @@ def main():
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
-        if name == "future" and "mInputShown=true" in sh("dumpsys input_method"):
+        if name == "future" and keyboard_visible():
             fail("切换未来待办意外弹出软键盘")
+        if name == "editor":
+            if not wait_for_labels(["未发送", "取消"], 8):
+                fail("碎碎念没有打开可编辑的写入面板")
+            # Keep the immediate interaction as well as the stable, IME-free comparison.
+            screencap("editor-after-tap", box)
+            report["editor_ime_after_tap"] = keyboard_visible()
+            hide_keyboard()
         if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
@@ -468,28 +503,52 @@ def main():
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))
     # Capture first, then submit using the unmodified website writer to the local Worker.
     launch("public workspace write")
-    node = next((n for n in ui_nodes() if n.get("resource-id") == "todo-text"), None)
-    if node is not None:
-        ax, ay, bx, by = bounds(node)
-        tap((ax+bx)/2, (ay+by)/2)
+    if tap_control(resource="todo-text"):
         sh("input text apk-contract-209")
-        if "mInputShown=true" in sh("dumpsys input_method"):
-            sh("input keyevent KEYCODE_BACK")
-        add = find_node(ui_nodes(), "添加")
-        if add is not None:
-            ax, ay, bx, by = bounds(add)
-            tap((ax+bx)/2, (ay+by)/2)
-        time.sleep(5)
+        hide_keyboard()
+        tap_control(label="添加", widget="android.widget.Button")
+        time.sleep(3)
+    tap_control(label="未来待办", widget="android.widget.Button")
+    if tap_control(resource="todo-future-text"):
+        sh("input text apk-future-209")
+        hide_keyboard()
+        tap_control(label="添加", widget="android.widget.Button")
+        time.sleep(3)
+    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条"):
+        # Only the active note card owns a multi-line text field. Its generated ID
+        # includes the entry UUID, so locate the Android node by its WebView bounds.
+        def active_note():
+            return next((n for n in ui_nodes() if n.get("class") == "android.widget.EditText"
+                         and n.get("resource-id") != "diary-title-input"
+                         and bounds(n)[3] - bounds(n)[1] > 120), None)
+        field = active_note()
+        if field is None:
+            fail("新碎碎念没有可输入的编辑框")
+        else:
+            tap_node(field)
+            sh("input text apk-note-draft-209")
+            hide_keyboard()
+            time.sleep(2)
+            tap_control(label="每日待办")
+            tap_control(label="碎碎念")
+            if not wait_for_labels(["apk-note-draft-209"], 8):
+                fail("碎碎念草稿未在切页后恢复")
+            sh(f"am force-stop {PKG}")
+            launch("note draft after process restart")
+            tap_control(label="碎碎念")
+            if not wait_for_labels(["apk-note-draft-209"], 8):
+                fail("碎碎念草稿未在冷启动后恢复")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
-    if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos") or
+    if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos", "/api/v1/unscheduled-todos", "/api/v1/todo-parse") or
                          c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
         fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
-    if not any(c["text"] == "apk-contract-209" and c["status"] in (200, 201)
-               for c in writes if c.get("text")):
-        fail("公开工作区没有收到 APK 实际添加的合成待办")
+    for path, value in [("/api/v1/todos", "apk-contract-209"), ("/api/v1/unscheduled-todos", "apk-future-209")]:
+        receipts = [c for c in writes if c["path"] == path and c.get("text") == value and c["status"] in (200, 201)]
+        if len(receipts) != 1:
+            fail(f"公开工作区应只收到一次 {value} 的成功写入，实际 {len(receipts)} 次")
     rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")
