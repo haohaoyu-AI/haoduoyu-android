@@ -144,11 +144,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Candidate 7b4fc149. The reviewer tests this exact binary. When the
+          # Built at 4c02bd2. Keep the same signed file for this visual round. When the
           # Android tree changes (or the artifact expires), use this run's build.
-          if [[ "$(git rev-parse HEAD:native-app/android)" == 10e872c0e691822cad34e803c4377f9c758f1b0f ]]; then
-            if gh run download 46929064293 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
-              (cd "$RUNNER_TEMP/handed-off" && echo 'a21bd159091084857f9dd2ba13a0220edb44066cdc1e73b7c4f0ccd37835bee3  app-cloudPreview.apk' | sha256sum -c -)
+          if [[ "$(git rev-parse HEAD:native-app/android)" == e3163dc7cf474e3e3ccc1bc4135a9abf8e267d32 ]]; then
+            if gh run download 46931305641 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
+              (cd "$RUNNER_TEMP/handed-off" && echo '59b0ec105e4390e9ba198d7d671d5e0187bd94216d6ba2d91f1c517c17918424  app-cloudPreview.apk' | sha256sum -c -)
               cp "$RUNNER_TEMP/handed-off/app-cloudPreview.apk" native-app/android/app/build/outputs/apk/cloudPreview/
             fi
           fi

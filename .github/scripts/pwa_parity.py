@@ -308,11 +308,16 @@ def tap_web(selector):
 
 
 def fill_web(selector, value):
-    if not tap_web(selector):
-        return False
-    time.sleep(0.5)
-    if not dom("document.activeElement.matches(" + json.dumps(selector) + ")"):
-        fail(f"点按 {selector} 后焦点错误")
+    focused = "document.activeElement.matches(" + json.dumps(selector) + ")"
+    if not dom(focused):
+        if not tap_web(selector):
+            return False
+        deadline = time.monotonic() + 3
+        while not dom(focused) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    if not dom(focused):
+        active = dom("document.activeElement.outerHTML.slice(0,170)")
+        fail(f"点按 {selector} 后焦点错误：{active}")
         return False
     if dom("Boolean(document.activeElement.value)"):
         dom("document.activeElement.select()")
@@ -325,7 +330,13 @@ def fill_web(selector, value):
 
 
 def type_note(value):
-    return fill_web("#notes-active-entry textarea", value)
+    # “＋ 写一条” puts the caret in the editor. A second tap during the IME
+    # animation can hit the control which has just moved under the old position.
+    selector = "#notes-active-entry textarea"
+    deadline = time.monotonic() + 4
+    while not dom("document.activeElement.matches('#notes-active-entry textarea')") and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return fill_web(selector, value)
 
 
 def keyboard_visible():
@@ -645,7 +656,16 @@ def main():
     tap_web(".todo-page-tab[data-panel=future]")
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
-        tap_web("#todo-future-form button[type=submit]")
+        if "apk-future-209" not in saved_composer_values():
+            fail("未来待办草稿没有存入本机")
+        sh(f"am force-stop {PKG}")
+        launch("future draft after process restart")
+        tap_web(".todo-page-tab[data-panel=future]")
+        time.sleep(1)
+        if dom("document.querySelector('#todo-future-text')?.value") != "apk-future-209":
+            fail("未来待办草稿未在冷启动后恢复")
+        else:
+            tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
     if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
         if type_note("apk-note-write-209"):
