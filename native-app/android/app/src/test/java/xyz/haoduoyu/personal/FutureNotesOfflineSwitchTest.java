@@ -146,6 +146,8 @@ public final class FutureNotesOfflineSwitchTest {
 
         button(activity, "碎碎念").performClick();
         NativeNotesPanel notes = assertNotes(activity);
+        assertTrue(cardText(notes, OFFLINE_NOTE), cardText(notes, OFFLINE_NOTE).contains("已存本机 · 待同步"));
+        assertFalse(cardText(notes, RUN), cardText(notes, RUN).contains("待同步"));
         measureWorkbench(activity);
         capture(activity, mode + "-notes-offline");
 

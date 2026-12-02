@@ -621,14 +621,16 @@ final class NativeNotesPanel extends ScrollView {
         List<String> tags = new ArrayList<>();
         LabelRepository labels = new LabelRepository(runtime.repository);
         for (JSONObject item : notes) tags.add(cardLabels(item, labels));
-        String signature = page() + selection.keySet()+notes + state.optJSONObject("drafts") + tags;
+        List<String> saved = new ArrayList<>();
+        for (JSONObject item : notes) saved.add(savedState(item));
+        String signature = page() + selection.keySet()+notes + state.optJSONObject("drafts") + tags + saved;
         if (!signature.equals(cardsSignature)) {
             cardsSignature = signature;
             savedList.removeAllViews();
             for (int i = 0; i < notes.size(); i++) {
                 LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
                 if (i > 0) layout.topMargin = dp(10);
-                savedList.addView(savedCard(notes.get(i), tags.get(i)), layout);
+                savedList.addView(savedCard(notes.get(i), tags.get(i), saved.get(i)), layout);
             }
         }
         empty.setVisibility(notes.isEmpty() && active == null ? VISIBLE : GONE);
@@ -645,7 +647,23 @@ final class NativeNotesPanel extends ScrollView {
         return String.join(" · ", names);
     }
 
-    private View savedCard(JSONObject item, String tags) {
+    /** Like a todo row and the website's note status: a card says when it is only on this phone or needs a decision. */
+    private String savedState(JSONObject item) {
+        if ("legacy_daily_note".equals(item.optString("source"))) return "";
+        String key = item.optString("entity_id");
+        JSONArray operations = state.optJSONArray("operations");
+        for (int i = 0; operations != null && i < operations.length(); i++) {
+            JSONObject op = operations.optJSONObject(i);
+            if (op == null || !key.equals(op.optString("entity_id"))) continue;
+            String status = op.optString("status");
+            if ("conflict".equals(status)) return "有冲突 · 本机内容保留";
+            if ("unknown".equals(status) || "sending".equals(status) || "frozen".equals(status)) return "保存结果待核对";
+        }
+        JSONObject saved = entry(key);
+        return saved != null && saved.optBoolean("dirty") ? "已存本机 · 待同步" : "";
+    }
+
+    private View savedCard(JSONObject item, String tags, String savedState) {
         boolean legacy="legacy_daily_note".equals(item.optString("source"));
         LinearLayout rail=new LinearLayout(activity);rail.setGravity(Gravity.TOP);rail.setTag(item.optString("entity_id"));
         TextView time=label(stamp(item.optString("created_at",item.optString("updated_at"))),14,WorkbenchTheme.MUTED);
@@ -662,6 +680,7 @@ final class NativeNotesPanel extends ScrollView {
         if(!legacy){View.OnLongClickListener menu=v->{toggleNote(item);return true;};card.setOnLongClickListener(menu);body.setOnLongClickListener(menu);}
         card.addView(body,new LinearLayout.LayoutParams(-1,-2));
         String detail=(legacy?"原有记录 · 只读  ":"")+tags;
+        if(!savedState.isEmpty())detail=detail.isEmpty()?savedState:detail+" · "+savedState;
         if(!detail.isEmpty()){TextView labels=label(detail,14,WorkbenchTheme.MUTED);card.addView(labels);}
         if(!legacy&&!selection.isEmpty()){
             String id=item.optString("entity_id");boolean selected=selection.containsKey(id);
