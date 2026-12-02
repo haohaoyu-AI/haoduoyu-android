@@ -141,7 +141,8 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node scripts/build.mjs
-          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$GITHUB_WORKSPACE/native-app/android/app/src/main/assets/pwa" 8797 \
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$GITHUB_WORKSPACE/native-app/android/app/src/main/assets/pwa" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:8797/__fixture

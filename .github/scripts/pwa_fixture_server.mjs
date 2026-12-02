@@ -1,80 +1,112 @@
 // Loopback-only data for PWA/APK side-by-side screenshots. Runs the website's own Worker
-// (haoduoyu-web at the production commit) on an ephemeral Miniflare D1 with synthetic records.
-// Static files come from the APK's packaged copy (byte-identical to production, checked by CI),
-// so the browser and the APK show the same front end and the same data. Every API request is
-// answered as the synthetic owner. Nothing here contacts the production website.
+// (haoduoyu-web at the production commit) on an ephemeral Miniflare D1 with synthetic records,
+// in the site's public-workspace mode like production. Records come from .github/pwa-parity/dataset.json,
+// the dataset the independent PWA baseline (branch claude/pwa-visual-baseline, 90c63fa) also uses,
+// written at the same Beijing clock times. Static files come from the APK's packaged copy
+// (byte-identical to production, checked by CI), so the browser and the APK show the same front end
+// and the same data. Nothing here contacts the production website.
 //
-// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <packaged pwa dir> [port]
+// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <packaged pwa dir> <dataset.json> [port]
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const [webDir, assetDir, portArg] = process.argv.slice(2);
+const [webDir, assetDir, datasetPath, portArg] = process.argv.slice(2);
 const port = Number(portArg || 8797);
 const origin = 'http://127.0.0.1:' + port;
 const load = path => import(pathToFileURL(resolve(webDir, path)).href);
+
+// Seeding sets the Worker clock to each record's Beijing time, then returns to real time.
+const NativeDate = Date;
+let offset = 0;
+globalThis.Date = class extends NativeDate {
+  constructor(...args) { super(...(args.length ? args : [NativeDate.now() + offset])); }
+  static now() { return NativeDate.now() + offset; }
+};
+
 const {fixture} = await load('tests/harness.mjs');
-const {beijingDay} = await load('src/lib/time.mjs');
+const {beijingDay, shift} = await load('src/lib/time.mjs');
 const worker = (await load('dist/server/index.js')).default;
+const dataset = JSON.parse(await readFile(datasetPath, 'utf8'));
 
 const types = {html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
   svg: 'image/svg+xml', webmanifest: 'application/manifest+json', png: 'image/png'};
 const files = new Set(['index.html', 'app.js', 'tokens.css', 'style.css', 'memos.css', 'glass.css', 'workbench.css', 'mobile.css',
   'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
-const accounts = ['toutiao-haoduoyu', 'zhihu-haoduoyu', 'wechat-xiaoyuer'];
 const app = await fixture(null, {persist: false, origin});
 const session = await app.login();
 const owner = (await app.request('/api/v1/auth/me', {session})).data.id;
 const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owner, MEMOS_OWNER_ID: owner,
-  PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: owner, PUBLIC_BUSINESS_ACCOUNT_IDS: JSON.stringify(accounts)};
-const today = beijingDay(Date.now());
-const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: owner, PUBLIC_BUSINESS_ACCOUNT_IDS: '[]'};
 
-async function call(method, path, body) {
-  const headers = {Cookie: session.cookie, 'X-CSRF-Token': session.csrfToken, Origin: origin, Accept: 'application/json'};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await worker.fetch(new Request(origin + '/api/v1' + path,
-    {method, headers, body: body === undefined ? undefined : JSON.stringify(body)}), environment);
+async function send(method, path, body) {
+  const response = await worker.fetch(new Request(origin + path, {method,
+    headers: {'Content-Type': 'application/json', Origin: origin, 'X-Public-Business': '1'},
+    body: JSON.stringify(body)}), environment);
   const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status} ${text.slice(0, 300)}`);
-  return JSON.parse(text).data;
+  if (!response.ok) throw new Error(method + ' ' + path + ' ' + response.status + ' ' + text.slice(0, 300));
+  return text ? JSON.parse(text) : null;
 }
 
-const seeded = {today, todos: [], future: [], notes: []};
-for (const [text, done] of [['合成待办：整理本周内容复盘', false], ['合成待办：给小鱼回电话', false],
-  ['合成待办：核对本月账单', true], ['合成待办：晚上散步三十分钟', false]]) {
-  const id = randomUUID();
-  const row = await call('POST', '/todos', {id, date: today, text});
-  if (done) await call('PATCH', '/todos/' + id, {completed: true, version: row.version});
-  seeded.todos.push({id, text, done});
+const day = beijingDay(NativeDate.now());
+const isoWeek = value => {
+  const date = new NativeDate(value + 'T00:00:00Z'), weekday = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - weekday);
+  const start = new NativeDate(NativeDate.UTC(date.getUTCFullYear(), 0, 1));
+  return date.getUTCFullYear() + '-W' + String(Math.ceil(((date - start) / 86400000 + 1) / 7)).padStart(2, '0');
+};
+const periodFor = name => name === 'this_week' ? isoWeek(day) : name === 'next_week' ? isoWeek(shift(day, 7)) :
+  name === 'this_month' ? day.slice(0, 7) : name === 'next_month' ?
+    new NativeDate(NativeDate.UTC(+day.slice(0, 4), +day.slice(5, 7), 1)).toISOString().slice(0, 7) : null;
+const adjusted = [];
+function at(date, time, label) {
+  const stamp = NativeDate.parse(date + 'T' + time + ':00+08:00');
+  if (stamp > NativeDate.now()) adjusted.push(label + ' (ahead of clock)');
+  offset = stamp - NativeDate.now();
 }
-for (const [text, due] of [['合成未来：更新简历作品集', addDays(today, 2)], ['合成未来：预约体检', null],
-  ['合成未来：研究新相机', null]]) {
-  const id = randomUUID();
-  const row = await call('POST', '/unscheduled-todos', {id, text});
-  if (due) {
-    try { await call('PATCH', '/unscheduled-todos/' + id, {period: null, due_date: due, version: row.version}); }
-    catch (error) { console.error('due date not set: ' + error.message); }
-  }
-  seeded.future.push({id, text, due});
+const seeded = {day, todos: [], future: [], notes: [], adjusted};
+const yesterday = shift(day, -1);
+for (const note of dataset.notes_yesterday) {
+  at(yesterday, note.at, note.text);
+  await send('PUT', '/api/v1/note-entries/' + randomUUID(), {category: note.category, date: yesterday, text: note.text, version: 0, save_id: randomUUID()});
 }
-const stamp = new Date().toISOString();
-for (const [category, text] of [['life', '合成碎碎念：今天的咖啡有点苦，但是阳光很好。'], ['life', '合成碎碎念：下班路上看到一只橘猫。'],
-  ['work', '合成工作记录：上午把复盘提纲理了一遍。']]) {
+for (const todo of dataset.todos_today) {
+  at(day, todo.at, todo.text);
   const id = randomUUID();
-  await app.db.prepare('INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,1,1,?,?,NULL)')
-    .bind(owner, id, category, today, text, stamp, stamp).run();
-  seeded.notes.push({id, category, text});
+  await send('POST', '/api/v1/todos', {id, date: day, text: todo.text});
+  if (todo.completed) await send('PATCH', '/api/v1/todos/' + id, {completed: true, version: 1});
+  seeded.todos.push({id, text: todo.text, completed: Boolean(todo.completed)});
 }
+for (const item of dataset.future) {
+  at(day, item.at, item.text);
+  const id = randomUUID();
+  await send('POST', '/api/v1/unscheduled-todos', {id, text: item.text});
+  const period = item.period ? periodFor(item.period) : null, due = item.due_in_days ? shift(day, item.due_in_days) : null;
+  if (period || due) await send('PATCH', '/api/v1/unscheduled-todos/' + id + '/period', {period, version: 1, ...(due ? {due_date: due} : {})});
+  seeded.future.push({id, text: item.text, period, due_date: due});
+}
+for (const note of dataset.notes_today) {
+  at(day, note.at, note.text);
+  const id = randomUUID();
+  await send('PUT', '/api/v1/note-entries/' + id, {category: note.category, date: day, text: note.text, version: 0, save_id: randomUUID()});
+  seeded.notes.push({id, text: note.text, category: note.category});
+}
+offset = 0;
 
+const calls = [];
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
     if (url.pathname === '/__fixture') {
-      outgoing.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+      outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify({synthetic: true, origin, ...seeded}));
+      return;
+    }
+    if (url.pathname === '/__calls') {
+      outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+      outgoing.end(JSON.stringify(calls));
       return;
     }
     if (url.pathname.startsWith('/api/')) {
@@ -83,13 +115,14 @@ const server = createServer(async (incoming, outgoing) => {
       const body = Buffer.concat(chunks);
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers))
-        if (!['host', 'cookie', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
-      headers.set('Cookie', session.cookie);
+        if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (!['GET', 'HEAD'].includes(incoming.method)) headers.set('Origin', origin);
       const result = await worker.fetch(new Request(origin + url.pathname + url.search, {method: incoming.method, headers,
         ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
+      calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
+        agent: incoming.headers['x-haoduoyu-shell'] === 'apk' ? 'apk' : 'browser', at: NativeDate.now()});
       const out = {};
-      for (const [name, value] of result.headers) if (!['set-cookie', 'content-encoding', 'content-length'].includes(name)) out[name] = value;
+      for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
       outgoing.writeHead(result.status, out);
       outgoing.end(Buffer.from(await result.arrayBuffer()));
       return;

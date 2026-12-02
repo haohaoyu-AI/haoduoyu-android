@@ -4,9 +4,10 @@
 The website's own Worker runs on the runner with synthetic records (pwa_fixture_server.mjs).
 The APK under test is the CI-built preview, installed on an Android 14 emulator; it loads its
 packaged front end and, on the emulator only, reads /api/ from that fixture through 10.0.2.2.
-The PWA side is the same production front-end build in Chromium, emulating a phone with the
-viewport size and pixel ratio the APK's WebView reported. Pages are reached by tapping the
-same controls on both sides. Nothing is sent to the production website.
+The emulator display is set so the APK's WebView is exactly 360x800 CSS px at 3x, the size the
+independent PWA baseline uses. The PWA side is the same production front-end build in Chromium as
+an installed phone app (standalone, touch, Edge Android user agent) at that size. Pages are reached
+by tapping the same controls on both sides. Nothing is sent to the production website.
 
 Output (validation/pwa-parity): pwa-*.png, apk-*.png (WebView area), apk-*-full.png (whole
 phone screen), compare-*.png (PWA | APK | difference), report.json and summary.md.
@@ -27,8 +28,13 @@ ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"
 EMULATOR_HOST = "http://10.0.2.2:8797"
-ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) "
-              "Chrome/131.0.0.0 Mobile Safari/537.36")
+ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/141.0.0.0 Mobile Safari/537.36 EdgA/141.0.0.0")
+STANDALONE = """(() => {
+  const native = window.matchMedia.bind(window);
+  window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
+})();"""
+TARGET = (360, 800, 3.0)
 OUT = Path("validation/pwa-parity")
 report = {"synthetic": True, "pages": {}, "launches": [], "notes": [], "failures": []}
 
@@ -243,7 +249,8 @@ def capture_pwa(viewport, steps):
         report["pwa_browser"] = "Chromium " + browser.version
         context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
                                       is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
-                                      user_agent=ANDROID_UA, service_workers="block")
+                                      user_agent=ANDROID_UA, service_workers="block", color_scheme="light")
+        context.add_init_script(STANDALONE)
         blocked = []
 
         def local_only(route):
@@ -260,15 +267,18 @@ def capture_pwa(viewport, steps):
         page.goto(HOST + "/?page=todos")
         page.locator(".mobile-nav").wait_for()
         for name, selector, wait in steps:
-            if selector:
-                element = page.locator(selector).first
-                box = element.bounding_box()
-                points[name] = ((box["x"] + box["width"] / 2) * ratio, (box["y"] + box["height"] / 2) * ratio)
-                element.tap()
-            if wait:
-                page.locator(wait).first.wait_for()
-            page.wait_for_load_state("networkidle")
-            page.wait_for_timeout(1500)
+            try:
+                if selector:
+                    element = page.locator(selector).first
+                    box = element.bounding_box()
+                    points[name] = ((box["x"] + box["width"] / 2) * ratio, (box["y"] + box["height"] / 2) * ratio)
+                    element.tap()
+                if wait:
+                    page.locator(wait).first.wait_for(timeout=20000)
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(1500)
+            except Exception as error:  # Keep going: the screenshot shows what the page did instead.
+                fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
@@ -276,6 +286,37 @@ def capture_pwa(viewport, steps):
         browser.close()
     save_report()
     return points
+
+
+def parse_viewport(text):
+    try:
+        width, height, ratio = text.split()[:3]
+        return int(float(width)), int(float(height)), float(ratio)
+    except (AttributeError, ValueError):
+        return None
+
+
+def fit_viewport():
+    """Size the emulator display so the WebView is 360x800 CSS px at 3x below the system bars."""
+    sh("wm density 480")
+    sh("wm size 1080x2400")
+    height_px = 2400
+    for attempt in range(3):
+        sh(f"pm clear {PKG}")
+        entry = launch(f"viewport fitting #{attempt + 1}", extra=EMULATOR_HOST)
+        sh(f"am force-stop {PKG}")
+        viewport = parse_viewport(entry["viewport"])
+        if not viewport:
+            fail("viewport fitting: no viewport reported")
+            return
+        if viewport[:2] == TARGET[:2]:
+            report["display"] = {"size": f"1080x{height_px}", "density": 480, "viewport": list(viewport)}
+            save_report()
+            return
+        height_px += round((TARGET[1] - viewport[1]) * TARGET[2])
+        sh(f"wm size 1080x{height_px}")
+        time.sleep(2)
+    fail("viewport fitting did not reach 360x800")
 
 
 def main():
@@ -291,7 +332,9 @@ def main():
     save_report()
 
     adb("install", "-r", args.apk, timeout=240)
+    fit_viewport()
     # 1. A brand-new install without network: the packaged page opens with no download.
+    sh(f"pm clear {PKG}")
     set_network(False)
     launch("fresh install, offline", extra=EMULATOR_HOST)
     time.sleep(3)
@@ -304,9 +347,10 @@ def main():
     set_network(True)
     sh(f"am force-stop {PKG}")
     entry = launch("online, after first install")
-    width, height, ratio = entry["viewport"].split()[:3] if entry["viewport"] else ("411", "839", "2.625")
-    viewport = (int(float(width)), int(float(height)), float(ratio))
+    viewport = parse_viewport(entry["viewport"]) or TARGET
     report["viewport_css"] = list(viewport)
+    if viewport[:2] != TARGET[:2]:
+        fail(f"APK viewport {viewport} is not {TARGET}")
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
         report["notes"].append("today: seeded todo text not found in the accessibility tree; captured after a fixed wait")
@@ -322,6 +366,9 @@ def main():
     points = capture_pwa(viewport, steps)
     top = box[1] if box else 0
     for name in ("notes", "todos-again", "future"):
+        if name not in points:
+            fail(f"APK {name}: no PWA control position to mirror")
+            continue
         x, y = points[name]
         label = {"notes": "碎碎念", "todos-again": "每日待办", "future": "未来待办"}[name]
         how = tap_label(label, (x, y + top))
@@ -347,6 +394,11 @@ def main():
     for name, title in (("today", "今日 · 首屏（联网，合成记录）"), ("notes", "碎碎念（点底栏）"),
                         ("future", "未来待办（点「未来待办」标签）")):
         compare(name, title)
+    calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
+                                      timeout=30).stdout or "[]")
+    report["fixture_calls"] = calls
+    if any(call["agent"] == "apk" and call["method"] not in ("GET", "HEAD") for call in calls):
+        fail("the APK sent a write to the synthetic fixture")
     rows = ["| 页面 | PWA | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['pwa']} | {page['apk']} | {page['changed_pixels']:.1%} |")

@@ -1,0 +1,28 @@
+{
+  "note": "合成数据，网页基准与原生候选共用。日期相对北京时间当天；at 为北京时间，晚于运行时刻时改用运行前几分钟并记入 manifest。",
+  "todos_today": [
+    {"text": "整理本周选题清单", "at": "08:05"},
+    {"text": "回复编辑的排期邮件", "at": "08:10"},
+    {"text": "下午三点和设计对一下封面", "at": "08:15"},
+    {"text": "预约体检", "at": "08:20", "completed": true}
+  ],
+  "future": [
+    {"text": "预约牙医复诊", "period": "next_week", "at": "08:25"},
+    {"text": "退订视频会员", "due_in_days": 2, "at": "08:26"},
+    {"text": "季度个人复盘", "period": "this_month", "at": "08:27"},
+    {"text": "整理旧照片", "at": "08:28"}
+  ],
+  "notes_today": [
+    {"category": "life", "text": "早上跑了三公里，状态不错", "at": "08:30"},
+    {"category": "work", "text": "评审了周报模板", "at": "10:15"}
+  ],
+  "notes_yesterday": [
+    {"category": "life", "text": "昨天的一条碎碎念", "at": "21:00"}
+  ],
+  "interaction": {
+    "extra_today_for_scroll": 14,
+    "offline_todo": "断网时记下的一条待办",
+    "todo_draft": "还没提交的待办草稿",
+    "note_draft": "还没保存的碎碎念草稿"
+  }
+}

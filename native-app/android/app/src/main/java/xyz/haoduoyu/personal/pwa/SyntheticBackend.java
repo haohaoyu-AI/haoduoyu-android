@@ -73,6 +73,7 @@ public final class SyntheticBackend {
                 if (name.equals("host") || name.equals("cookie") || name.equals("origin")) continue;
                 connection.setRequestProperty(header.getKey(), header.getValue());
             }
+            connection.setRequestProperty("X-Haoduoyu-Shell", "apk");
             int status = connection.getResponseCode();
             InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             Map<String, String> headers = new HashMap<>();
