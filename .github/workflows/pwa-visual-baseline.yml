@@ -1,0 +1,72 @@
+name: PWA visual baseline
+# Renders the deployed website/PWA as an installed phone app on synthetic loopback data,
+# so the native Android candidate can be compared with the real web layout. Read-only:
+# it never writes to the website repository, production, or this repository.
+on:
+  push:
+    branches: [claude/pwa-visual-baseline]
+    paths:
+      - tools/pwa-baseline/**
+      - .github/workflows/pwa-visual-baseline.yml
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # 网页／PWA 第 209 版生产提交（共享记忆 2026-12-02 生产回执）。
+      WEB_REF: b8cfca78af0d5fc25a55df301bb8a93b466877da
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_REF }}
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the deployed frontend and Worker
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      - name: Compare the shell version with the public production page (anonymous GET, no cookies)
+        continue-on-error: true
+        run: |
+          mkdir -p pwa-baseline
+          committed=$(grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' web/public/index.html | sed 's/.*content="//')
+          live=$(curl -fsS --max-time 20 -A 'haoduoyu-android-visual-baseline' https://haoduoyu.xyz/ | grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' | sed 's/.*content="//' || true)
+          printf '{"committed_shell_version":"%s","production_shell_version":"%s","checked_at":"%s"}\n' "$committed" "$live" "$(date -u +%FT%TZ)" > pwa-baseline/production-shell.json
+          cat pwa-baseline/production-shell.json
+      - name: Install Chromium and phone-like fonts
+        run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-roboto-unhinted
+          sudo apt-get remove -y fonts-wqy-zenhei || true
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias>
+          </fontconfig>
+          XML
+          fc-cache -f >/dev/null
+          fc-match 'sans-serif:lang=zh-cn'
+      - name: Capture the standalone phone views and interactions
+        run: |
+          cp tools/pwa-baseline/server.mjs web/tests/pwa-baseline-server.mjs
+          python tools/pwa-baseline/capture.py web pwa-baseline tools/pwa-baseline/dataset.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pwa-visual-baseline
+          path: pwa-baseline/
+          if-no-files-found: error
