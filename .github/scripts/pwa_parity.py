@@ -309,21 +309,26 @@ def parse_viewport(text):
 def fit_viewport():
     """Size the emulator display so the WebView is 360x800 CSS px at 3x below the system bars."""
     sh("wm density 480")
-    sh("wm size 1080x2400")
-    height_px = 2400
+    height_px = 2600
+    sh(f"wm size 1080x{height_px}")
     for attempt in range(3):
         sh(f"pm clear {PKG}")
         entry = launch(f"viewport fitting #{attempt + 1}", extra=EMULATOR_HOST)
+        box = webview_box()
         sh(f"am force-stop {PKG}")
         viewport = parse_viewport(entry["viewport"])
         if not viewport:
             fail("viewport fitting: no viewport reported")
             return
-        if viewport[:2] == TARGET[:2]:
+        if not box:
+            fail("viewport fitting: could not measure physical WebView")
+            return
+        content_height = box[3] - box[1]
+        if viewport == TARGET and content_height == 2400:
             report["display"] = {"size": f"1080x{height_px}", "density": 480, "viewport": list(viewport)}
             save_report()
             return
-        height_px += round((TARGET[1] - viewport[1]) * TARGET[2])
+        height_px += 2400 - content_height
         sh(f"wm size 1080x{height_px}")
         time.sleep(2)
     fail("viewport fitting did not reach 360x800")
