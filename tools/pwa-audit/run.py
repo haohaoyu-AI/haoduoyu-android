@@ -59,6 +59,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "audit"
         run("git", "clone", "--quiet", "--no-checkout", "--shared", str(ROOT), str(work))
+        for key in ["user.name", "user.email"]:
+            run("git", "config", key, run("git", "config", key), cwd=work)
         run("git", "remote", "set-url", "origin", run("git", "remote", "get-url", "origin"), cwd=work)
         run("git", "fetch", "--quiet", "origin", sha, cwd=work)
         run("git", "switch", "--quiet", "-c", branch, sha, cwd=work)
@@ -68,6 +70,14 @@ def main():
         apk_dir = Path(tmp) / "apk"
         run("gh", "run", "download", str(source_run), "-R", REPO, "-n", "cloud-preview", "-D", str(apk_dir))
         digest = hashlib.sha256((apk_dir / "app-cloudPreview.apk").read_bytes()).hexdigest()
+        # The product comparison job records the bytes it installed. Verify these
+        # before scheduling any emulator installation on the independent runner.
+        evidence = Path(tmp) / "product-evidence"
+        subprocess.run(["gh", "run", "watch", str(source_run), "-R", REPO, "--interval", "30"])
+        run("gh", "run", "download", str(source_run), "-R", REPO, "-n", "pwa-apk-parity", "-D", str(evidence))
+        recorded = json.loads((evidence / "report.json").read_text()).get("apk_sha256")
+        if digest != recorded:
+            raise SystemExit(f"APK SHA-256 与产品取证报告不一致：{digest} / {recorded}")
         pin = {"commit": sha, "run": source_run, "sha256": digest}
         (work / ".github/pwa-parity/candidate.json").write_text(json.dumps(pin, indent=2) + "\n")
         run("git", "add", ".github", cwd=work)

@@ -169,7 +169,7 @@ jobs:
           <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
           XML
           fc-cache -f > /dev/null
-          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
           python -m playwright install --with-deps chromium
       - name: Fetch the independent PWA baseline (docs/pwa-baseline/209)
         run: |
