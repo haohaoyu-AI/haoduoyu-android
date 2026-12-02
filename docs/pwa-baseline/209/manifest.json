@@ -1,0 +1,130 @@
+{
+ "synthetic": true,
+ "day": "2026-12-03",
+ "local_shell_version": "21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23",
+ "committed_shell_version": "21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23",
+ "adjusted_times": [
+  "整理本周选题清单 (ahead of clock)",
+  "回复编辑的排期邮件 (ahead of clock)",
+  "下午三点和设计对一下封面 (ahead of clock)",
+  "预约体检 (ahead of clock)",
+  "预约牙医复诊 (ahead of clock)",
+  "退订视频会员 (ahead of clock)",
+  "季度个人复盘 (ahead of clock)",
+  "整理旧照片 (ahead of clock)",
+  "早上跑了三公里，状态不错 (ahead of clock)",
+  "评审了周报模板 (ahead of clock)"
+ ],
+ "viewport_css_px": [
+  360,
+  800
+ ],
+ "device_scale_factors": [
+  1,
+  3
+ ],
+ "user_agent": "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36 EdgA/141.0.0.0",
+ "color_scheme": "light",
+ "locale": "zh-CN",
+ "timezone": "Asia/Shanghai",
+ "website_ref": "b8cfca78af0d5fc25a55df301bb8a93b466877da",
+ "seeded": {
+  "todos": [
+   {
+    "id": "364a244f-16c2-427d-861d-0f1d2b2cb77e",
+    "text": "整理本周选题清单",
+    "completed": false
+   },
+   {
+    "id": "8703ec78-8856-4045-bdd3-648c6f269d54",
+    "text": "回复编辑的排期邮件",
+    "completed": false
+   },
+   {
+    "id": "5bf39b68-eed5-4bec-901d-b35115982c56",
+    "text": "下午三点和设计对一下封面",
+    "completed": false
+   },
+   {
+    "id": "491d271a-534e-4560-b30b-a0203f0fe2d4",
+    "text": "预约体检",
+    "completed": true
+   }
+  ],
+  "future": [
+   {
+    "id": "bd21e35b-50de-47a0-95ee-319ef6e706aa",
+    "text": "预约牙医复诊",
+    "period": "2026-W50",
+    "due_date": null
+   },
+   {
+    "id": "e18ec4b9-7d90-484b-be83-ea627497522a",
+    "text": "退订视频会员",
+    "period": null,
+    "due_date": "2026-12-05"
+   },
+   {
+    "id": "c836fd50-cdad-4386-9d98-7d1444d1d523",
+    "text": "季度个人复盘",
+    "period": "2026-12",
+    "due_date": null
+   },
+   {
+    "id": "b1de6999-04be-4508-a8cb-40b8aec4f41b",
+    "text": "整理旧照片",
+    "period": null,
+    "due_date": null
+   }
+  ],
+  "notes": [
+   {
+    "id": "4dd38efc-10f9-4a9a-bf16-3ba5919c99a9",
+    "text": "早上跑了三公里，状态不错",
+    "category": "life"
+   },
+   {
+    "id": "9710e577-7807-460d-bb19-f74d55ac2ab4",
+    "text": "评审了周报模板",
+    "category": "work"
+   }
+  ]
+ },
+ "browser": "Chromium 141.0.7390.37",
+ "css_display_mode_emulated": true,
+ "matchMedia_standalone": true,
+ "css_standalone_rule_applied": "auto",
+ "pointer_coarse": true,
+ "screens_1x": {
+  "top_menu": "ok",
+  "bottom_nav": [
+   "内容复盘",
+   "每日待办",
+   "碎碎念",
+   "想法池",
+   "AI 日报"
+  ],
+  "today_menu": "ok",
+  "future": {
+   "row_period_controls": 0
+  },
+  "notes": "ok"
+ },
+ "screens_3x": {
+  "top_menu": "ok",
+  "bottom_nav": [
+   "内容复盘",
+   "每日待办",
+   "碎碎念",
+   "想法池",
+   "AI 日报"
+  ],
+  "today_menu": "ok",
+  "future": {
+   "row_period_controls": 0
+  },
+  "notes": "ok"
+ },
+ "external_requests_blocked": [],
+ "page_errors": []
+}

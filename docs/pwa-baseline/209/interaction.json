@@ -1,0 +1,47 @@
+{
+ "service_worker_controls_page": true,
+ "online_cold_start": {
+  "today_text_in_document_ms": 485,
+  "first_contentful_paint_ms": 260,
+  "wall_clock_until_visible_ms": 897,
+  "screenshot": "1x/10-online-cold-start.png"
+ },
+ "offline_cold_start": {
+  "today_text_in_document_ms": 430,
+  "first_contentful_paint_ms": 252,
+  "wall_clock_until_visible_ms": 893,
+  "screenshot": "1x/10-offline-cold-start.png"
+ },
+ "offline_add_then_background_sync": {
+  "local_row_visible_ms": 13,
+  "row_text_offline": "断网时记下的一条待办\n⋯",
+  "server_writes_while_offline": 0,
+  "server_write_after_reconnect_ms": null,
+  "user_action_needed_after_reconnect": false,
+  "row_text_after_sync": "断网时记下的一条待办\n⋯"
+ },
+ "tap_feedback": {
+  "todo_check": {
+   "pressed_state_ms": 0.9,
+   "first_dom_change_ms": 0.9
+  },
+  "bottom_nav_to_notes": {
+   "pressed_state_ms": 0.1,
+   "first_dom_change_ms": 0.1,
+   "notes_page_visible_wall_ms": 897,
+   "same_document": true
+  }
+ },
+ "switch_and_return_position": {
+  "scrolled_to": 400,
+  "after_bottom_nav_return": 0,
+  "after_back_gesture": 74,
+  "future_panel_kept_after_switching": false
+ },
+ "drafts": {
+  "todo_draft_after_switch": true,
+  "todo_draft_after_reload": false,
+  "note_draft_after_switch": true,
+  "note_draft_after_reload": true
+ }
+}
