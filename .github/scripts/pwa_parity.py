@@ -183,6 +183,23 @@ def screencap(name, box):
     if box:
         image.crop(box).save(OUT / f"apk-{name}.png")
     console_log(name)
+    # Correlate each screenshot with the actual focused control, CSS viewport and
+    # scroll position. Only the test WebView's loopback document is inspectable.
+    metrics = dom("""(() => {
+      const box = selector => {
+        const node = document.querySelector(selector);
+        if (!node) return null;
+        const {x,y,width,height} = node.getBoundingClientRect();
+        return {x,y,width,height, weight:getComputedStyle(node).fontWeight};
+      };
+      return {viewport:[innerWidth,innerHeight,devicePixelRatio], scrollY,
+        active:document.activeElement?.outerHTML.slice(0,220), coarse:matchMedia('(pointer:coarse)').matches,
+        semibold:getComputedStyle(document.documentElement).getPropertyValue('--apk-semibold'),
+        bounds:Object.fromEntries(['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future',
+          '#todo-future-items','.todo-future-due','#notes-composer','#notes-active-entry textarea']
+          .map(s => [s,box(s)]))};
+    })()""")
+    (OUT / f"apk-{name}-layout.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2))
     return OUT / f"apk-{name}.png"
 
 
@@ -190,26 +207,42 @@ def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
 
 
-def web_command(method, params):
-    """CDP on the explicitly selected loopback test profile. No production page is eligible."""
-    pid = sh(f"pidof {PKG}").strip().split()[0]
-    port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}").strip()
-    try:
-        with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=4) as response:
+class TestWebView:
+    """DevTools for the explicitly selected emulator loopback document only."""
+    def __init__(self):
+        self.pid = None
+        self.port = None
+        self.socket = None
+        self.sequence = 0
+
+    def connect(self):
+        pid = sh(f"pidof {PKG}").strip().split()[0]
+        if self.pid == pid and self.socket and self.socket.connected:
+            return
+        if self.socket:
+            self.socket.close()
+        if self.port:
+            adb("forward", "--remove", "tcp:" + self.port, check=False)
+        self.port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}").strip()
+        with urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=5) as response:
             target = next(t for t in json.load(response) if t["url"].startswith(HOST + "/"))
-        sock = create_connection(target["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
-        try:
-            sock.send(json.dumps({"id": 1, "method": method, "params": params}))
-            while True:
-                reply = json.loads(sock.recv())
-                if reply.get("id") == 1:
-                    if "error" in reply:
-                        raise RuntimeError(str(reply["error"]))
-                    return reply["result"]
-        finally:
-            sock.close()
-    finally:
-        adb("forward", "--remove", "tcp:" + port, check=False)
+        self.socket = create_connection(target["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+        self.pid = pid
+
+    def command(self, method, params):
+        self.connect()
+        self.sequence += 1
+        self.socket.send(json.dumps({"id": self.sequence, "method": method, "params": params}))
+        while True:
+            reply = json.loads(self.socket.recv())
+            if reply.get("id") == self.sequence:
+                if "error" in reply:
+                    raise RuntimeError(str(reply["error"]))
+                return reply["result"]
+
+
+test_webview = TestWebView()
+web_command = test_webview.command
 
 
 def dom(expression):
