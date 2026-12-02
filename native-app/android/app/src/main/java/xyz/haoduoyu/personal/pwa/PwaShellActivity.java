@@ -61,7 +61,7 @@ public final class PwaShellActivity extends Activity {
     private static final String READY_PROBE = "(()=>{const m=document.getElementById('main');"
             + "if(!m||m.classList.contains('initial-loading'))return '';"
             + "return [innerWidth,innerHeight,devicePixelRatio,document.querySelector('.mobile-nav')?'nav':"
-            + "(document.querySelector('.minimal-login')?'login':'other')].join(' ');})()";
+            + "(document.querySelector('.minimal-login')?'login':'other'),navigator.language].join(' ');})()";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, byte[]> adapted = new ConcurrentHashMap<>();

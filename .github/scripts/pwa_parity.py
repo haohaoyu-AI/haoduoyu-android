@@ -206,38 +206,45 @@ def font(size):
     return ImageFont.load_default()
 
 
-def compare(name, title):
-    pwa_path, apk_path = OUT / f"pwa-{name}.png", OUT / f"apk-{name}.png"
-    if not pwa_path.exists() or not apk_path.exists():
-        fail(f"{name}: missing {'PWA' if not pwa_path.exists() else 'APK'} screenshot")
+def compare(name, title, left_path=None, right_path=None, out=None, left_label="PWA · Chromium", scale=None):
+    """Three panels: left | right | difference. With scale, both are reduced to that size first."""
+    left_path = left_path or OUT / f"pwa-{name}.png"
+    right_path = right_path or OUT / f"apk-{name}.png"
+    out = out or f"compare-{name}"
+    if not Path(left_path).exists() or not Path(right_path).exists():
+        fail(f"{out}: missing {'left' if not Path(left_path).exists() else 'APK'} screenshot")
         return
-    pwa, apk = Image.open(pwa_path).convert("RGB"), Image.open(apk_path).convert("RGB")
-    size = pwa.size
-    apk_same = apk.resize(size, Image.LANCZOS) if apk.size != size else apk
-    delta = ImageChops.difference(pwa, apk_same).convert("L")
+    left, right = Image.open(left_path).convert("RGB"), Image.open(right_path).convert("RGB")
+    raw_right = right.size
+    size = scale or left.size
+    if left.size != size:
+        left = left.resize(size, Image.LANCZOS)
+    right = right.resize(size, Image.LANCZOS) if right.size != size else right
+    delta = ImageChops.difference(left, right).convert("L")
     hist = delta.histogram()
     total = size[0] * size[1]
     changed = sum(hist[24:]) / total
     strong = sum(hist[96:]) / total
-    shade = Image.blend(pwa.convert("L").convert("RGB"), Image.new("RGB", size, "white"), 0.6)
+    shade = Image.blend(left.convert("L").convert("RGB"), Image.new("RGB", size, "white"), 0.6)
     red = Image.new("RGB", size, (220, 30, 30))
     overlay = Image.composite(red, shade, delta.point(lambda v: 255 if v >= 24 else 0))
-    head = 120
-    sheet = Image.new("RGB", (size[0] * 3 + 80, size[1] + head), (245, 245, 245))
+    unit = max(12, size[0] // 30)
+    head = unit * 4
+    sheet = Image.new("RGB", (size[0] * 3 + unit * 4, size[1] + head), (245, 245, 245))
     draw = ImageDraw.Draw(sheet)
-    labels = [f"PWA · Chromium {size[0]}x{size[1]}", f"APK · emulator WebView {apk.size[0]}x{apk.size[1]}",
-              f"difference: {changed:.1%} of pixels (strong {strong:.1%})"]
-    for i, (label, image) in enumerate(zip(labels, (pwa, apk_same, overlay))):
-        x = 20 + i * (size[0] + 20)
-        draw.text((x, 20), label, fill=(30, 30, 30), font=font(36))
+    labels = [f"{left_label} {size[0]}x{size[1]}", f"APK WebView {raw_right[0]}x{raw_right[1]}",
+              f"diff {changed:.1%} (strong {strong:.1%})"]
+    for i, (label, image) in enumerate(zip(labels, (left, right, overlay))):
+        x = unit + i * (size[0] + unit)
+        draw.text((x, unit // 2), label, fill=(30, 30, 30), font=font(unit))
         sheet.paste(image, (x, head))
-    draw.text((20, 70), title, fill=(90, 90, 90), font=font(30))
-    sheet.save(OUT / f"compare-{name}.png", optimize=True)
-    report["pages"][name] = {"title": title, "pwa": pwa_path.name, "apk": apk_path.name, "pwa_size": list(size),
-                             "apk_size": list(apk.size), "changed_pixels": round(changed, 4),
-                             "strongly_changed_pixels": round(strong, 4)}
+    draw.text((unit, unit * 2), title, fill=(90, 90, 90), font=font(unit))
+    sheet.save(OUT / f"{out}.png", optimize=True)
+    report["pages"][out] = {"title": title, "left": Path(left_path).name, "apk": Path(right_path).name,
+                            "compared_at": list(size), "apk_size": list(raw_right), "changed_pixels": round(changed, 4),
+                            "strongly_changed_pixels": round(strong, 4)}
     save_report()
-    log(f"compare {name}: changed {changed:.2%}, strong {strong:.2%}")
+    log(f"{out}: changed {changed:.2%}, strong {strong:.2%}")
 
 
 def capture_pwa(viewport, steps):
@@ -322,6 +329,7 @@ def fit_viewport():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
+    parser.add_argument("--baseline", help="independent PWA baseline 1x directory (docs/pwa-baseline/209/1x)")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     report["fixture"] = json.loads(subprocess.run(["curl", "-sf", HOST + "/__fixture"], capture_output=True,
@@ -332,6 +340,9 @@ def main():
     save_report()
 
     adb("install", "-r", args.apk, timeout=240)
+    # The owner's phone runs in Chinese; date fields follow the app's language.
+    report["app_locale"] = sh(f"cmd locale set-app-locales {PKG} --locales zh-CN", check=False).strip() or "zh-CN"
+    report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     fit_viewport()
     # 1. A brand-new install without network: the packaged page opens with no download.
     sh(f"pm clear {PKG}")
@@ -394,14 +405,22 @@ def main():
     for name, title in (("today", "今日 · 首屏（联网，合成记录）"), ("notes", "碎碎念（点底栏）"),
                         ("future", "未来待办（点「未来待办」标签）")):
         compare(name, title)
+    if args.baseline:
+        base = Path(args.baseline)
+        for name, file, title in (("today", "01-first-screen-today.png", "今日首屏：验收基准 PWA 1x 对 APK"),
+                                  ("future", "05-future.png", "未来待办：验收基准 PWA 1x 对 APK"),
+                                  ("notes", "08-notes.png", "碎碎念：验收基准 PWA 1x 对 APK"),
+                                  ("today-offline", "10-offline-cold-start.png", "断网冷启动：验收基准 PWA 1x 对 APK")):
+            compare(name, title, left_path=base / file, out=f"compare-baseline-{name}",
+                    left_label="baseline PWA 209 (1x)", scale=(360, 800))
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     if any(call["agent"] == "apk" and call["method"] not in ("GET", "HEAD") for call in calls):
         fail("the APK sent a write to the synthetic fixture")
-    rows = ["| 页面 | PWA | APK | 差异像素 |", "| --- | --- | --- | --- |"]
+    rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
-        rows.append(f"| {page['title']} | {page['pwa']} | {page['apk']} | {page['changed_pixels']:.1%} |")
+        rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")
     launches = ["| 场景 | TotalTime ms | 页面就绪 ms | 视口 |", "| --- | --- | --- | --- |"]
     for item in report["launches"]:
         launches.append(f"| {item['scenario']} | {item['total_time_ms']} | {item['page_ready_ms']} | {item['viewport']} |")
