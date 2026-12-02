@@ -109,6 +109,8 @@ def labels(nodes):
 
 
 def find(nodes, text=None, desc=None, cls=None, contains=False):
+    """Return the first matching node or None. Compare the result with None: an
+    ElementTree leaf (an EditText, a text row) has no children and is falsy."""
     for node in nodes:
         if text is not None:
             value = node.get("text") or ""
@@ -172,15 +174,34 @@ def sockets(uid):
     return count
 
 
-def webview_mappings():
-    """Mappings of the WebView implementation itself. Every app inherits zygote's
-    libwebviewchromium_loader.so and address reservation, so those do not count."""
-    pid = sh(f"pidof {PKG}", check=False).strip().split()
+WEBVIEW_MAPS = "libwebviewchromium[.]so|libmonochrome|webview[^ ]*[.]apk|trichromelibrary"
+CONTROL_PKG = "com.android.settings"
+control_webview = []
+
+
+def webview_mappings(package=PKG):
+    """WebView implementation files mapped in a process, as unique "perms path" pairs.
+    Every app inherits zygote's libwebviewchromium_loader.so and address reservation,
+    so those are not matched. Returns None when the process is not running."""
+    pid = sh(f"pidof {package}", check=False).strip().split()
     if not pid:
         return None
-    lines = sh(f"grep -iE 'libwebviewchromium[.]so|webview[^ ]*[.]apk|trichromelibrary' /proc/{pid[0]}/maps",
-               check=False).splitlines()
-    return len(lines)
+    found = set()
+    for line in sh(f"grep -iE '{WEBVIEW_MAPS}' /proc/{pid[0]}/maps", check=False).splitlines():
+        parts = line.split(None, 5)
+        if len(parts) == 6:
+            found.add(f"{parts[1]} {parts[5].strip()}")
+    return sorted(found)
+
+
+def measure_control():
+    """The same WebView maps in a system app that shows no web page at start (Settings)."""
+    sh(f"am force-stop {CONTROL_PKG}", check=False)
+    sh(f"am start-activity -W -n {CONTROL_PKG}/.Settings", check=False)
+    time.sleep(3)
+    control_webview[:] = webview_mappings(CONTROL_PKG) or []
+    sh(f"am force-stop {CONTROL_PKG}", check=False)
+    log(f"control {CONTROL_PKG} WebView maps: {control_webview}")
 
 
 def millis(match):
@@ -226,6 +247,7 @@ def cold_start(apk, scenario, runs, expect=(), forbid=()):
         "total_time_ms": totals, "total_time_median_ms": statistics.median(clean) if clean else None,
         "fully_drawn_ms": drawn, "fully_drawn_median_ms": statistics.median(full) if full else None,
         "peak_app_sockets": peak_sockets, "webview_mappings": webview,
+        "webview_beyond_control": sorted(set(webview or []) - set(control_webview)),
         "visible": visible[:60], "missing": missing, "unexpected": present,
         "first_frame": first_shot, "settled": settled_shot,
     }
@@ -235,7 +257,7 @@ def cold_start(apk, scenario, runs, expect=(), forbid=()):
         failures.append(f"{apk}/{scenario}: should not be on screen {present}")
     results.append(row)
     log(json.dumps({k: row[k] for k in ("apk", "scenario", "launch_states", "total_time_ms", "fully_drawn_ms",
-                                        "peak_app_sockets", "webview_mappings", "missing")}, ensure_ascii=False))
+                                        "peak_app_sockets", "webview_beyond_control", "missing")}, ensure_ascii=False))
     return row
 
 
@@ -243,19 +265,22 @@ def seed_todo(text):
     """Type a synthetic todo through the quick-capture shortcut, the same path a user takes."""
     sh(f"am force-stop {PKG}")
     sh(f"am start-activity -W -n {ACT} -a {QUICK_TODO}")
-    nodes = wait_for(lambda n: find(n, desc="快记正文") or find(n, cls="android.widget.EditText"), 25)
+    def editor(n):
+        found = find(n, desc="快记正文")
+        return found if found is not None else find(n, cls="android.widget.EditText")
+    nodes = wait_for(lambda n: editor(n) is not None, 25)
     if not nodes:
         failures.append(f"quick capture did not open for {text!r}")
         screencap(f"seed-failed-{len(failures)}")
         return
-    tap(find(nodes, desc="快记正文") or find(nodes, cls="android.widget.EditText"))
+    tap(editor(nodes))
     time.sleep(0.5)
     sh("input text " + text.replace(" ", "%s"))
     time.sleep(1)
     if "mInputShown=true" in sh("dumpsys input_method", check=False):
         sh("input keyevent 4")
         time.sleep(1)
-    saved = lambda n: find(n, text=text, contains=True) and not find(n, desc="快记正文")
+    saved = lambda n: find(n, text=text, contains=True) is not None and find(n, desc="快记正文") is None
     for attempt in range(2):
         save = find(ui_nodes(), text="保存")
         if save is not None:
@@ -320,14 +345,16 @@ def exercise(apk, path, runs):
 def summary_markdown(device, launchers):
     lines = ["## Cold start on an Android emulator", "",
              f"Device: {device}. Synthetic data only; sync was never authorized.", "",
-             "| APK | Scenario | Launch | TotalTime ms (median, all) | Fully drawn ms (median) | App sockets | WebView maps | Missing |",
+             f"WebView maps in the control app {CONTROL_PKG}: {len(control_webview)}. The table counts the app's own maps and those beyond the control.", "",
+             "| APK | Scenario | Launch | TotalTime ms (median, all) | Fully drawn ms (median) | App sockets | WebView maps (beyond control) | Missing |",
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in results:
         lines.append("| {apk} | {scenario} | {state} | {median} ({all}) | {drawn} | {sockets} | {webview} | {missing} |".format(
             apk=row["apk"], scenario=row["scenario"], state="/".join(sorted(set(row["launch_states"]))),
             median=row["total_time_median_ms"], all=", ".join(str(v) for v in row["total_time_ms"]),
             drawn=row["fully_drawn_median_ms"] if row["fully_drawn_median_ms"] is not None else "—",
-            sockets=row["peak_app_sockets"], webview=row["webview_mappings"],
+            sockets=row["peak_app_sockets"],
+            webview="—" if row["webview_mappings"] is None else f"{len(row['webview_mappings'])} ({len(row['webview_beyond_control'])})",
             missing=", ".join(row["missing"]) or "none"))
     lines += ["", "| APK | Launcher entry | App label bounds in drawer |", "| --- | --- | --- |"]
     for entry in launchers:
@@ -360,6 +387,7 @@ def main():
               f"GitHub-hosted ubuntu-latest runner with KVM and SwiftShader")
     log(device)
 
+    attempt("control", measure_control)
     launchers = []
     launchers += attempt("before", exercise, "before", args.before, args.runs) or []
 
@@ -380,12 +408,13 @@ def main():
     for row in results:
         if row["apk"] == "before":
             continue
-        if row["webview_mappings"]:
-            failures.append(f"{row['apk']}/{row['scenario']}: WebView is mapped in the app process at first screen")
+        if row["webview_beyond_control"]:
+            failures.append(f"{row['apk']}/{row['scenario']}: WebView files mapped beyond the control app: {row['webview_beyond_control']}")
         if row["peak_app_sockets"]:
             failures.append(f"{row['apk']}/{row['scenario']}: app opened {row['peak_app_sockets']} socket(s) without sync authorization")
 
-    report = {"device": device, "seeds": SEEDS, "results": results, "launchers": launchers, "failures": failures}
+    report = {"device": device, "seeds": SEEDS, "control_package": CONTROL_PKG, "control_webview_maps": control_webview,
+              "results": results, "launchers": launchers, "failures": failures}
     (OUT / "summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     markdown = summary_markdown(device, launchers)
     (OUT / "summary.md").write_text(markdown, encoding="utf-8")
