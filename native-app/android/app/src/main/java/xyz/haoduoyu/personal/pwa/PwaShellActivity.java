@@ -166,7 +166,7 @@ public final class PwaShellActivity extends Activity {
         settings.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100));
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSafeBrowsingEnabled(false); // First-party pages only; other links open outside the app.
-        WebView.setWebContentsDebuggingEnabled(false);
+        WebView.setWebContentsDebuggingEnabled(loopbackTest());
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new ShellClient());

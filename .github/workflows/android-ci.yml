@@ -3,7 +3,7 @@ on:
   pull_request:
     branches-ignore: [claude/pwa-local-shell]
   push:
-    branches: [codex/pwa-209-independent-audit]
+    branches: ['codex/pwa-audit-run-*']
 permissions:
   contents: read
 jobs:
@@ -125,17 +125,22 @@ jobs:
                   bad.append(name)
           print("checked", len(source["files"]), "files against haoduoyu-web", source["source_commit"])
           sys.exit("differs from production: " + ", ".join(bad) if bad else 0)
+      - name: Read the pinned product artifact
+        id: candidate
+        run: |
+          echo "run=$(jq -r .run .github/pwa-parity/candidate.json)" >> "$GITHUB_OUTPUT"
       - name: Download the candidate APK built for PR 7
         uses: actions/download-artifact@v4
         with:
-          run-id: 46927519689
+          run-id: ${{ steps.candidate.outputs.run }}
           name: cloud-preview
           github-token: ${{ github.token }}
           path: validation/candidate
       - name: Verify candidate APK identity
         run: |
           mkdir -p validation/pwa-parity
-          echo "d69e4d4b56c5265d6986a95aa28728f547c10647e711dd9e19064c481a65b334  validation/candidate/app-cloudPreview.apk" | sha256sum --check
+          jq -r '.sha256 + "  validation/candidate/app-cloudPreview.apk"' .github/pwa-parity/candidate.json | sha256sum --check
+          cp .github/pwa-parity/candidate.json validation/pwa-parity/
           sha256sum validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-sha256.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-badging.txt
       - uses: actions/setup-node@v4

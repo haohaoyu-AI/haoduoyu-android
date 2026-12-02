@@ -17,7 +17,7 @@ def main():
     for name, filename in pages.items():
         apk = args.capture / f"apk-{name}.png"
         if not apk.exists():
-            continue
+            raise FileNotFoundError(apk)
         with Image.open(apk) as src:
             if src.size != (1080, 2400):
                 raise ValueError(f"{apk}: unexpected dimensions {src.size}")
@@ -46,5 +46,19 @@ def main():
                 sheet.paste(img,(x,32))
             sheet.save(args.output/f"{name}-{reference}.png")
     (args.output/"regions.json").write_text(json.dumps(rows,indent=2))
+    report = json.loads((args.capture/"report.json").read_text())
+    labels = {"brand":"顶部品牌","title":"页标题","tabs":"页签高度带","upper_content":"上方内容","lower_content":"下方内容","nav":"底部导航"}
+    lines = ["# 四页对照", "", "打开每页的 *-209.png。左列是第 209 版 PWA 基准，中列是 APK，标红表示 RGB 绝对差的加权灰度至少为 24。两侧比较尺寸均为 360×800。", "",
+             "|页面|全屏差异|区域内差异比例最高的位置|", "|---|---:|---|"]
+    for name in pages:
+        rates = rows[f"209-{name}"]
+        worst = max(labels, key=lambda key: rates[key])
+        lines.append(f"|{name}|{rates['all']:.2f}%|{labels[worst]} {rates[worst]:.2f}%|")
+    lines += ["", "区域名称按固定屏幕坐标分段；编辑器展开后应结合原图核对滚动。"]
+    for page, visible in report.get("keyboard_after_tap", {}).items():
+        lines.append(f"- {page} 点击后键盘{'弹出' if visible else '收起'}，原图为 apk-{page}-after-tap.png。")
+    lines += ["", "基准为 Chromium 模拟手机 standalone，输入法与系统控件仍需在手机 Edge 核对。", *report.get("failures", [])]
+    (args.output/"说明.md").write_text("\n".join(lines) + "\n")
+
 if __name__ == "__main__":
     main()
