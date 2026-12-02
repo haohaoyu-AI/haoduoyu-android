@@ -1,0 +1,402 @@
+package xyz.haoduoyu.personal.pwa;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Launcher entry: the phone website's own interface, loaded from the APK.
+ *
+ * <p>The page, navigation, layout and wording are the PWA's, unchanged. The APK keeps its own icon,
+ * window, WebView profile and local records (the website front end's IndexedDB store and outbox);
+ * records sync with the website once the owner signs in inside the app. Starting never waits for
+ * the network and never opens a browser.
+ */
+public final class PwaShellActivity extends Activity {
+    static final String TAG = "HaoduoyuPwa";
+    /** Launcher shortcut: the site's sign-in page, which the PWA reaches only by its address. */
+    public static final String OPEN_LOGIN = "xyz.haoduoyu.personal.pwa.OPEN_LOGIN";
+    private static final int AUDIO_REQUEST = 41;
+    private static final int FILE_REQUEST = 42;
+    private static final String READY_PROBE = "(()=>{const m=document.getElementById('main');"
+            + "if(!m||m.classList.contains('initial-loading'))return '';"
+            + "return [innerWidth,innerHeight,devicePixelRatio,document.querySelector('.mobile-nav')?'nav':"
+            + "(document.querySelector('.minimal-login')?'login':'other')].join(' ');})()";
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<String, byte[]> adapted = new ConcurrentHashMap<>();
+    private FrameLayout root;
+    private View navStrip;
+    private WebView web;
+    private SyntheticBackend synthetic;
+    private PermissionRequest pendingAudio;
+    private ValueCallback<Uri[]> fileCallback;
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean networkLost;
+    private boolean reportedDrawn;
+    private long createdAt;
+
+    @Override protected void onCreate(Bundle savedState) {
+        super.onCreate(savedState);
+        createdAt = SystemClock.uptimeMillis();
+        synthetic = SyntheticBackend.from(this, getIntent());
+        if (synthetic != null) Log.i(TAG, "synthetic backend " + synthetic.base());
+        buildLayout();
+        createWebView();
+        registerNetwork();
+        Bundle state = savedState == null ? null : savedState.getBundle("web");
+        if (getIntent() != null && OPEN_LOGIN.equals(getIntent().getAction())) web.loadUrl(LocalShell.LOGIN_URL);
+        else if (state == null || web.restoreState(state) == null) web.loadUrl(LocalShell.START_URL);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && OPEN_LOGIN.equals(intent.getAction())) {
+            web.loadUrl(LocalShell.LOGIN_URL);
+            return;
+        }
+        if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
+            synthetic = SyntheticBackend.from(this, intent);
+            web.loadUrl(LocalShell.START_URL);
+        }
+    }
+
+    private void buildLayout() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(LocalShell.PAGE_COLOR);
+        navStrip = new View(this);
+        navStrip.setBackgroundColor(LocalShell.NAV_COLOR);
+        root.addView(navStrip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM));
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(light, light);
+            }
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                placeWeb(system.left, system.top, system.right, Math.max(system.bottom, ime.bottom), system.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        } else {
+            root.setFitsSystemWindows(true);
+        }
+    }
+
+    private void placeWeb(int left, int top, int right, int bottom, int navigation) {
+        if (web != null) {
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) web.getLayoutParams();
+            params.setMargins(left, top, right, bottom);
+            web.setLayoutParams(params);
+        }
+        FrameLayout.LayoutParams strip = (FrameLayout.LayoutParams) navStrip.getLayoutParams();
+        strip.height = navigation;
+        navStrip.setLayoutParams(strip);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void createWebView() {
+        web = new WebView(this);
+        web.setBackgroundColor(LocalShell.PAGE_COLOR);
+        root.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true); // The site is an ES module application.
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true); // Only files the owner picks through the system picker.
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(false);
+        // The standalone PWA disables pinch zoom (touch-action in mobile.css); so does the app.
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        // Edge follows the system font size; so does the app.
+        settings.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100));
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setSafeBrowsingEnabled(false); // First-party pages only; other links open outside the app.
+        WebView.setWebContentsDebuggingEnabled(false);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setWebViewClient(new ShellClient());
+        web.setWebChromeClient(new ShellChrome());
+        web.setDownloadListener((url, agent, disposition, mime, length) ->
+                Toast.makeText(this, "此文件请在网页版下载。", Toast.LENGTH_LONG).show());
+        if (Build.VERSION.SDK_INT >= 30) root.requestApplyInsets();
+    }
+
+    WebResourceResponse respond(WebResourceRequest request) {
+        Uri url = request.getUrl();
+        String scheme = url.getScheme();
+        if (!LocalShell.isFirstParty(scheme, url.getHost(), url.getPort())) {
+            if (synthetic == null || "data".equals(scheme) || "blob".equals(scheme)) return null;
+            return SyntheticBackend.blocked();
+        }
+        String path = url.getPath(), method = request.getMethod();
+        String file = LocalShell.assetFor(path);
+        if (file != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) return asset(file);
+        if (LocalShell.isServiceWorker(path)) return status(404, "Not Found");
+        if (LocalShell.isApi(path)) return synthetic == null ? null : synthetic.proxy(request, path, url.getEncodedQuery(), online());
+        return synthetic == null ? null : status(404, "Not Found");
+    }
+
+    private WebResourceResponse asset(String file) {
+        try {
+            InputStream body;
+            if (LocalShell.adapted(file)) {
+                byte[] bytes = adapted.get(file);
+                if (bytes == null) {
+                    bytes = LocalShell.adapt(file, read(LocalShell.ASSET_DIR + file));
+                    adapted.put(file, bytes);
+                }
+                body = new ByteArrayInputStream(bytes);
+            } else {
+                body = getAssets().open(LocalShell.ASSET_DIR + file);
+            }
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            headers.put("X-Content-Type-Options", "nosniff");
+            return new WebResourceResponse(LocalShell.mimeFor(file), LocalShell.charsetFor(file), 200, "OK", headers, body);
+        } catch (IOException missing) {
+            Log.e(TAG, "packaged file unavailable: " + file, missing);
+            return status(500, "Packaged file unavailable");
+        }
+    }
+
+    private byte[] read(String name) throws IOException {
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16384];
+            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private static WebResourceResponse status(int code, String reason) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse("text/plain", "utf-8", code, reason, headers,
+                new ByteArrayInputStream(reason.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private void openExternal(Uri url) {
+        String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (!scheme.equals("https") && !scheme.equals("http") && !scheme.equals("mailto") && !scheme.equals("tel")) return;
+        Intent intent = new Intent(scheme.equals("tel") ? Intent.ACTION_DIAL : scheme.equals("mailto") ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW, url);
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        try { startActivity(intent); }
+        catch (ActivityNotFoundException | SecurityException none) { Toast.makeText(this, "没有可打开此链接的应用。", Toast.LENGTH_LONG).show(); }
+    }
+
+    private void probeReady(int attempt) {
+        if (reportedDrawn || web == null || isDestroyed()) return;
+        web.evaluateJavascript(READY_PROBE, value -> {
+            String text = value == null ? "" : value.replace("\"", "");
+            if (!text.isEmpty() && !"null".equals(text)) {
+                markDrawn(text);
+            } else if (attempt < 150) {
+                handler.postDelayed(() -> probeReady(attempt + 1), 100);
+            } else {
+                markDrawn("timeout");
+            }
+        });
+    }
+
+    private void markDrawn(String detail) {
+        if (reportedDrawn) return;
+        reportedDrawn = true;
+        Log.i(TAG, "page ready " + (SystemClock.uptimeMillis() - createdAt) + "ms viewport " + detail);
+        try { reportFullyDrawn(); } catch (SecurityException ignored) { }
+    }
+
+    private boolean online() {
+        ConnectivityManager manager = connectivity;
+        return manager != null && manager.getActiveNetwork() != null;
+    }
+
+    private void registerNetwork() {
+        connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (connectivity == null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                handler.post(() -> {
+                    if (!networkLost || web == null || isDestroyed()) return;
+                    networkLost = false;
+                    // The page's own listener: sync now that the network is back.
+                    web.evaluateJavascript("window.dispatchEvent(new CustomEvent('haoduoyu:native-online',"
+                            + "{detail:{protocol:1,reason:'network-restored'}}))", null);
+                });
+            }
+            @Override public void onLost(Network network) { handler.post(() -> networkLost = true); }
+        };
+        try { connectivity.registerDefaultNetworkCallback(networkCallback); }
+        catch (RuntimeException unavailable) { networkCallback = null; }
+    }
+
+    @Override public void onBackPressed() {
+        if (web != null && web.canGoBack()) { web.goBack(); return; }
+        super.onBackPressed();
+    }
+
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+
+    @Override protected void onPause() {
+        if (web != null) web.onPause();
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (web != null) {
+            Bundle state = new Bundle();
+            web.saveState(state);
+            out.putBundle("web", state);
+        }
+    }
+
+    @Override protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (connectivity != null && networkCallback != null) {
+            try { connectivity.unregisterNetworkCallback(networkCallback); } catch (RuntimeException ignored) { }
+        }
+        if (pendingAudio != null) { pendingAudio.deny(); pendingAudio = null; }
+        if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
+        if (web != null) { root.removeView(web); web.destroy(); web = null; }
+        super.onDestroy();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != AUDIO_REQUEST || pendingAudio == null) return;
+        PermissionRequest request = pendingAudio;
+        pendingAudio = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) request.grant(request.getResources());
+        else request.deny();
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != FILE_REQUEST || fileCallback == null) return;
+        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        fileCallback = null;
+    }
+
+    private final class ShellClient extends WebViewClient {
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return respond(request);
+        }
+
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort())) return false;
+            if (request.isForMainFrame() && request.hasGesture() && synthetic == null) openExternal(url);
+            return true;
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (!reportedDrawn) probeReady(0);
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            // Records already saved in IndexedDB survive; reopen the page in a fresh renderer.
+            if (view == web) {
+                root.removeView(web);
+                web.destroy();
+                web = null;
+                createWebView();
+                web.loadUrl(LocalShell.START_URL);
+            }
+            return true;
+        }
+    }
+
+    private final class ShellChrome extends WebChromeClient {
+        @Override public void onPermissionRequest(PermissionRequest request) {
+            Uri origin = request.getOrigin();
+            String[] resources = request.getResources();
+            boolean audioOnly = resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
+            if (!audioOnly || origin == null || !LocalShell.isFirstParty(origin.getScheme(), origin.getHost(), origin.getPort())) {
+                request.deny();
+                return;
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(resources);
+                return;
+            }
+            if (pendingAudio != null) pendingAudio.deny();
+            pendingAudio = request;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_REQUEST);
+        }
+
+        @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (request == pendingAudio) pendingAudio = null;
+        }
+
+        @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            try {
+                startActivityForResult(params.createIntent(), FILE_REQUEST);
+                return true;
+            } catch (ActivityNotFoundException none) {
+                fileCallback = null;
+                return false;
+            }
+        }
+
+        @Override public boolean onConsoleMessage(ConsoleMessage message) {
+            if (synthetic != null) Log.i(TAG, "console " + message.messageLevel() + " " + message.message());
+            return true;
+        }
+    }
+}

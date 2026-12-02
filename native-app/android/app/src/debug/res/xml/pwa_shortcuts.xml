@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The website has no sign-in button: in Edge the owner opens ?page=login directly. The app has no
+     address bar, so a long press on its icon offers the same page. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="sign_in" android:icon="@drawable/ic_fish"
+        android:shortcutShortLabel="@string/pwa_sign_in_short" android:shortcutLongLabel="@string/pwa_sign_in_long">
+        <intent android:action="xyz.haoduoyu.personal.pwa.OPEN_LOGIN" android:targetPackage="xyz.haoduoyu.personal.nativepreview"
+            android:targetClass="xyz.haoduoyu.personal.pwa.PwaShellActivity" />
+    </shortcut>
+</shortcuts>

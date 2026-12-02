@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pwa_sign_in_short">登录网站</string>
+    <string name="pwa_sign_in_long">登录网站账号</string>
+</resources>
