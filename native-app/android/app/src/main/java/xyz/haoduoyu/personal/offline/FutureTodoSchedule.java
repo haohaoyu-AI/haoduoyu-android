@@ -35,6 +35,76 @@ public final class FutureTodoSchedule {
         return period.compareTo(FutureTodoTimes.period("month",today))<=0 ? 2 : 3;
     }
 
+    /** The website's 大概什么时候 choices for today; a repeating item keeps only periods its repeat fits. */
+    public static String[][] periodChoices(String recurrence, LocalDate today) {
+        String[][] all = {
+                {GROUP_NAMES[0], FutureTodoTimes.period("week", today)},
+                {GROUP_NAMES[1], FutureTodoTimes.period("week", today.plusWeeks(1))},
+                {GROUP_NAMES[2], FutureTodoTimes.period("month", today)},
+                {GROUP_NAMES[3], FutureTodoTimes.period("month", today.plusMonths(1))},
+                {GROUP_NAMES[4], ""}};
+        String repeat = recurrence == null ? "" : recurrence;
+        java.util.List<String[]> fitting = new java.util.ArrayList<>();
+        for (String[] choice : all) if (repeat.isEmpty() || FutureTodoTimes.fits(choice[1], repeat)) fitting.add(choice);
+        return fitting.toArray(new String[0][]);
+    }
+
+    /**
+     * The website's row badges: repeat, deadline countdown, or an unfinished past week or month.
+     * The group heading already says 本周 / 下周 …, so stored codes such as 2026-W49 are never shown.
+     */
+    public static String badges(JSONObject detail, LocalDate today) {
+        if (detail == null) return "";
+        java.util.List<String> values = new java.util.ArrayList<>();
+        String period = detail.optString("period"), repeat = detail.optString("recurrence"), due = detail.optString("due_date");
+        if ("week".equals(repeat)) values.add("每周重复");
+        else if ("month".equals(repeat)) values.add("每月重复");
+        if (!due.isEmpty()) values.add(dueLabel(due, today));
+        else if (repeat.isEmpty() && periodPast(period, today)) values.add(period.contains("-W") ? "上周没做完" : "上个月没做完");
+        return String.join(" · ", values);
+    }
+
+    /** Same wording as the website: 12/5 截止 · 还剩 3 天, 今天截止, 12/1 截止 · 已过期 1 天. */
+    public static String dueLabel(String due, LocalDate today) {
+        LocalDate day;
+        try { day = LocalDate.parse(due); } catch (RuntimeException invalid) { return "截止日待核对"; }
+        long days = java.time.temporal.ChronoUnit.DAYS.between(today, day);
+        String shown = day.getMonthValue() + "/" + day.getDayOfMonth();
+        return days > 0 ? shown + " 截止 · 还剩 " + days + " 天" : days == 0 ? "今天截止" : shown + " 截止 · 已过期 " + (-days) + " 天";
+    }
+
+    /** 排期详情 in words: the rough time with its real days, the repeat and the deadline. */
+    public static String describe(JSONObject detail, LocalDate today) {
+        String period = detail.optString("period"), repeat = detail.optString("recurrence"), due = detail.optString("due_date");
+        String when = GROUP_NAMES[4];
+        if (FutureTodoTimes.validPeriod(period)) {
+            String name = "";
+            for (String[] choice : periodChoices("", today)) if (choice[1].equals(period)) name = choice[0];
+            String span = span(period);
+            when = name.isEmpty() ? span : name + "（" + span + "）";
+            if (repeat.isEmpty() && due.isEmpty() && periodPast(period, today)) when += " · " + (period.contains("-W") ? "上周没做完" : "上个月没做完");
+        }
+        return "大概时间：" + when + "\n重复：" + ("week".equals(repeat) ? "每周" : "month".equals(repeat) ? "每月" : "不重复")
+                + "\n截止日：" + (due.isEmpty() ? "未设" : dueLabel(due, today));
+    }
+
+    static boolean periodPast(String period, LocalDate today) {
+        if (period == null || !FutureTodoTimes.validPeriod(period)) return false;
+        return period.contains("-W") ? period.compareTo(FutureTodoTimes.period("week", today)) < 0
+                : period.compareTo(FutureTodoTimes.period("month", today)) < 0;
+    }
+
+    private static String span(String period) {
+        if (period.contains("-W")) {
+            LocalDate monday = LocalDate.of(Integer.parseInt(period.substring(0, 4)), 1, 4)
+                    .with(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR, Integer.parseInt(period.substring(6)))
+                    .with(java.time.DayOfWeek.MONDAY);
+            LocalDate sunday = monday.plusDays(6);
+            return monday.getMonthValue() + "/" + monday.getDayOfMonth() + "–" + sunday.getMonthValue() + "/" + sunday.getDayOfMonth();
+        }
+        return period.substring(0, 4) + " 年 " + Integer.parseInt(period.substring(5)) + " 月";
+    }
+
     public static JSONObject cached(JSONObject state, String key) {
         JSONObject entities = state.optJSONObject("entities");
         JSONObject entry = entities == null ? null : entities.optJSONObject(key);

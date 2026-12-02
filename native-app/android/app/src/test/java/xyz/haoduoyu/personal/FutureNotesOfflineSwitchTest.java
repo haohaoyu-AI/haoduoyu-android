@@ -1,5 +1,6 @@
 package xyz.haoduoyu.personal;
 
+import android.app.AlertDialog;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -29,6 +30,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.SQLiteMode;
+import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -134,6 +136,11 @@ public final class FutureNotesOfflineSwitchTest {
         String future = shownFuture(activity);
         assertTrue(future, future.contains("下周"));
         assertTrue(future, future.contains("不定"));
+        // Website wording: a countdown instead of 2026-12-04, and never a stored week code like 2026-W50.
+        assertTrue(rowText(activity, MEMBERSHIP), rowText(activity, MEMBERSHIP).contains("截止 · 还剩 2 天"));
+        assertFalse(future, future.contains("-W") || future.contains("未设排期"));
+        assertFalse("A brand-new offline item has no website schedule to wait for", rowText(activity, OFFLINE_FUTURE).contains("排期待读取"));
+        assertTrue(rowText(activity, OFFLINE_FUTURE).contains("已存本机 · 待同步"));
         measureWorkbench(activity);
         capture(activity, mode + "-future-offline");
 
@@ -204,6 +211,7 @@ public final class FutureNotesOfflineSwitchTest {
         await("Quick capture stayed open", () -> !quick.dialog.isShowing());
         assertFuture(activity, 5);
         assertTrue(shownFuture(activity).contains("切页前刚记的未来待办"));
+        assertFalse(rowText(activity, "切页前刚记的未来待办").contains("排期待读取"));
 
         button(activity, "碎碎念").performClick();
         assertNoteVisible(activity, "切页前刚写的碎碎念");
@@ -225,6 +233,52 @@ public final class FutureNotesOfflineSwitchTest {
         button(restarted, "每日待办").performClick();
         assertFuture(restarted, 5);
         assertTrue(shownFuture(restarted).contains("切页前刚记的未来待办"));
+        assertNoSyncReached(again);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = 35, qualifiers = "w360dp-h800dp-port-notnight-mdpi")
+    public void roughTimeChosenOfflineMovesTheRowAndSurvivesSwitchingAndRestart() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        seed(runtime);
+        button(activity, "未来").performClick();
+        assertFuture(activity, 4);
+        assertEquals("不定", groupOf(activity, PHOTOS));
+
+        assertTrue(rowView(activity, PHOTOS).performLongClick());
+        AlertDialog actions = ShadowAlertDialog.getLatestAlertDialog();
+        int action = itemIndex(actions, "设置大概时间");
+        measureWorkbench(activity);
+        captureDialog(activity, actions, "light-future-actions");
+        actions.getListView().performItemClick(null, action, action);
+        AlertDialog choices = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(actions, choices);
+        String[] expected = {"本周", "下周", "本月", "下个月", "不定"};
+        assertEquals(expected.length, choices.getListView().getAdapter().getCount());
+        for (int i = 0; i < expected.length; i++) assertEquals(expected[i], choices.getListView().getAdapter().getItem(i).toString());
+        captureDialog(activity, choices, "light-future-roughtime");
+        choices.getListView().performItemClick(null, 0, 0);
+
+        await("The row did not move to 本周", () -> "本周".equals(groupOf(activity, PHOTOS)));
+        assertTrue(rowText(activity, PHOTOS), rowText(activity, PHOTOS).contains("已存本机 · 待同步"));
+        JSONObject pending = runtime.repository.snapshot().getJSONObject("entities").getJSONObject("unscheduled_todo:" + id(3))
+                .getJSONObject("future_schedule_pending");
+        assertEquals(FutureTodoTimes.period("week", LocalDate.parse(beijingToday())), pending.getString("period"));
+        assertEquals("", pending.getString("recurrence"));
+        measureWorkbench(activity);
+        capture(activity, "light-future-roughtime-moved");
+
+        button(activity, "碎碎念").performClick();
+        assertNotes(activity);
+        button(activity, "每日待办").performClick();
+        assertFuture(activity, 4);
+        assertEquals("本周", groupOf(activity, PHOTOS));
+
+        restartProcess();
+        NativeWorkbenchActivity restarted = launch(null);
+        OfflineRuntime again = ready(restarted);
+        assertFuture(restarted, 4);
+        assertEquals("本周", groupOf(restarted, PHOTOS));
         assertNoSyncReached(again);
     }
 
@@ -289,6 +343,44 @@ public final class FutureNotesOfflineSwitchTest {
         StringBuilder shown = new StringBuilder();
         for (int i = 0; i < list.records.getCount(); i++) shown.append(shownText(list.records.getView(i, null, list))).append("\n---\n");
         return shown.toString();
+    }
+
+    private static View rowView(NativeWorkbenchActivity activity, String text) throws Exception {
+        WorkbenchList list = field(activity, "list", WorkbenchList.class);
+        for (int i = 0; i < list.records.getCount(); i++) {
+            View row = list.records.getView(i, null, list);
+            if (shownText(row).contains(text)) return row;
+        }
+        throw new AssertionError("No 未来待办 row for " + text);
+    }
+
+    private static String rowText(NativeWorkbenchActivity activity, String text) throws Exception {
+        return shownText(rowView(activity, text));
+    }
+
+    /** The 本周 / 下周 / 本月 / 下个月 / 不定 heading a row is shown under. */
+    private static String groupOf(NativeWorkbenchActivity activity, String text) throws Exception {
+        WorkbenchList list = field(activity, "list", WorkbenchList.class);
+        String heading = "";
+        for (int i = 0; i < list.records.getCount(); i++) {
+            String shown = shownText(list.records.getView(i, null, list));
+            String first = shown.split("\n", 2)[0];
+            for (String name : new String[]{"本周", "下周", "本月", "下个月", "不定"}) if (name.equals(first)) heading = name;
+            if (shown.contains(text)) return heading;
+        }
+        throw new AssertionError("No 未来待办 row for " + text);
+    }
+
+    private static String cardText(NativeNotesPanel notes, String text) {
+        Button body = findAction(notes, "编辑碎碎念：" + text);
+        assertNotNull("No 碎碎念 card for " + text, body);
+        return shownText((View) body.getParent());
+    }
+
+    private static int itemIndex(AlertDialog dialog, String label) {
+        for (int i = 0; i < dialog.getListView().getAdapter().getCount(); i++)
+            if (label.equals(dialog.getListView().getAdapter().getItem(i).toString())) return i;
+        throw new AssertionError("Missing menu item " + label);
     }
 
     private static NativeNotesPanel assertNotes(NativeWorkbenchActivity activity) throws Exception {
@@ -437,6 +529,29 @@ public final class FutureNotesOfflineSwitchTest {
         LinearLayout root = workbenchRoot(activity);
         Bitmap bitmap = Bitmap.createBitmap(root.getMeasuredWidth(), root.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
         root.draw(new Canvas(bitmap));
+        File dir = new File("../../../validation/p0");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out));
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    /** The page with a scrim and the real dialog window drawn centred on top, as a phone shows it. */
+    private static void captureDialog(NativeWorkbenchActivity activity, AlertDialog dialog, String name) throws Exception {
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        LinearLayout root = workbenchRoot(activity);
+        View window = dialog.getWindow().getDecorView();
+        int width = root.getMeasuredWidth(), height = root.getMeasuredHeight(), dialogWidth = Math.round(width * 0.88f);
+        window.measure(View.MeasureSpec.makeMeasureSpec(dialogWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST));
+        window.layout(0, 0, window.getMeasuredWidth(), window.getMeasuredHeight());
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        root.draw(canvas);
+        canvas.drawColor(0x66000000);
+        canvas.translate((width - window.getMeasuredWidth()) / 2f, Math.max(0, (height - window.getMeasuredHeight()) / 2f));
+        window.draw(canvas);
         File dir = new File("../../../validation/p0");
         assertTrue(dir.isDirectory() || dir.mkdirs());
         try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
