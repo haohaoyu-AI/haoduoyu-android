@@ -259,13 +259,17 @@ def visible_box(selector):
 
 
 def tap_web(selector):
+    dom("document.querySelector(" + json.dumps(selector) + ")?.scrollIntoView({block:'nearest'})")
     point = visible_box(selector)
     if not point:
         fail(f"网页中找不到 {selector}")
         return False
-    touch = [{"x": point[0], "y": point[1]}]
-    web_command("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": touch})
-    web_command("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    box = webview_box()
+    if not box:
+        fail("无法定位 Android WebView")
+        return False
+    ratio = dom("devicePixelRatio")
+    tap(box[0] + point[0] * ratio, box[1] + point[1] * ratio)
     return True
 
 
@@ -401,6 +405,9 @@ def capture_pwa(viewport, steps):
 
         context.route("**/*", local_only)
         page = context.new_page()
+        context.new_cdp_session(page).send("Emulation.setEmulatedMedia", {
+            "features": [{"name": "display-mode", "value": "standalone"}]
+        })
         probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
         for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
                      '<form id="login-form"></form>', '<nav class="mobile-nav"></nav>',
@@ -426,6 +433,10 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
+            layout = page.evaluate("""() => ({scrollY, bounds:Object.fromEntries(
+                ['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future','.todo-future-due','#notes-composer','#notes-active-entry textarea']
+                .map(s => {const n=document.querySelector(s); return [s,n ? n.getBoundingClientRect().toJSON() : null]}))})""")
+            (OUT / f"pwa-{name}-layout.json").write_text(json.dumps(layout, indent=2))
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
@@ -568,8 +579,13 @@ def main():
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
+        if name in ("editor", "future"):
+            report.setdefault("keyboard_after_tap", {})[name] = keyboard_visible()
+        if name == "future":
+            screencap("future-after-tap", box)
         if name == "future" and keyboard_visible():
             fail("切换未来待办意外弹出软键盘")
+            hide_keyboard()
         if name == "editor":
             if not wait_for_labels(["未发送", "取消"], 8):
                 fail("碎碎念没有打开可编辑的写入面板")
@@ -656,10 +672,32 @@ def main():
         tap_control(label="碎碎念")
         if not wait_for_labels(["first-note-209"], 10):
             fail("首次联网后未找到原碎碎念草稿")
+    before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
+    if any(c["agent"] == "apk" and c["method"] == "PUT" and "/note-entries/" in c["path"] for c in before_send):
+        fail("点击发送前，草稿已经向合成服务器发出了写入")
+    if not dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
+        resume = find_node(ui_nodes(), "继续编辑草稿")
+        if resume is not None:
+            tap_node(resume)
+        else:
+            tap_control(label="＋ 写一条")
+        time.sleep(1)
+    if dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
+        if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
+            hide_keyboard()
+            tap_web('[data-note-entry-action="save"]')
+            time.sleep(4)
+    else:
+        fail("未找到恢复的草稿以核对主动发送")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
+    note_receipts = [c for c in writes if c["method"] == "PUT" and "/note-entries/" in c["path"]]
+    if len(note_receipts) != 1 or not all(c.get("text") == "audit-explicit-note" and
+            c["status"] in (200, 201, 204) and c["publicWrite"] and c["origin"] == HOST for c in note_receipts):
+        fail("主动发送的碎碎念没有恰好一条成功的合成接口回执")
+    writes = [c for c in writes if c not in note_receipts]
     if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos", "/api/v1/unscheduled-todos", "/api/v1/todo-parse") or
                          c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
         fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
