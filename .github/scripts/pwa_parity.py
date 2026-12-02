@@ -778,4 +778,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / "device-crash.log").write_text(adb("logcat", "-d", "-b", "crash", check=False))
+        (OUT / "device-exit-info.txt").write_text(sh(f"dumpsys activity exit-info {PKG}", check=False))
+        raise
