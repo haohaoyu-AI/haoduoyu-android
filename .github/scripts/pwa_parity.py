@@ -397,10 +397,15 @@ def main():
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
-        if name == "editor":
-            if "mInputShown=true" in sh("dumpsys input_method"):
+        if name in ("editor", "future"):
+            ime = sh("dumpsys input_method")
+            shown = re.search(r"(?:mInputShown|mIsInputViewShown)=true", ime) is not None
+            report.setdefault("keyboard_after_tap", {})[name] = shown
+            screencap(name + "-after-tap", box)
+            if shown:
                 sh("input keyevent KEYCODE_BACK")
                 time.sleep(1)
+        if name == "editor":
             if not wait_for_labels(["未发送", "取消"], 10):
                 fail("APK: tapping write did not reveal the unsent editor")
         if name != "todos-again":
