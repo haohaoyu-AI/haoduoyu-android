@@ -343,9 +343,12 @@ def main():
     # The owner's phone runs in Chinese; date fields follow the app's language.
     report["app_locale"] = sh(f"cmd locale set-app-locales {PKG} --locales zh-CN", check=False).strip() or "zh-CN"
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
+    sh("cmd alarm set-timezone Asia/Shanghai")
     fit_viewport()
     # 1. A brand-new install without network: the packaged page opens with no download.
     sh(f"pm clear {PKG}")
+    sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
+    report["effective_app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
     set_network(False)
     launch("fresh install, offline", extra=EMULATOR_HOST)
     time.sleep(3)
@@ -372,19 +375,26 @@ def main():
 
     steps = [("today", None, ".mobile-nav"),
              ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
+             ("editor", "[data-notes-action=new]", "#notes-active-entry textarea"),
              ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
              ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])")]
     points = capture_pwa(viewport, steps)
     top = box[1] if box else 0
-    for name in ("notes", "todos-again", "future"):
+    for name in ("notes", "editor", "todos-again", "future"):
         if name not in points:
             fail(f"APK {name}: no PWA control position to mirror")
             continue
         x, y = points[name]
-        label = {"notes": "碎碎念", "todos-again": "每日待办", "future": "未来待办"}[name]
+        label = {"notes": "碎碎念", "editor": "＋ 写一条", "todos-again": "每日待办", "future": "未来待办"}[name]
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
+        if name == "editor":
+            if "mInputShown=true" in sh("dumpsys input_method"):
+                sh("input keyevent KEYCODE_BACK")
+                time.sleep(1)
+            if not any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true" for n in ui_nodes()):
+                report["notes"].append("editor: inspect screenshot and UI tree for open composer")
         if name != "todos-again":
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
@@ -403,12 +413,13 @@ def main():
         sh(f"am force-stop {PKG}")
 
     for name, title in (("today", "今日 · 首屏（联网，合成记录）"), ("notes", "碎碎念（点底栏）"),
-                        ("future", "未来待办（点「未来待办」标签）")):
+                        ("editor", "碎碎念写入面板"), ("future", "未来待办（点「未来待办」标签）")):
         compare(name, title)
     if args.baseline:
         base = Path(args.baseline)
         for name, file, title in (("today", "01-first-screen-today.png", "今日首屏：验收基准 PWA 1x 对 APK"),
                                   ("future", "05-future.png", "未来待办：验收基准 PWA 1x 对 APK"),
+                                  ("editor", "09-notes-new-editor.png", "写入面板：验收基准 PWA 1x 对 APK"),
                                   ("notes", "08-notes.png", "碎碎念：验收基准 PWA 1x 对 APK"),
                                   ("today-offline", "10-offline-cold-start.png", "断网冷启动：验收基准 PWA 1x 对 APK")):
             compare(name, title, left_path=base / file, out=f"compare-baseline-{name}",
