@@ -58,10 +58,7 @@ public final class PwaShellActivity extends Activity {
     public static final String OPEN_LOGIN = "xyz.haoduoyu.personal.pwa.OPEN_LOGIN";
     private static final int AUDIO_REQUEST = 41;
     private static final int FILE_REQUEST = 42;
-    private static final String READY_PROBE = "(()=>{const m=document.getElementById('main');"
-            + "if(!m||m.classList.contains('initial-loading'))return '';"
-            + "return [innerWidth,innerHeight,devicePixelRatio,document.querySelector('.mobile-nav')?'nav':"
-            + "(document.querySelector('.minimal-login')?'login':'other'),navigator.language].join(' ');})()";
+    private String readyProbe;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, byte[]> adapted = new ConcurrentHashMap<>();
@@ -82,24 +79,29 @@ public final class PwaShellActivity extends Activity {
         createdAt = SystemClock.uptimeMillis();
         synthetic = SyntheticBackend.from(this, getIntent());
         if (synthetic != null) Log.i(TAG, "synthetic backend " + synthetic.base());
+        try {
+            readyProbe = new String(read("pwa-ready.js"), StandardCharsets.UTF_8);
+        } catch (IOException missing) {
+            throw new IllegalStateException("Missing packaged readiness check", missing);
+        }
         buildLayout();
         createWebView();
         registerNetwork();
         Bundle state = savedState == null ? null : savedState.getBundle("web");
-        if (getIntent() != null && OPEN_LOGIN.equals(getIntent().getAction())) web.loadUrl(LocalShell.LOGIN_URL);
-        else if (state == null || web.restoreState(state) == null) web.loadUrl(LocalShell.START_URL);
+        if (getIntent() != null && OPEN_LOGIN.equals(getIntent().getAction())) web.loadUrl(pageUrl("login"));
+        else if (state == null || web.restoreState(state) == null) web.loadUrl(pageUrl("todos"));
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && OPEN_LOGIN.equals(intent.getAction())) {
-            web.loadUrl(LocalShell.LOGIN_URL);
+            web.loadUrl(pageUrl("login"));
             return;
         }
         if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
             synthetic = SyntheticBackend.from(this, intent);
-            web.loadUrl(LocalShell.START_URL);
+            web.loadUrl(pageUrl("todos"));
         }
     }
 
@@ -174,10 +176,22 @@ public final class PwaShellActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) root.requestApplyInsets();
     }
 
+    private boolean loopbackTest() { return synthetic != null && synthetic.usesLoopback(); }
+
+    private String pageUrl(String page) {
+        return (loopbackTest() ? SyntheticBackend.LOOPBACK : LocalShell.ORIGIN) + "/?page=" + page;
+    }
+
+    private boolean shellOrigin(Uri url) {
+        if (loopbackTest())
+            return "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost()) && url.getPort() == 8797;
+        return LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort());
+    }
+
     WebResourceResponse respond(WebResourceRequest request) {
         Uri url = request.getUrl();
         String scheme = url.getScheme();
-        if (!LocalShell.isFirstParty(scheme, url.getHost(), url.getPort())) {
+        if (!shellOrigin(url)) {
             if (synthetic == null || "data".equals(scheme) || "blob".equals(scheme)) return null;
             return SyntheticBackend.blocked();
         }
@@ -185,6 +199,7 @@ public final class PwaShellActivity extends Activity {
         String file = LocalShell.assetFor(path);
         if (file != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) return asset(file);
         if (LocalShell.isServiceWorker(path)) return status(404, "Not Found");
+        if (loopbackTest() && LocalShell.isApi(path)) return online() ? null : SyntheticBackend.unreachable();
         if (LocalShell.isApi(path)) return synthetic == null ? null : synthetic.proxy(request, path, url.getEncodedQuery(), online());
         return synthetic == null ? null : status(404, "Not Found");
     }
@@ -192,10 +207,12 @@ public final class PwaShellActivity extends Activity {
     private WebResourceResponse asset(String file) {
         try {
             InputStream body;
-            if (LocalShell.adapted(file)) {
+            if (LocalShell.adapted(file) || "app.js".equals(file)) {
                 byte[] bytes = adapted.get(file);
                 if (bytes == null) {
-                    bytes = LocalShell.adapt(file, read(LocalShell.ASSET_DIR + file));
+                    byte[] original = read(LocalShell.ASSET_DIR + file);
+                    bytes = "app.js".equals(file) ? LocalShell.hostModule(read("pwa-host.js"), original)
+                            : LocalShell.adapt(file, original);
                     adapted.put(file, bytes);
                 }
                 body = new ByteArrayInputStream(bytes);
@@ -239,14 +256,14 @@ public final class PwaShellActivity extends Activity {
 
     private void probeReady(int attempt) {
         if (reportedDrawn || web == null || isDestroyed()) return;
-        web.evaluateJavascript(READY_PROBE, value -> {
+        web.evaluateJavascript(readyProbe, value -> {
             String text = value == null ? "" : value.replace("\"", "");
             if (!text.isEmpty() && !"null".equals(text)) {
                 markDrawn(text);
             } else if (attempt < 150) {
                 handler.postDelayed(() -> probeReady(attempt + 1), 100);
             } else {
-                markDrawn("timeout");
+                Log.i(TAG, "today not ready");
             }
         });
     }
@@ -338,7 +355,7 @@ public final class PwaShellActivity extends Activity {
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            if (LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort())) return false;
+            if (shellOrigin(url)) return false;
             if (request.isForMainFrame() && request.hasGesture() && synthetic == null) openExternal(url);
             return true;
         }
@@ -354,7 +371,7 @@ public final class PwaShellActivity extends Activity {
                 web.destroy();
                 web = null;
                 createWebView();
-                web.loadUrl(LocalShell.START_URL);
+                web.loadUrl(pageUrl("todos"));
             }
             return true;
         }

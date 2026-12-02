@@ -27,7 +27,7 @@ PKG = "xyz.haoduoyu.personal.pwashell"
 ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"
-EMULATOR_HOST = "http://10.0.2.2:8797"
+EMULATOR_HOST = HOST
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/141.0.0.0 Mobile Safari/537.36 EdgA/141.0.0.0")
 STANDALONE = """(() => {
@@ -162,8 +162,8 @@ def launch(scenario, extra=None):
     report["launches"].append(entry)
     save_report()
     log(f"launch {scenario}: {entry}")
-    if not ready:
-        fail(f"{scenario}: the page never reported ready")
+    if not ready or " today " not in ready.group(2):
+        fail(f"{scenario}: today was not ready: {entry}")
     return entry
 
 
@@ -255,7 +255,7 @@ def capture_pwa(viewport, steps):
     width, height, ratio = viewport
     points = {}
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(args=["--lang=zh-CN"])
         report["pwa_browser"] = "Chromium " + browser.version
         context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
                                       is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
@@ -272,6 +272,9 @@ def capture_pwa(viewport, steps):
 
         context.route("**/*", local_only)
         page = context.new_page()
+        context.new_cdp_session(page).send("Emulation.setEmulatedMedia", {
+            "features": [{"name": "display-mode", "value": "standalone"}]
+        })
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(HOST + "/?page=todos")
@@ -347,6 +350,18 @@ def main():
                         "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
     save_report()
 
+    adb("root")
+    adb("wait-for-device")
+    sh("setprop persist.sys.locale zh-CN")
+    adb("reboot")
+    adb("wait-for-device", timeout=120)
+    for _ in range(90):
+        if sh("getprop sys.boot_completed").strip() == "1":
+            break
+        time.sleep(2)
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
+    adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     # The owner's phone runs in Chinese; date fields follow the app's language.
     report["app_locale"] = sh(f"cmd locale set-app-locales {PKG} --locales zh-CN", check=False).strip() or "zh-CN"
@@ -375,7 +390,7 @@ def main():
         fail(f"APK viewport {viewport} is not {TARGET}")
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
-        report["notes"].append("today: seeded todo text not found in the accessibility tree; captured after a fixed wait")
+        fail("today: seeded todo missing from accessibility tree")
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
@@ -440,8 +455,11 @@ def main():
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
-    if any(call["agent"] == "apk" and call["method"] not in ("GET", "HEAD") for call in calls):
-        fail("the APK sent a write to the synthetic fixture")
+    writes = [call for call in calls if call["agent"] == "apk" and call["method"] not in ("GET", "HEAD")]
+    for call in writes:
+        if (call["method"], call["path"], call["origin"], call["publicWrite"]) != (
+                "POST", "/api/v1/todo-carry", HOST, True):
+            fail("unexpected write during visual capture: " + call["path"])
     rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")

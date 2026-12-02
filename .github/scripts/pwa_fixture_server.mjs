@@ -116,11 +116,14 @@ const server = createServer(async (incoming, outgoing) => {
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
-      if (!['GET', 'HEAD'].includes(incoming.method)) headers.set('Origin', origin);
+      if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
       const result = await worker.fetch(new Request(origin + url.pathname + url.search, {method: incoming.method, headers,
         ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
-        agent: incoming.headers['x-haoduoyu-shell'] === 'apk' ? 'apk' : 'browser', at: NativeDate.now()});
+        agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
+        publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
+        text: body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body).text : undefined,
+        at: NativeDate.now()});
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
       outgoing.writeHead(result.status, out);

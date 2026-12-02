@@ -42,6 +42,17 @@ public final class LocalShell {
             + "const m=window.matchMedia.bind(window);"
             + "window.matchMedia=function(s){return m(typeof s==='string'?s.replace(q,'(min-width:0px)'):s);};})();</script>";
 
+    static byte[] hostModule(byte[] prefix, byte[] original) throws java.io.IOException {
+        String script = new String(original, StandardCharsets.UTF_8);
+        String focus = "$(selector)?.focus();";
+        if (script.indexOf(focus) < 0 || script.indexOf(focus) != script.lastIndexOf(focus))
+            throw new java.io.IOException("Unexpected panel focus in packaged website");
+        // Keep focus on the tab for touchscreen navigation. Tapping the field still opens the IME.
+        String adapted = script.replace(focus,
+                "if (!matchMedia('(pointer: coarse)').matches) " + focus);
+        return (new String(prefix, StandardCharsets.UTF_8) + "\n" + adapted).getBytes(StandardCharsets.UTF_8);
+    }
+
     private LocalShell() { }
 
     public static boolean isFirstParty(String scheme, String host, int port) {
@@ -88,6 +99,8 @@ public final class LocalShell {
             String css = new String(bytes, StandardCharsets.UTF_8);
             String changed = css.replaceAll("\\(\\s*display-mode\\s*:\\s*standalone\\s*\\)\\s+and\\s+", "")
                     .replaceAll("\\(\\s*display-mode\\s*:\\s*standalone\\s*\\)", "all");
+            changed = changed.replace("font-weight:600", "font-weight:var(--apk-semibold,600)")
+                    .replace("--font-weight-semibold:600", "--font-weight-semibold:var(--apk-semibold,600)");
             return changed.equals(css) ? bytes : changed.getBytes(StandardCharsets.UTF_8);
         }
         return bytes;
