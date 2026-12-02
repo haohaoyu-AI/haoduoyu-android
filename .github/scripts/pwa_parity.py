@@ -254,8 +254,17 @@ def dom(expression):
 
 
 def visible_box(selector):
-    return dom("(()=>{const r=document.querySelector(" + json.dumps(selector) +
-               ")?.getBoundingClientRect();return r?.width&&r.height?[r.x+r.width/2,r.y+r.height/2]:null})()")
+    return dom("""(() => {
+        const el = document.querySelector(""" + json.dumps(selector) + """);
+        if (!el || el.disabled || !el.getClientRects().length) return null;
+        const center = () => { const r=el.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2]; };
+        let point = center();
+        if (!el.contains(document.elementFromPoint(...point))) {
+          el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+          point = center();
+        }
+        return el.contains(document.elementFromPoint(...point)) ? point : null;
+    })()""")
 
 
 def tap_web(selector):
@@ -596,16 +605,31 @@ def main():
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))
     # Capture first, then submit using the unmodified website writer to the local Worker.
     launch("public workspace write")
+    row_id = None
     if fill_web("#todo-text", "apk-contract-209"):
         hide_keyboard()
         tap_web("#todo-form button[type=submit]")
         time.sleep(3)
+        row_id = dom("""Array.from(document.querySelectorAll('#todo-items li')).find(
+            n => n.querySelector('.daily-todo-text')?.textContent === 'apk-contract-209'
+        )?.querySelector('[data-todo-id]')?.dataset.todoId""")
+        if row_id:
+            tap_web(f'input[data-todo-id="{row_id}"]')
+        else:
+            fail("新增今日待办未出现在可勾选列表")
     tap_web(".todo-page-tab[data-panel=future]")
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
         tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
     if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
+        if type_note("apk-note-write-209"):
+            hide_keyboard()
+            tap_web("#notes-active-entry [data-note-entry-action=save]")
+            time.sleep(3)
+            if dom("Boolean(document.querySelector('#notes-composer:not([hidden]) [data-notes-action=collapse]'))"):
+                tap_web("#notes-composer [data-notes-action=collapse]")
+            tap_web("[data-notes-action=new]")
         if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
@@ -647,13 +671,25 @@ def main():
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
-    if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos", "/api/v1/unscheduled-todos", "/api/v1/todo-parse") or
-                         c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
-        fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
-    for path, value in [("/api/v1/todos", "apk-contract-209"), ("/api/v1/unscheduled-todos", "apk-future-209")]:
-        receipts = [c for c in writes if c["path"] == path and c.get("text") == value and c["status"] in (200, 201)]
+    allowed = {
+        ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
+        ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
+    }
+    for call in writes:
+        method, path = call["method"], call["path"]
+        note = method == "PUT" and re.fullmatch(r"/api/v1/note-entries/[0-9a-f-]{36}", path)
+        check = method == "PATCH" and path == "/api/v1/todos/" + (row_id or "")
+        if not ((method,path) in allowed or note or check) or not call["publicWrite"] or call["origin"] != HOST:
+            fail(f"隔离夹具收到意外写入 {method} {path}")
+    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209"):
+        receipts = [c for c in writes if c.get("text") == value and c["status"] in (200, 201)]
         if len(receipts) != 1:
             fail(f"公开工作区应只收到一次 {value} 的成功写入，实际 {len(receipts)} 次")
+    if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
+                             and c.get("completed") is True and c["status"] == 200 for c in writes):
+        fail("夹具未收到新增待办的勾选")
+    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "apk-draft-209") for c in writes):
+        fail("未提交的草稿被写入夹具")
     rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")

@@ -119,10 +119,11 @@ const server = createServer(async (incoming, outgoing) => {
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
       const result = await worker.fetch(new Request(origin + url.pathname + url.search, {method: incoming.method, headers,
         ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
+      const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
-        text: body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body).text : undefined,
+        text: payload.text, completed: payload.completed,
         at: NativeDate.now()});
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
