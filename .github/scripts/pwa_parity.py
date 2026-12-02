@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""PWA and APK side by side: same viewport, same synthetic data, same front-end files.
+
+The website's own Worker runs on the runner with synthetic records (pwa_fixture_server.mjs).
+The APK under test is the CI-built preview, installed on an Android 14 emulator; it loads its
+packaged front end and, on the emulator only, reads /api/ from that fixture through 10.0.2.2.
+The PWA side is the same production front-end build in Chromium, emulating a phone with the
+viewport size and pixel ratio the APK's WebView reported. Pages are reached by tapping the
+same controls on both sides. Nothing is sent to the production website.
+
+Output (validation/pwa-parity): pwa-*.png, apk-*.png (WebView area), apk-*-full.png (whole
+phone screen), compare-*.png (PWA | APK | difference), report.json and summary.md.
+"""
+import argparse
+import json
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+from playwright.sync_api import sync_playwright
+
+PKG = "xyz.haoduoyu.personal.pwashell"
+ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
+EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
+HOST = "http://127.0.0.1:8797"
+EMULATOR_HOST = "http://10.0.2.2:8797"
+ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Mobile Safari/537.36")
+OUT = Path("validation/pwa-parity")
+report = {"synthetic": True, "pages": {}, "launches": [], "notes": [], "failures": []}
+
+
+def log(message):
+    print(f"[pwa-parity] {message}", flush=True)
+
+
+def adb(*args, check=True, timeout=90):
+    run = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+    if check and run.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)} failed ({run.returncode}): {run.stdout}{run.stderr}")
+    return run.stdout
+
+
+def sh(command, check=True, timeout=90):
+    return adb("shell", command, check=check, timeout=timeout)
+
+
+def save_report():
+    (OUT / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def fail(message):
+    log("FAIL " + message)
+    report["failures"].append(message)
+    save_report()
+
+
+def default_network():
+    found = re.search(r"Active default network:\s*(\S+)", sh("dumpsys connectivity", check=False))
+    return found.group(1) if found else "unknown"
+
+
+def set_network(online):
+    if online:
+        sh("cmd connectivity airplane-mode disable", check=False)
+        sh("svc wifi enable", check=False)
+        sh("svc data enable", check=False)
+    else:
+        sh("cmd connectivity airplane-mode enable", check=False)
+        sh("svc wifi disable", check=False)
+        sh("svc data disable", check=False)
+    deadline = time.time() + 60
+    network = default_network()
+    while time.time() < deadline:
+        network = default_network()
+        if network != "unknown" and (network != "none") == online:
+            break
+        time.sleep(1)
+    else:
+        fail(f"network did not become {'online' if online else 'offline'} ({network})")
+    time.sleep(2)
+    log(f"network {'online' if online else 'offline'} ({network})")
+
+
+def ui_nodes(save_as=None):
+    for _ in range(5):
+        dumped = subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/ui.xml"],
+                                capture_output=True, text=True, timeout=60)
+        if "dumped" in dumped.stdout:
+            raw = adb("exec-out", "cat", "/sdcard/ui.xml")
+            if save_as:
+                (OUT / f"{save_as}.xml").write_text(raw, encoding="utf-8")
+            try:
+                return list(ET.fromstring(raw).iter("node"))
+            except ET.ParseError:
+                pass
+        time.sleep(1)
+    return []
+
+
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+
+def node_labels(nodes):
+    return [(n.get("text") or "") + "|" + (n.get("content-desc") or "") for n in nodes]
+
+
+def find_node(nodes, label):
+    for node in nodes:
+        if (node.get("text") or "").strip() == label or (node.get("content-desc") or "").strip() == label:
+            return node
+    return None
+
+
+def webview_box():
+    nodes = ui_nodes()
+    for node in nodes:
+        if node.get("class") == "android.webkit.WebView":
+            return bounds(node)
+    return None
+
+
+def wait_for_labels(labels, seconds=25):
+    deadline = time.time() + seconds
+    seen = []
+    while time.time() < deadline:
+        seen = node_labels(ui_nodes())
+        if all(any(label in item for item in seen) for label in labels):
+            return True
+        time.sleep(1)
+    return False
+
+
+def launch(scenario, extra=None):
+    adb("logcat", "-c", check=False)
+    command = f"am start-activity -W -n {ACT} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    if extra:
+        command += f" --es {EXTRA} {extra}"
+    started = sh(command)
+    total = re.search(r"TotalTime:\s*(\d+)", started)
+    ready = None
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        lines = adb("logcat", "-d", "-s", "HaoduoyuPwa:I", check=False)
+        ready = re.search(r"page ready (\d+)ms viewport (.+)", lines)
+        if ready:
+            break
+        time.sleep(0.5)
+    entry = {"scenario": scenario, "total_time_ms": int(total.group(1)) if total else None,
+             "page_ready_ms": int(ready.group(1)) if ready else None,
+             "viewport": ready.group(2).strip() if ready else None}
+    report["launches"].append(entry)
+    save_report()
+    log(f"launch {scenario}: {entry}")
+    if not ready:
+        fail(f"{scenario}: the page never reported ready")
+    return entry
+
+
+def console_log(name):
+    lines = adb("logcat", "-d", "-s", "HaoduoyuPwa:I", check=False)
+    (OUT / f"apk-{name}-console.txt").write_text(lines, encoding="utf-8")
+
+
+def screencap(name, box):
+    full = OUT / f"apk-{name}-full.png"
+    full.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
+    image = Image.open(full).convert("RGB")
+    if box:
+        image.crop(box).save(OUT / f"apk-{name}.png")
+    console_log(name)
+    return OUT / f"apk-{name}.png"
+
+
+def tap(x, y):
+    sh(f"input tap {int(x)} {int(y)}")
+
+
+def tap_label(label, fallback):
+    node = find_node(ui_nodes(), label)
+    if node is not None:
+        x1, y1, x2, y2 = bounds(node)
+        tap((x1 + x2) / 2, (y1 + y2) / 2)
+        return "accessibility"
+    tap(*fallback)
+    return "pwa-coordinates"
+
+
+def font(size):
+    for path in ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def compare(name, title):
+    pwa_path, apk_path = OUT / f"pwa-{name}.png", OUT / f"apk-{name}.png"
+    if not pwa_path.exists() or not apk_path.exists():
+        fail(f"{name}: missing {'PWA' if not pwa_path.exists() else 'APK'} screenshot")
+        return
+    pwa, apk = Image.open(pwa_path).convert("RGB"), Image.open(apk_path).convert("RGB")
+    size = pwa.size
+    apk_same = apk.resize(size, Image.LANCZOS) if apk.size != size else apk
+    delta = ImageChops.difference(pwa, apk_same).convert("L")
+    hist = delta.histogram()
+    total = size[0] * size[1]
+    changed = sum(hist[24:]) / total
+    strong = sum(hist[96:]) / total
+    shade = Image.blend(pwa.convert("L").convert("RGB"), Image.new("RGB", size, "white"), 0.6)
+    red = Image.new("RGB", size, (220, 30, 30))
+    overlay = Image.composite(red, shade, delta.point(lambda v: 255 if v >= 24 else 0))
+    head = 120
+    sheet = Image.new("RGB", (size[0] * 3 + 80, size[1] + head), (245, 245, 245))
+    draw = ImageDraw.Draw(sheet)
+    labels = [f"PWA · Chromium {size[0]}x{size[1]}", f"APK · emulator WebView {apk.size[0]}x{apk.size[1]}",
+              f"difference: {changed:.1%} of pixels (strong {strong:.1%})"]
+    for i, (label, image) in enumerate(zip(labels, (pwa, apk_same, overlay))):
+        x = 20 + i * (size[0] + 20)
+        draw.text((x, 20), label, fill=(30, 30, 30), font=font(36))
+        sheet.paste(image, (x, head))
+    draw.text((20, 70), title, fill=(90, 90, 90), font=font(30))
+    sheet.save(OUT / f"compare-{name}.png", optimize=True)
+    report["pages"][name] = {"title": title, "pwa": pwa_path.name, "apk": apk_path.name, "pwa_size": list(size),
+                             "apk_size": list(apk.size), "changed_pixels": round(changed, 4),
+                             "strongly_changed_pixels": round(strong, 4)}
+    save_report()
+    log(f"compare {name}: changed {changed:.2%}, strong {strong:.2%}")
+
+
+def capture_pwa(viewport, steps):
+    """Production front end in Chromium at the APK's own viewport; returns tap points in device pixels."""
+    width, height, ratio = viewport
+    points = {}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        report["pwa_browser"] = "Chromium " + browser.version
+        context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
+                                      is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                      user_agent=ANDROID_UA, service_workers="block")
+        blocked = []
+
+        def local_only(route):
+            if route.request.url.startswith(HOST + "/"):
+                route.continue_()
+            else:
+                blocked.append(route.request.url)
+                route.abort()
+
+        context.route("**/*", local_only)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(HOST + "/?page=todos")
+        page.locator(".mobile-nav").wait_for()
+        for name, selector, wait in steps:
+            if selector:
+                element = page.locator(selector).first
+                box = element.bounding_box()
+                points[name] = ((box["x"] + box["width"] / 2) * ratio, (box["y"] + box["height"] / 2) * ratio)
+                element.tap()
+            if wait:
+                page.locator(wait).first.wait_for()
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(1500)
+            page.screenshot(path=str(OUT / f"pwa-{name}.png"))
+            log(f"PWA {name} captured")
+        report["pwa_page_errors"] = errors
+        report["pwa_blocked_requests"] = blocked
+        browser.close()
+    save_report()
+    return points
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", required=True)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    report["fixture"] = json.loads(subprocess.run(["curl", "-sf", HOST + "/__fixture"], capture_output=True,
+                                                  text=True, timeout=30).stdout or "{}")
+    report["device"] = {"model": sh("getprop ro.product.model").strip(), "sdk": sh("getprop ro.build.version.sdk").strip(),
+                        "density": sh("wm density").strip(), "size": sh("wm size").strip(),
+                        "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
+    save_report()
+
+    adb("install", "-r", args.apk, timeout=240)
+    # 1. A brand-new install without network: the packaged page opens with no download.
+    set_network(False)
+    launch("fresh install, offline", extra=EMULATOR_HOST)
+    time.sleep(3)
+    box = webview_box()
+    report["apk_webview_bounds"] = box
+    ui_nodes(save_as="apk-fresh-offline-ui")
+    screencap("fresh-offline", box)
+
+    # 2. Online: the page reads the synthetic records once and keeps them on the phone.
+    set_network(True)
+    sh(f"am force-stop {PKG}")
+    entry = launch("online, after first install")
+    width, height, ratio = entry["viewport"].split()[:3] if entry["viewport"] else ("411", "839", "2.625")
+    viewport = (int(float(width)), int(float(height)), float(ratio))
+    report["viewport_css"] = list(viewport)
+    seeded = report["fixture"].get("todos", [])
+    if seeded and not wait_for_labels([seeded[0]["text"]], 30):
+        report["notes"].append("today: seeded todo text not found in the accessibility tree; captured after a fixed wait")
+    time.sleep(2)
+    box = webview_box() or box
+    ui_nodes(save_as="apk-today-ui")
+    screencap("today", box)
+
+    steps = [("today", None, ".mobile-nav"),
+             ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
+             ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
+             ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])")]
+    points = capture_pwa(viewport, steps)
+    top = box[1] if box else 0
+    for name in ("notes", "todos-again", "future"):
+        x, y = points[name]
+        label = {"notes": "碎碎念", "todos-again": "每日待办", "future": "未来待办"}[name]
+        how = tap_label(label, (x, y + top))
+        report["notes"].append(f"{name}: tapped {label} via {how}")
+        time.sleep(3)
+        if name != "todos-again":
+            ui_nodes(save_as=f"apk-{name}-ui")
+            screencap(name, box)
+
+    # 3. Cold start without network after the first sync: records come from the phone.
+    sh(f"am force-stop {PKG}")
+    set_network(False)
+    launch("offline, with records on the phone")
+    time.sleep(3)
+    ui_nodes(save_as="apk-today-offline-ui")
+    screencap("today-offline", box)
+    set_network(True)
+    sh(f"am force-stop {PKG}")
+    for run in range(3):
+        launch(f"cold start online #{run + 1}")
+        sh(f"am force-stop {PKG}")
+
+    for name, title in (("today", "今日 · 首屏（联网，合成记录）"), ("notes", "碎碎念（点底栏）"),
+                        ("future", "未来待办（点「未来待办」标签）")):
+        compare(name, title)
+    rows = ["| 页面 | PWA | APK | 差异像素 |", "| --- | --- | --- | --- |"]
+    for name, page in report["pages"].items():
+        rows.append(f"| {page['title']} | {page['pwa']} | {page['apk']} | {page['changed_pixels']:.1%} |")
+    launches = ["| 场景 | TotalTime ms | 页面就绪 ms | 视口 |", "| --- | --- | --- | --- |"]
+    for item in report["launches"]:
+        launches.append(f"| {item['scenario']} | {item['total_time_ms']} | {item['page_ready_ms']} | {item['viewport']} |")
+    (OUT / "summary.md").write_text("\n".join(["# PWA / APK 同尺寸同数据对照", "", *rows, "", *launches, "",
+                                               *("- " + n for n in report["notes"]),
+                                               *("- 失败：" + f for f in report["failures"])]) + "\n", encoding="utf-8")
+    save_report()
+    if report["failures"]:
+        raise SystemExit("; ".join(report["failures"]))
+
+
+if __name__ == "__main__":
+    main()

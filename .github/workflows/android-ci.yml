@@ -32,7 +32,8 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.paritypreview' versionCode='50001' versionName='5.0.1-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - uses: actions/upload-artifact@v4
         with:
@@ -84,16 +85,39 @@ jobs:
             validation/native-current-review/*-review-360.png
             validation/launcher/*.png
           if-no-files-found: error
-  cold-start:
-    # Launcher entry and first screen on a real emulator: the PR base build versus this
-    # head, offline and online, with and without local records, plus an in-place upgrade.
-    # Synthetic records only; sync is never authorized, so nothing reaches the website.
-    timeout-minutes: 50
+  pwa-parity:
+    # The launcher page next to the production PWA: the same front-end files, the same viewport
+    # and the same synthetic records from the website's own Worker, captured on an Android 14
+    # emulator and in Chromium. Nothing is sent to the production website.
+    timeout-minutes: 60
     runs-on: ubuntu-latest
+    env:
+      WEB_COMMIT: b8cfca78af0d5fc25a55df301bb8a93b466877da
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_COMMIT }}
+          path: web
+          persist-credentials: false
+      - name: The packaged front end is the production build, byte for byte
+        shell: python
+        run: |
+          import hashlib, json, pathlib, sys
+          assets = pathlib.Path("native-app/android/app/src/main/assets")
+          source = json.loads((assets / "pwa-source.json").read_text())
+          assert source["source_commit"] == "${{ env.WEB_COMMIT }}", source["source_commit"]
+          public = pathlib.Path("web/public")
+          shell = (public / "index.html").read_text()
+          assert source["shell_version"] in shell, "shell version"
+          bad = []
+          for name, digest in source["files"].items():
+              packaged = (assets / "pwa" / name).read_bytes()
+              if hashlib.sha256(packaged).hexdigest() != digest or packaged != (public / name).read_bytes():
+                  bad.append(name)
+          print("checked", len(source["files"]), "files against haoduoyu-web", source["source_commit"])
+          sys.exit("differs from production: " + ", ".join(bad) if bad else 0)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -101,36 +125,47 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build the base and head previews with one debug key
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Build the preview APK
+        working-directory: native-app/android
         run: |
-          set -euo pipefail
-          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
-          mkdir -p "$RUNNER_TEMP/apks" validation/cold-start
-          for side in base head; do
-            root="$GITHUB_WORKSPACE"; [ "$side" = base ] && root="$RUNNER_TEMP/base"
-            cd "$root/native-app/android"
-            sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-            gradle --console=plain :app:assembleCloudPreview
-            name=after; [ "$side" = base ] && name=before
-            cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/apks/$name.apk"
-          done
-          cd "$GITHUB_WORKSPACE"
-          bt="$ANDROID_HOME/build-tools/35.0.0"
-          for name in before after; do
-            "$bt/aapt" dump badging "$RUNNER_TEMP/apks/$name.apk" > "validation/cold-start/$name-badging.txt"
-            "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/apks/$name.apk" | grep 'certificate SHA-256' > "$RUNNER_TEMP/$name-cert.txt"
-          done
-          cmp "$RUNNER_TEMP/before-cert.txt" "$RUNNER_TEMP/after-cert.txt"
-          echo "base $BASE_SHA, head $HEAD_SHA (merge $(git rev-parse HEAD))" > validation/cold-start/builds.txt
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleCloudPreview
+          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
+            > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$GITHUB_WORKSPACE/native-app/android/app/src/main/assets/pwa" 8797 \
+            > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Phone fonts and Chromium for the PWA side
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
+          XML
+          fc-cache -f > /dev/null
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0
+          python -m playwright install --with-deps chromium
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Cold-start both builds on an Android 14 emulator
+      - name: Capture the APK and the PWA side by side
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -139,12 +174,12 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/cold_start.py --before ${{ runner.temp }}/apks/before.apk --after ${{ runner.temp }}/apks/after.apk
+          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-cold-start
-          path: validation/cold-start/
+          name: pwa-apk-parity
+          path: validation/pwa-parity/
           if-no-files-found: error
   baseline:
     runs-on: ubuntu-latest
