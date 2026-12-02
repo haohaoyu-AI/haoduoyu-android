@@ -194,6 +194,10 @@ public final class NativeWorkbenchActivity extends Activity {
     private LinearLayout repeatNudges;
     private boolean settingText, saving, alive;
     private int renderGeneration;
+    private Button firstRunRead;
+    private boolean reportedFullyDrawn;
+    /** Fresh install: nothing local yet, nothing bound, nothing read from the website. */
+    static final String FIRST_RUN_TEXT="这台手机还没有好多鱼记录\n现在就能记，断网也先存在手机上\n网站上的记录，点下方按钮读取一次\n允许同步后，才会在后台同步";
     private final Map<String,String> latestDrafts = new HashMap<>();
     private long lastBack;
     private String animateCompletedKey="";
@@ -405,6 +409,11 @@ public final class NativeWorkbenchActivity extends Activity {
         empty=text("",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(16),0,dp(16));completedToggle=button("");completedToggle.setTextSize(14);completedToggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         completedToggle.setOnClickListener(v->{completedExpanded=!completedExpanded;if(displayedState!=null)renderState(displayedState);});
         completedToggle.setPadding(dp(24),0,dp(16),0);footer.addView(empty,new LinearLayout.LayoutParams(-1,-2));
+        // Stays hidden until local records are read, so the first frame never flashes an empty state.
+        empty.setVisibility(View.GONE);
+        firstRunRead=button("从网页版读取已有记录");firstRunRead.setTextColor(WorkbenchTheme.color(this,ACCENT));firstRunRead.setVisibility(View.GONE);
+        firstRunRead.setContentDescription("从网页版读取已有记录，只读取，不上传本机内容");firstRunRead.setOnClickListener(v->showWebsiteRead());
+        LinearLayout.LayoutParams firstRunLayout=new LinearLayout.LayoutParams(-1,-2);firstRunLayout.topMargin=dp(4);footer.addView(firstRunRead,firstRunLayout);
         empty.setCompoundDrawables(null,WorkbenchTheme.icon(this,"todo",MUTED),null,null);empty.setCompoundDrawablePadding(dp(12));
         adapter=new RecordAdapter();list.bind(pageHeader,footer,completedToggle,adapter,this::swipeTodo);pull=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
         pull.addView(list);pageSurface.addView(pull,new FrameLayout.LayoutParams(-1,-1));
@@ -904,7 +913,7 @@ public final class NativeWorkbenchActivity extends Activity {
             nativeNotes.query=search.getText().toString().trim();
             selection.clear();refreshSelection();pull.setVisibility(View.GONE);list.setVisibility(View.GONE);notePull.setVisibility(View.VISIBLE);nativeNotes.setVisibility(View.VISIBLE);
             heading.setText("碎碎念");
-            if(resumed)nativeNotes.resume();nativeNotes.bind(runtime,state,composeCategory(),date);updateWebsiteConnectionEntry();pageSurface.invalidate();return;
+            if(resumed)nativeNotes.resume();nativeNotes.bind(runtime,state,composeCategory(),date);updateWebsiteConnectionEntry();pageSurface.invalidate();reportLocalScreenDrawn();return;
         }
         nativeNotes.pause();notePull.setVisibility(View.GONE);nativeNotes.setVisibility(View.GONE);pull.setVisibility(View.VISIBLE);list.setVisibility(View.VISIBLE);
         boolean daily="todo".equals(tab)&&!futurePanel();
@@ -1004,7 +1013,7 @@ public final class NativeWorkbenchActivity extends Activity {
         empty.setText(!query.isEmpty()?"没有找到匹配记录\n试试其他关键词":futurePanel()?"先把想到的事记下来\n确定日期后，再安排到每日待办":"todo".equals(tab)?"今天，从一件小事开始\n在下方记录你的待办":"memo".equals(tab)?"把重要的事留在这里\n分组整理，随时找回":"留一点此刻的想法\n保存后，断网也能继续记录");
         if(notesTab()&&!selectedNoteLabel.isEmpty()&&query.isEmpty())empty.setText("当前日期与分类下暂无已核实的匹配记录"+(unknownLabels==0?"":"\n仍有标签待核实，可从标签筛选中刷新"));
         if("todo".equals(tab)&&!futurePanel()&&hideCompleted&&hiddenCompleted>0&&visible.isEmpty())empty.setText("已完成的待办已隐藏\n可在设置 → 待办切换中切回划线显示");
-        int completedStart=-1;
+        int completedStart=-1;boolean firstRun=false;
         if(daily) {
             if(!hideCompleted)count.setText("待处理  "+(visible.size()-completed));
             if(!hideCompleted && completed>0) {
@@ -1016,10 +1025,33 @@ public final class NativeWorkbenchActivity extends Activity {
             completedToggle.setVisibility(!hideCompleted&&completed>0?View.VISIBLE:View.GONE);
             if(visible.isEmpty()&&completed+hiddenCompleted==0)count.setVisibility(View.GONE);
             if(query.isEmpty()&&hiddenCompleted==0)empty.setText(completed==0?(today().equals(date)?"今天":"这一天")+"还没有待办 · 点 + 添加":"");
+            firstRun=visible.isEmpty()&&completed+hiddenCompleted==0&&query.isEmpty()&&pending==0&&freshInstall(state);
+            if(firstRun)empty.setText(firstRunText());
         } else completedToggle.setVisibility(View.GONE);
+        firstRunRead.setVisibility(firstRun?View.VISIBLE:View.GONE);firstRunRead.setEnabled(!runtime.websiteReadRunning());
         empty.setVisibility(visible.isEmpty()&&!empty.getText().toString().isEmpty()?View.VISIBLE:View.GONE);
         adapter.submit(visible,state);list.setCompletedStart(completedStart);
         if(activeLabelRefresh!=null)activeLabelRefresh.run();
+        reportLocalScreenDrawn();
+    }
+
+    /** No local row (even a deleted one), no bound workspace and no website read receipt. */
+    private boolean freshInstall(JSONObject state){
+        JSONObject rows=state.optJSONObject("entities");
+        return (rows==null||rows.length()==0)&&runtime.repository.workspace().length()==0&&!hasWebsiteReadReceipt();
+    }
+
+    private CharSequence firstRunText(){
+        SpannableStringBuilder value=new SpannableStringBuilder(FIRST_RUN_TEXT);int headline=FIRST_RUN_TEXT.indexOf('\n');
+        value.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),0,headline,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        value.setSpan(new android.text.style.ForegroundColorSpan(WorkbenchTheme.color(this,INK)),0,headline,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return value;
+    }
+
+    /** Cold-start timing: local records are bound to the first screen; no network step precedes it. */
+    private void reportLocalScreenDrawn(){
+        if(reportedFullyDrawn)return;reportedFullyDrawn=true;
+        try{reportFullyDrawn();}catch(RuntimeException unsupported){/* Timing evidence only; never blocks the screen. */}
     }
 
     private boolean futureScheduleReadPaused() {

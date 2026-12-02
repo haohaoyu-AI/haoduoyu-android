@@ -25,6 +25,8 @@ PKG = "xyz.haoduoyu.personal.paritypreview"
 ACT = PKG + "/xyz.haoduoyu.personal.NativeWorkbenchActivity"
 QUICK_TODO = "xyz.haoduoyu.personal.QUICK_TODO"
 SEEDS = ["Synthetic todo A", "Synthetic todo B", "Synthetic todo C"]
+# The head build explains a fresh install; the base build is only recorded as found.
+FIRST_RUN = ["这台手机还没有好多鱼记录", "从网页版读取已有记录"]
 OUT = Path("validation/cold-start")
 failures = []
 results = []
@@ -261,21 +263,23 @@ def launcher_evidence(apk):
             "label_bounds": icon.get("bounds") if icon is not None else None}
 
 
-def exercise(apk, path, runs, fresh=True):
+def exercise(apk, path, runs):
     entries = []
-    if fresh:
-        adb("uninstall", PKG, check=False)
-        set_network(False)
-        log(f"install {apk}: {adb('install', path, timeout=240).strip()}")
-        cold_start(apk, "fresh-offline", runs, expect=["每日待办"])
-        set_network(True)
-        cold_start(apk, "fresh-online", runs, expect=["每日待办"])
-        set_network(False)
-        for text in SEEDS:
-            seed_todo(text)
-    cold_start(apk, "cached-offline", runs, expect=["每日待办", *SEEDS])
+    head = apk == "after"
+    fresh = ["每日待办", *(FIRST_RUN if head else [])]
+    cached_forbid = FIRST_RUN[:1] if head else []
+    adb("uninstall", PKG, check=False)
+    set_network(False)
+    log(f"install {apk}: {adb('install', path, timeout=240).strip()}")
+    cold_start(apk, "fresh-offline", runs, expect=fresh)
     set_network(True)
-    cold_start(apk, "cached-online", runs, expect=["每日待办", *SEEDS])
+    cold_start(apk, "fresh-online", runs, expect=fresh)
+    set_network(False)
+    for text in SEEDS:
+        seed_todo(text)
+    cold_start(apk, "cached-offline", runs, expect=["每日待办", *SEEDS], forbid=cached_forbid)
+    set_network(True)
+    cold_start(apk, "cached-online", runs, expect=["每日待办", *SEEDS], forbid=cached_forbid)
     set_network(False)
     entries.append(launcher_evidence(apk))
     return entries
@@ -325,7 +329,7 @@ def main():
     # In-place upgrade from the base build keeps the records typed above.
     set_network(False)
     log(f"upgrade before -> after: {adb('install', '-r', args.after, timeout=240).strip()}")
-    cold_start("upgrade", "cached-offline", max(3, args.runs // 2), expect=["每日待办", *SEEDS])
+    cold_start("upgrade", "cached-offline", max(3, args.runs // 2), expect=["每日待办", *SEEDS], forbid=FIRST_RUN[:1])
 
     launchers += exercise("after", args.after, args.runs)
     set_network(True)
