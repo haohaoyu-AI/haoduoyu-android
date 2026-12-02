@@ -313,7 +313,9 @@ def type_note(value):
 
 
 def keyboard_visible():
-    return re.search(r"(?:mInputShown|mIsInputViewShown)=true", sh("dumpsys input_method")) is not None
+    # This Activity uses adjustResize. On API 34 the IME service can still report
+    # mIsInputViewShown=true after its window disappears; Back then leaves the app.
+    return dom("innerHeight") < TARGET[1] - 100
 
 
 def hide_keyboard():
@@ -531,6 +533,7 @@ def main():
             fail("实际输入后，本机存储没有草稿")
         sh(f"am force-stop {PKG}")
         launch("fresh offline draft after process restart")
+        report.setdefault("todo_draft_checks", {})["offline_restart" if not default_network() or default_network() == "none" else "online"] = dom("document.querySelector('#todo-text')?.value")
         if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
             fail("首装断网草稿未在冷启动后恢复")
 
@@ -551,6 +554,7 @@ def main():
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
     if drafted:
+        report.setdefault("todo_draft_checks", {})["offline_restart" if not default_network() or default_network() == "none" else "online"] = dom("document.querySelector('#todo-text')?.value")
         if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
             fail("首次联网后未保留断网草稿")
         else:
@@ -628,22 +632,22 @@ def main():
         hide_keyboard()
         tap_web("#todo-form button[type=submit]")
         time.sleep(3)
-    tap_control(label="未来待办", widget="android.widget.Button")
+    tap_web('.todo-page-tab[data-panel="future"]')
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
         tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
-    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条"):
+    if tap_web('.mobile-nav-item[data-nav="notes"]') and tap_web('[data-notes-action="new"]'):
         if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
-            tap_control(label="每日待办")
-            tap_control(label="碎碎念")
+            tap_web('.mobile-nav-item[data-nav="todos"]')
+            tap_web('.mobile-nav-item[data-nav="notes"]')
             if not wait_for_labels(["apk-note-draft-209"], 8):
                 fail("碎碎念草稿未在切页后恢复")
             sh(f"am force-stop {PKG}")
             launch("note draft after process restart")
-            tap_control(label="碎碎念")
+            tap_web('.mobile-nav-item[data-nav="notes"]')
             if not wait_for_labels(["apk-note-draft-209"], 8):
                 fail("碎碎念草稿未在冷启动后恢复")
     for name, subtitle in [("内容复盘", "数据表现与爆款方法沉淀"),
@@ -658,18 +662,18 @@ def main():
     sh(f"pm clear {PKG}")
     set_network(False)
     launch("first offline note", extra=EMULATOR_HOST)
-    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条") and type_note("first-note-209"):
+    if tap_web('.mobile-nav-item[data-nav="notes"]') and tap_web('[data-notes-action="new"]') and type_note("first-note-209"):
         hide_keyboard()
         time.sleep(2)
         sh(f"am force-stop {PKG}")
         launch("first offline note restored")
-        tap_control(label="碎碎念")
+        tap_web('.mobile-nav-item[data-nav="notes"]')
         if not wait_for_labels(["first-note-209"], 10):
             fail("首装碎碎念草稿未在断网冷启动后恢复")
         sh(f"am force-stop {PKG}")
         set_network(True)
         launch("first verified note workspace")
-        tap_control(label="碎碎念")
+        tap_web('.mobile-nav-item[data-nav="notes"]')
         if not wait_for_labels(["first-note-209"], 10):
             fail("首次联网后未找到原碎碎念草稿")
     before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
@@ -680,7 +684,7 @@ def main():
         if resume is not None:
             tap_node(resume)
         else:
-            tap_control(label="＋ 写一条")
+            tap_web('[data-notes-action="new"]')
         time.sleep(1)
     if dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
         if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
