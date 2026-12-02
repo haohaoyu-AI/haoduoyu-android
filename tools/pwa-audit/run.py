@@ -21,9 +21,18 @@ def api(path):
     return json.loads(run("gh", "api", f"repos/{REPO}/" + path))
 
 
+def matching_runs(sha):
+    path = "actions/workflows/android-ci.yml/runs"
+    exact = api(f"{path}?head_sha={sha}")["workflow_runs"]
+    if exact:
+        return exact
+    # Newly created runs can appear in the workflow feed before the SHA filter is indexed.
+    return [item for item in api(path + "?per_page=100")["workflow_runs"] if item["head_sha"] == sha]
+
+
 def candidate_artifact(sha):
     for _ in range(180):
-        runs = api("actions/workflows/android-ci.yml/runs?head_sha=" + sha)["workflow_runs"]
+        runs = matching_runs(sha)
         for item in runs:
             for artifact in api(f"actions/runs/{item['id']}/artifacts")["artifacts"]:
                 if artifact["name"] == "cloud-preview" and not artifact["expired"]:
@@ -43,7 +52,7 @@ def main():
         parser.error("请输入 7 到 40 位十六进制 Git SHA")
     sha = api(f"commits/{args.sha}")["sha"]
     branch = f"codex/pwa-audit-run-{sha[:7]}-{secrets.token_hex(3)}"
-    output = (args.output or Path(f"pwa-audit-{branch.split('/')[-1][14:]}")).resolve()
+    output = (args.output or Path(branch.split("/")[-1])).resolve()
     if output.exists() and any(output.iterdir()):
         parser.error("输出目录必须为空，以免混入上一版的图")
     source_run = candidate_artifact(sha)
@@ -66,7 +75,7 @@ def main():
         ref = run("git", "rev-parse", "HEAD", cwd=work)
         run("git", "push", "origin", f"HEAD:refs/heads/{branch}", cwd=work)
     for _ in range(60):
-        runs = api("actions/workflows/android-ci.yml/runs?head_sha=" + ref)["workflow_runs"]
+        runs = matching_runs(ref)
         if runs:
             break
         time.sleep(5)
