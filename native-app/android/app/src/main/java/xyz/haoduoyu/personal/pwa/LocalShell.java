@@ -48,7 +48,7 @@ public final class LocalShell {
             throw new java.io.IOException("Unexpected panel focus in packaged website");
         // Keep focus on the tab for touchscreen navigation. Tapping the field still opens the IME.
         String adapted = script.replace(focus,
-                "if (!matchMedia('(pointer: coarse)').matches) " + focus);
+                "document.querySelector('.todo-page-tab[aria-current=page]')?.focus({preventScroll:true});");
         return (new String(prefix, StandardCharsets.UTF_8) + "\n" + adapted).getBytes(StandardCharsets.UTF_8);
     }
 

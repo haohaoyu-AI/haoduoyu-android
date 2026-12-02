@@ -18,6 +18,9 @@ function offlineDraftRuntime(db) {
 // Move only editor snapshots, in one local transaction. No request or outbox operation
 // is created. Archived copies retain their owner, write ID and original revision.
 async function attachFirstDrafts(scope) {
+  const bound = localStorage.getItem("apk.firstDraftScope");
+  if (bound && bound !== scope) return;
+  localStorage.setItem("apk.firstDraftScope", scope);
   const db = await openOfflineDB();
   try {
     await db.transaction(["meta"], "readwrite", async tx => {
@@ -85,7 +88,8 @@ function bindComposer(model, slot) {
   const prefix = "haoduoyu.apk.draft:" + slot + ":";
   const key = prefix + (scope || "first-install");
   const unbound = prefix + "first-install";
-  if (scope && localStorage.getItem(key) === null && localStorage.getItem(unbound) !== null) {
+  if (scope && localStorage.getItem("apk.firstDraftScope") === scope &&
+      localStorage.getItem(key) === null && localStorage.getItem(unbound) !== null) {
     localStorage.setItem(key, localStorage.getItem(unbound));
     localStorage.removeItem(unbound);
   }

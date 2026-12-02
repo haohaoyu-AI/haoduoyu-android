@@ -18,6 +18,8 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from urllib.request import urlopen
+from websocket import create_connection
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
@@ -163,6 +165,8 @@ def launch(scenario, extra=None):
     save_report()
     log(f"launch {scenario}: {entry}")
     if not ready or " today " not in ready.group(2):
+        (OUT / "last-failed-launch.txt").write_text(started + "\n" + lines)
+        ui_nodes(save_as="last-failed-launch")
         fail(f"{scenario}: the page never reported ready")
     return entry
 
@@ -186,6 +190,68 @@ def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
 
 
+def web_command(method, params):
+    """CDP on the explicitly selected loopback test profile. No production page is eligible."""
+    pid = sh(f"pidof {PKG}").strip().split()[0]
+    port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}").strip()
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=4) as response:
+            target = next(t for t in json.load(response) if t["url"].startswith(HOST + "/"))
+        sock = create_connection(target["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+        try:
+            sock.send(json.dumps({"id": 1, "method": method, "params": params}))
+            while True:
+                reply = json.loads(sock.recv())
+                if reply.get("id") == 1:
+                    if "error" in reply:
+                        raise RuntimeError(str(reply["error"]))
+                    return reply["result"]
+        finally:
+            sock.close()
+    finally:
+        adb("forward", "--remove", "tcp:" + port, check=False)
+
+
+def dom(expression):
+    result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True})
+    if result.get("exceptionDetails"):
+        raise RuntimeError(result["exceptionDetails"].get("text", "WebView evaluation failed"))
+    return result["result"].get("value")
+
+
+def visible_box(selector):
+    return dom("(()=>{const r=document.querySelector(" + json.dumps(selector) +
+               ")?.getBoundingClientRect();return r?.width&&r.height?[r.x+r.width/2,r.y+r.height/2]:null})()")
+
+
+def tap_web(selector):
+    point = visible_box(selector)
+    if not point:
+        fail(f"网页中找不到 {selector}")
+        return False
+    touch = [{"x": point[0], "y": point[1]}]
+    web_command("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": touch})
+    web_command("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    return True
+
+
+def fill_web(selector, value):
+    if not tap_web(selector):
+        return False
+    time.sleep(0.5)
+    if not dom("document.activeElement.matches(" + json.dumps(selector) + ")"):
+        fail(f"点按 {selector} 后焦点错误")
+        return False
+    if dom("Boolean(document.activeElement.value)"):
+        dom("document.activeElement.select()")
+    web_command("Input.insertText", {"text": value})
+    actual = dom("document.activeElement.value")
+    if actual != value:
+        fail(f"输入值不符 {selector}: {actual!r}")
+        return False
+    return True
+
+
 def tap_node(node):
     left, top, right, bottom = bounds(node)
     tap((left + right) / 2, (top + bottom) / 2)
@@ -202,6 +268,10 @@ def tap_control(*, label=None, resource=None, widget=None):
         return False
     tap_node(node)
     return True
+
+
+def type_note(value):
+    return fill_web("#notes-active-entry textarea", value)
 
 
 def keyboard_visible():
@@ -341,8 +411,8 @@ def parse_viewport(text):
 def fit_viewport():
     """Size the emulator display so the WebView is 360x800 CSS px at 3x below the system bars."""
     sh("wm density 480")
-    sh("wm size 1080x2400")
-    height_px = 2400
+    sh("wm size 1080x2600")
+    height_px = 2600
     for attempt in range(3):
         sh(f"pm clear {PKG}")
         entry = launch(f"viewport fitting #{attempt + 1}", extra=EMULATOR_HOST)
@@ -393,6 +463,7 @@ def main():
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
+    set_network(False)
     fit_viewport()
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
@@ -406,17 +477,13 @@ def main():
     screencap("fresh-offline", box)
     # Exercise the real input field across process death, without changing either
     # screenshot dataset. Clear the synthetic draft before taking the online pair.
-    editor = next((node for node in ui_nodes() if node.get("class") == "android.widget.EditText"
-                   and node.get("resource-id") == "todo-text"), None)
-    if editor is None:
-        fail("首装断网未找到今日输入框")
-    else:
-        x1, y1, x2, y2 = bounds(editor)
-        tap((x1+x2)/2, (y1+y2)/2)
-        sh("input text apk-draft-209")
+    drafted = fill_web("#todo-text", "apk-draft-209")
+    if drafted:
+        if not dom("Object.values(localStorage).includes('apk-draft-209')"):
+            fail("实际输入后，本机存储没有草稿")
         sh(f"am force-stop {PKG}")
         launch("fresh offline draft after process restart")
-        if not wait_for_labels(["apk-draft-209"], 10):
+        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
             fail("首装断网草稿未在冷启动后恢复")
 
     # 2. Online: the page reads the synthetic records once and keeps them on the phone.
@@ -435,15 +502,16 @@ def main():
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
-    if editor is not None and wait_for_labels(["apk-draft-209"], 5):
-        # Do not submit this text. Select it and delete it using Android key events.
-        tap((x1+x2)/2, (y1+y2)/2)
-        sh("input keycombination 113 29")
-        sh("input keyevent KEYCODE_DEL")
-        sh("input keyevent KEYCODE_BACK")
-        time.sleep(1)
-    elif editor is not None:
-        fail("首次联网后未保留断网草稿")
+    if drafted:
+        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
+            fail("首次联网后未保留断网草稿")
+        else:
+            tap_web("#todo-text")
+            dom("document.activeElement.select()")
+            web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown", "key":"Backspace", "windowsVirtualKeyCode":8})
+            web_command("Input.dispatchKeyEvent", {"type":"keyUp", "key":"Backspace", "windowsVirtualKeyCode":8})
+            hide_keyboard()
+            time.sleep(1)
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -503,30 +571,17 @@ def main():
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))
     # Capture first, then submit using the unmodified website writer to the local Worker.
     launch("public workspace write")
-    if tap_control(resource="todo-text"):
-        sh("input text apk-contract-209")
+    if fill_web("#todo-text", "apk-contract-209"):
         hide_keyboard()
-        tap_control(label="添加", widget="android.widget.Button")
+        tap_web("#todo-form button[type=submit]")
         time.sleep(3)
     tap_control(label="未来待办", widget="android.widget.Button")
-    if tap_control(resource="todo-future-text"):
-        sh("input text apk-future-209")
+    if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
-        tap_control(label="添加", widget="android.widget.Button")
+        tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
     if tap_control(label="碎碎念") and tap_control(label="＋ 写一条"):
-        # Only the active note card owns a multi-line text field. Its generated ID
-        # includes the entry UUID, so locate the Android node by its WebView bounds.
-        def active_note():
-            return next((n for n in ui_nodes() if n.get("class") == "android.widget.EditText"
-                         and n.get("resource-id") != "diary-title-input"
-                         and bounds(n)[3] - bounds(n)[1] > 120), None)
-        field = active_note()
-        if field is None:
-            fail("新碎碎念没有可输入的编辑框")
-        else:
-            tap_node(field)
-            sh("input text apk-note-draft-209")
+        if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
             tap_control(label="每日待办")
@@ -538,6 +593,32 @@ def main():
             tap_control(label="碎碎念")
             if not wait_for_labels(["apk-note-draft-209"], 8):
                 fail("碎碎念草稿未在冷启动后恢复")
+    for name, subtitle in [("内容复盘", "数据表现与爆款方法沉淀"),
+                           ("想法池", "碎碎念里的灵感，想好了就转成待办"),
+                           ("AI 日报", "一页纸、待拍板、日报和周报")]:
+        if tap_control(label=name) and not wait_for_labels([subtitle], 12):
+            fail(f"底栏没有进入{name}")
+
+    # Start with an empty emulator profile to prove a pre-workspace note survives
+    # both process death and its first verified connection, without sending the note.
+    sh(f"am force-stop {PKG}")
+    sh(f"pm clear {PKG}")
+    set_network(False)
+    launch("first offline note", extra=EMULATOR_HOST)
+    if tap_control(label="碎碎念") and tap_control(label="＋ 写一条") and type_note("first-note-209"):
+        hide_keyboard()
+        time.sleep(2)
+        sh(f"am force-stop {PKG}")
+        launch("first offline note restored")
+        tap_control(label="碎碎念")
+        if not wait_for_labels(["first-note-209"], 10):
+            fail("首装碎碎念草稿未在断网冷启动后恢复")
+        sh(f"am force-stop {PKG}")
+        set_network(True)
+        launch("first verified note workspace")
+        tap_control(label="碎碎念")
+        if not wait_for_labels(["first-note-209"], 10):
+            fail("首次联网后未找到原碎碎念草稿")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
