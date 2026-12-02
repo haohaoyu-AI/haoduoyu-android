@@ -88,20 +88,20 @@ public final class PwaShellActivity extends Activity {
         createWebView();
         registerNetwork();
         Bundle state = savedState == null ? null : savedState.getBundle("web");
-        if (getIntent() != null && OPEN_LOGIN.equals(getIntent().getAction())) web.loadUrl(LocalShell.LOGIN_URL);
-        else if (state == null || web.restoreState(state) == null) web.loadUrl(LocalShell.START_URL);
+        if (getIntent() != null && OPEN_LOGIN.equals(getIntent().getAction())) web.loadUrl(pageUrl("login"));
+        else if (state == null || web.restoreState(state) == null) web.loadUrl(pageUrl("todos"));
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && OPEN_LOGIN.equals(intent.getAction())) {
-            web.loadUrl(LocalShell.LOGIN_URL);
+            web.loadUrl(pageUrl("login"));
             return;
         }
         if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
             synthetic = SyntheticBackend.from(this, intent);
-            web.loadUrl(LocalShell.START_URL);
+            web.loadUrl(pageUrl("todos"));
         }
     }
 
@@ -176,10 +176,22 @@ public final class PwaShellActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) root.requestApplyInsets();
     }
 
+    private boolean loopbackTest() { return synthetic != null && synthetic.usesLoopback(); }
+
+    private String pageUrl(String page) {
+        return (loopbackTest() ? SyntheticBackend.LOOPBACK : LocalShell.ORIGIN) + "/?page=" + page;
+    }
+
+    private boolean shellOrigin(Uri url) {
+        if (loopbackTest())
+            return "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost()) && url.getPort() == 8797;
+        return LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort());
+    }
+
     WebResourceResponse respond(WebResourceRequest request) {
         Uri url = request.getUrl();
         String scheme = url.getScheme();
-        if (!LocalShell.isFirstParty(scheme, url.getHost(), url.getPort())) {
+        if (!shellOrigin(url)) {
             if (synthetic == null || "data".equals(scheme) || "blob".equals(scheme)) return null;
             return SyntheticBackend.blocked();
         }
@@ -187,6 +199,7 @@ public final class PwaShellActivity extends Activity {
         String file = LocalShell.assetFor(path);
         if (file != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) return asset(file);
         if (LocalShell.isServiceWorker(path)) return status(404, "Not Found");
+        if (loopbackTest() && LocalShell.isApi(path)) return online() ? null : SyntheticBackend.unreachable();
         if (LocalShell.isApi(path)) return synthetic == null ? null : synthetic.proxy(request, path, url.getEncodedQuery(), online());
         return synthetic == null ? null : status(404, "Not Found");
     }
@@ -342,7 +355,7 @@ public final class PwaShellActivity extends Activity {
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            if (LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort())) return false;
+            if (shellOrigin(url)) return false;
             if (request.isForMainFrame() && request.hasGesture() && synthetic == null) openExternal(url);
             return true;
         }
@@ -358,7 +371,7 @@ public final class PwaShellActivity extends Activity {
                 web.destroy();
                 web = null;
                 createWebView();
-                web.loadUrl(LocalShell.START_URL);
+                web.loadUrl(pageUrl("todos"));
             }
             return true;
         }

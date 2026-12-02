@@ -27,7 +27,7 @@ PKG = "xyz.haoduoyu.personal.pwashell"
 ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"
-EMULATOR_HOST = "http://10.0.2.2:8797"
+EMULATOR_HOST = HOST  # adb reverse, same request body and headers as the production WebView
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/141.0.0.0 Mobile Safari/537.36 EdgA/141.0.0.0")
 STANDALONE = """(() => {
@@ -361,6 +361,8 @@ def main():
         time.sleep(2)
     sh("input keyevent KEYCODE_WAKEUP")
     sh("wm dismiss-keyguard")
+    sh("cmd alarm set-timezone Asia/Shanghai")
+    adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     fit_viewport()
@@ -464,11 +466,30 @@ def main():
                                   ("today-offline", "10-offline-cold-start.png", "断网冷启动：验收基准 PWA 1x 对 APK")):
             compare(name, title, left_path=base / file, out=f"compare-baseline-{name}",
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))
+    # Capture first, then submit using the unmodified website writer to the local Worker.
+    launch("public workspace write")
+    node = next((n for n in ui_nodes() if n.get("resource-id") == "todo-text"), None)
+    if node is not None:
+        ax, ay, bx, by = bounds(node)
+        tap((ax+bx)/2, (ay+by)/2)
+        sh("input text apk-contract-209")
+        if "mInputShown=true" in sh("dumpsys input_method"):
+            sh("input keyevent KEYCODE_BACK")
+        add = find_node(ui_nodes(), "添加")
+        if add is not None:
+            ax, ay, bx, by = bounds(add)
+            tap((ax+bx)/2, (ay+by)/2)
+        time.sleep(5)
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
-    if any(call["agent"] == "apk" and call["method"] not in ("GET", "HEAD") for call in calls):
-        fail("the APK sent a write to the synthetic fixture")
+    writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
+    if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos") or
+                         c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
+        fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
+    if not any(c["text"] == "apk-contract-209" and c["status"] in (200, 201)
+               for c in writes if c.get("text")):
+        fail("公开工作区没有收到 APK 实际添加的合成待办")
     rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")

@@ -41,7 +41,12 @@ public final class SyntheticBackend {
         return "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE);
     }
 
-    static boolean acceptable(String value) { return value != null && BASE.matcher(value).matches(); }
+    // adb reverse binds this exact emulator loopback endpoint to the isolated CI Worker.
+    static final String LOOPBACK = "http://127.0.0.1:8797";
+    static boolean acceptable(String value) {
+        return LOOPBACK.equals(value) || value != null && BASE.matcher(value).matches();
+    }
+    boolean usesLoopback() { return LOOPBACK.equals(base); }
 
     /** Returns the configured backend, or null for the normal website. */
     public static SyntheticBackend from(Context context, Intent intent) {
