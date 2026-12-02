@@ -28,6 +28,7 @@ SEEDS = ["Synthetic todo A", "Synthetic todo B", "Synthetic todo C"]
 # The head build explains a fresh install; the base build is only recorded as found.
 FIRST_RUN = ["这台手机还没有好多鱼记录", "从网页版读取已有记录"]
 OUT = Path("validation/cold-start")
+SCREEN = [1080, 2400]
 failures = []
 results = []
 
@@ -151,10 +152,13 @@ def sockets(uid):
 
 
 def webview_mappings():
+    """Mappings of the WebView implementation itself. Every app inherits zygote's
+    libwebviewchromium_loader.so and address reservation, so those do not count."""
     pid = sh(f"pidof {PKG}", check=False).strip().split()
     if not pid:
         return None
-    lines = sh(f"grep -i webview /proc/{pid[0]}/maps", check=False).splitlines()
+    lines = sh(f"grep -iE 'libwebviewchromium[.]so|webview[^ ]*[.]apk|trichromelibrary' /proc/{pid[0]}/maps",
+               check=False).splitlines()
     return len(lines)
 
 
@@ -230,17 +234,19 @@ def seed_todo(text):
     if "mInputShown=true" in sh("dumpsys input_method", check=False):
         sh("input keyevent 4")
         time.sleep(1)
-    nodes = ui_nodes()
-    save = find(nodes, text="保存")
-    if not save:
-        failures.append(f"save button not found for {text!r}")
-        screencap(f"seed-failed-{len(failures)}")
-        return
-    tap(save)
-    if not wait_for(lambda n: find(n, text=text, contains=True) and not find(n, desc="快记正文"), 20):
-        failures.append(f"saved todo {text!r} did not appear in today's list")
-        screencap(f"seed-failed-{len(failures)}")
-    log(f"seeded {text!r}")
+    saved = lambda n: find(n, text=text, contains=True) and not find(n, desc="快记正文")
+    for attempt in range(2):
+        save = find(ui_nodes(), text="保存")
+        if save is not None:
+            tap(save)
+            if wait_for(saved, 15):
+                log(f"seeded {text!r}")
+                return
+        # The keyboard may still cover the button: hide it and try once more.
+        sh("input keyevent 4")
+        time.sleep(1)
+    failures.append(f"saved todo {text!r} did not appear in today's list")
+    screencap(f"seed-failed-{len(failures)}")
 
 
 def launcher_evidence(apk):
@@ -253,7 +259,8 @@ def launcher_evidence(apk):
     sh("input keyevent KEYCODE_HOME")
     time.sleep(2)
     home = screencap(f"{apk}-launcher-home")
-    sh("input swipe 540 2100 540 500 250")
+    width, height = SCREEN
+    sh(f"input swipe {width // 2} {int(height * 0.85)} {width // 2} {int(height * 0.2)} 250")
     time.sleep(2.5)
     drawer = screencap(f"{apk}-launcher-apps")
     nodes = ui_nodes(save_as=f"{apk}-launcher-apps")
@@ -314,9 +321,14 @@ def main():
     adb("root", check=False)
     time.sleep(3)
     adb("wait-for-device")
+    # Keep "isn't responding" dialogs of a cold CI emulator out of the screenshots.
+    sh("settings put global hide_error_dialogs 1", check=False)
     props = {key: sh(f"getprop {key}").strip() for key in
              ("ro.product.model", "ro.build.version.release", "ro.build.version.sdk", "ro.product.cpu.abi")}
     size = sh("wm size").strip()
+    found = re.search(r"(\d+)x(\d+)", size)
+    if found:
+        SCREEN[:] = [int(found.group(1)), int(found.group(2))]
     density = sh("wm density").strip()
     device = (f"{props['ro.product.model']} emulator, Android {props['ro.build.version.release']} "
               f"(API {props['ro.build.version.sdk']}, {props['ro.product.cpu.abi']}), {size}, {density}, "
