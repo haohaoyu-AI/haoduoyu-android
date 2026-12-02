@@ -285,10 +285,13 @@ def tap_web(selector):
 
 
 def fill_web(selector, value):
-    if not tap_web(selector):
+    focused = "document.activeElement.matches(" + json.dumps(selector) + ")"
+    if not dom(focused) and not tap_web(selector):
         return False
-    time.sleep(0.5)
-    if not dom("document.activeElement.matches(" + json.dumps(selector) + ")"):
+    deadline = time.monotonic() + 4
+    while not dom(focused) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not dom(focused):
         fail(f"点按 {selector} 后焦点错误")
         return False
     if dom("Boolean(document.activeElement.value)"):
@@ -320,6 +323,10 @@ def tap_control(*, label=None, resource=None, widget=None):
 
 
 def type_note(value):
+    # Wait for the website's own autofocus and scroll after opening its composer.
+    deadline = time.monotonic() + 4
+    while not dom("document.activeElement.matches('#notes-active-entry textarea')") and time.monotonic() < deadline:
+        time.sleep(0.1)
     return fill_web("#notes-active-entry textarea", value)
 
 
