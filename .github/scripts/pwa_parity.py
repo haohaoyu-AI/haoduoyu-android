@@ -699,7 +699,12 @@ def main():
     if len(note_receipts) != 1 or not all(c.get("text") == "audit-explicit-note" and
             c["status"] in (200, 201, 204) and c["publicWrite"] and c["origin"] == HOST for c in note_receipts):
         fail("主动发送的碎碎念没有恰好一条成功的合成接口回执")
-    writes = [c for c in writes if c not in note_receipts]
+    suggestions = [c for c in writes if c["path"] == "/api/v1/note-suggest"]
+    if any(c["method"] != "POST" or c.get("text") != "audit-explicit-note" or
+           c["origin"] != HOST or not c["publicWrite"] for c in suggestions):
+        fail("碎碎念建议请求的内容或来源不符合主动发送操作")
+    report["note_suggestion_statuses"] = [c["status"] for c in suggestions]
+    writes = [c for c in writes if c not in note_receipts and c not in suggestions]
     if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos", "/api/v1/unscheduled-todos", "/api/v1/todo-parse") or
                          c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
         fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
