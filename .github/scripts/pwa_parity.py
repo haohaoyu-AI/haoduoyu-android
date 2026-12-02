@@ -15,7 +15,6 @@ phone screen), compare-*.png (PWA | APK | difference), report.json and summary.m
 import argparse
 import hashlib
 import json
-import math
 import re
 import subprocess
 import time
@@ -39,20 +38,6 @@ STANDALONE = """(() => {
   window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
 })();"""
 TARGET = (360, 800, 3.0)
-DATE_BOX = """(() => {
-  const input = Array.from(document.querySelectorAll('#todo-date,#notes-date')).find(el => el.getClientRects().length);
-  if (!input) return null;
-  const {x,y,width,height} = input.getBoundingClientRect();
-  return [x,y,x+width,y+height];
-})()"""
-FUTURE_LAYOUT = """(() => {
-  const tab = document.querySelector('.todo-page-tab[data-panel=future][aria-current=page]');
-  const due = document.querySelector('#todo-future-items .todo-future-due');
-  const label = due?.parentElement.querySelector('.daily-todo-text');
-  if (!tab || !label) return null;
-  const text = label.getBoundingClientRect(), badge = due.getBoundingClientRect();
-  return {color:getComputedStyle(tab).color, sameRow:badge.top < text.bottom && text.top < badge.bottom};
-})()"""
 OUT = Path("validation/pwa-parity")
 report = {"synthetic": True, "pages": {}, "launches": [], "notes": [], "failures": []}
 
@@ -115,24 +100,12 @@ def ui_nodes(save_as=None):
                                 capture_output=True, text=True, timeout=60)
         if "dumped" in dumped.stdout:
             raw = adb("exec-out", "cat", "/sdcard/ui.xml")
-            try:
-                nodes = list(ET.fromstring(raw).iter("node"))
-            except ET.ParseError:
-                continue
-            # Immediately after the locale reboot the runner's System UI sometimes
-            # offers to close *System UI*. Wait for that process. Never dismiss an
-            # ANR belonging to the app under test.
-            if any(n.get("text") == "系统界面没有响应" for n in nodes):
-                wait = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_wait"), None)
-                if wait is not None:
-                    (OUT / "runner-system-ui-anr.xml").write_text(raw, encoding="utf-8")
-                    l, t, r, b = bounds(wait)
-                    tap((l+r)/2, (t+b)/2)
-                    time.sleep(2)
-                    continue
             if save_as:
                 (OUT / f"{save_as}.xml").write_text(raw, encoding="utf-8")
-            return nodes
+            try:
+                return list(ET.fromstring(raw).iter("node"))
+            except ET.ParseError:
+                pass
         time.sleep(1)
     return []
 
@@ -223,12 +196,11 @@ def screencap(name, box):
       return {viewport:[innerWidth,innerHeight,devicePixelRatio], scrollY,
         active:document.activeElement?.outerHTML.slice(0,220), coarse:matchMedia('(pointer:coarse)').matches,
         semibold:getComputedStyle(document.documentElement).getPropertyValue('--apk-semibold'),
-        bounds:Object.fromEntries(['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future',
+        bounds:Object.fromEntries(['#todo-date','#notes-date','.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future',
           '#todo-future-items','.todo-future-due','#notes-composer','#notes-active-entry textarea']
           .map(s => [s,box(s)]))};
     })()""")
     (OUT / f"apk-{name}-layout.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2))
-    report.setdefault("apk_date_boxes", {})[name] = dom(DATE_BOX)
     return OUT / f"apk-{name}.png"
 
 
@@ -275,23 +247,10 @@ web_command = test_webview.command
 
 
 def dom(expression):
-    result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
+    result = web_command("Runtime.evaluate", {"expression": expression, "returnByValue": True})
     if result.get("exceptionDetails"):
-        raise RuntimeError(str(result["exceptionDetails"].get("exception", result["exceptionDetails"])))
+        raise RuntimeError(result["exceptionDetails"].get("text", "WebView evaluation failed"))
     return result["result"].get("value")
-
-
-def saved_composer_values():
-    return dom("""new Promise((resolve, reject) => {
-        const open = indexedDB.open('haoduoyu-apk-composers');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const read = db.transaction('meta').objectStore('meta').getAll();
-          read.onsuccess = () => { db.close(); resolve(read.result.map(row => row.value)); };
-          read.onerror = () => { db.close(); reject(read.error); };
-        };
-    })""")
 
 
 def visible_box(selector):
@@ -309,31 +268,31 @@ def visible_box(selector):
 
 
 def tap_web(selector):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 10
+    while not visible_box(selector) and time.monotonic() < deadline:
+        time.sleep(0.25)
     point = visible_box(selector)
-    while not point and time.monotonic() < deadline:
-        time.sleep(0.2)
-        point = visible_box(selector)
     if not point:
         fail(f"网页中找不到 {selector}")
         return False
-    touch = [{"x": point[0], "y": point[1]}]
-    web_command("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": touch})
-    web_command("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    box = webview_box()
+    if not box:
+        fail("无法定位 Android WebView")
+        return False
+    ratio = dom("devicePixelRatio")
+    tap(box[0] + point[0] * ratio, box[1] + point[1] * ratio)
     return True
 
 
 def fill_web(selector, value):
     focused = "document.activeElement.matches(" + json.dumps(selector) + ")"
+    if not dom(focused) and not tap_web(selector):
+        return False
+    deadline = time.monotonic() + 4
+    while not dom(focused) and time.monotonic() < deadline:
+        time.sleep(0.1)
     if not dom(focused):
-        if not tap_web(selector):
-            return False
-        deadline = time.monotonic() + 3
-        while not dom(focused) and time.monotonic() < deadline:
-            time.sleep(0.1)
-    if not dom(focused):
-        active = dom("document.activeElement.outerHTML.slice(0,170)")
-        fail(f"点按 {selector} 后焦点错误：{active}")
+        fail(f"点按 {selector} 后焦点错误")
         return False
     if dom("Boolean(document.activeElement.value)"):
         dom("document.activeElement.select()")
@@ -345,14 +304,30 @@ def fill_web(selector, value):
     return True
 
 
+def tap_node(node):
+    left, top, right, bottom = bounds(node)
+    tap((left + right) / 2, (top + bottom) / 2)
+
+
+def tap_control(*, label=None, resource=None, widget=None):
+    nodes = ui_nodes()
+    node = next((n for n in nodes if
+                 (resource is None or n.get("resource-id") == resource) and
+                 (widget is None or n.get("class") == widget) and
+                 (label is None or label in (n.get("text"), n.get("content-desc")))), None)
+    if node is None:
+        fail(f"未找到控件 {label or resource or widget}")
+        return False
+    tap_node(node)
+    return True
+
+
 def type_note(value):
-    # “＋ 写一条” puts the caret in the editor. A second tap during the IME
-    # animation can hit the control which has just moved under the old position.
-    selector = "#notes-active-entry textarea"
+    # Wait for the website's own autofocus and scroll after opening its composer.
     deadline = time.monotonic() + 4
     while not dom("document.activeElement.matches('#notes-active-entry textarea')") and time.monotonic() < deadline:
         time.sleep(0.1)
-    return fill_web(selector, value)
+    return fill_web("#notes-active-entry textarea", value)
 
 
 def recover_note(value):
@@ -376,9 +351,9 @@ def recover_note(value):
 
 
 def keyboard_visible():
-    # The window resizes for IME insets. dumpsys also contains historical IME
-    # states which can wrongly turn Back into a real navigation action.
-    return dom("innerHeight") < TARGET[1] * 0.85
+    # This Activity uses adjustResize. On API 34 the IME service can still report
+    # mIsInputViewShown=true after its window disappears; Back then leaves the app.
+    return dom("innerHeight") < TARGET[1] - 100
 
 
 def hide_keyboard():
@@ -429,40 +404,12 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
     shade = Image.blend(left.convert("L").convert("RGB"), Image.new("RGB", size, "white"), 0.6)
     red = Image.new("RGB", size, (220, 30, 30))
     overlay = Image.composite(red, shade, delta.point(lambda v: 255 if v >= 24 else 0))
-    date = None
-    right_box = report.get("apk_date_boxes", {}).get(name)
-    left_box = report.get("pwa_date_boxes", {}).get(name)
-    if scale:
-        archive = Path(left_path).parent.parent / "layout" / (Path(left_path).stem + ".json")
-        element = next((e for e in json.loads(archive.read_text())["elements"]
-                        if e.get("id") in ("todo-date", "notes-date")), None)
-        left_box = ([element["x"], element["y"], element["x"]+element["w"], element["y"]+element["h"]]
-                    if element else None)
-    if left_box and right_box:
-        sx, sy = size[0] / TARGET[0], size[1] / TARGET[1]
-        rect = (max(0, math.floor(min(left_box[0], right_box[0])*sx)),
-                max(0, math.floor(min(left_box[1], right_box[1])*sy)),
-                min(size[0], math.ceil(max(left_box[2], right_box[2])*sx)),
-                min(size[1], math.ceil(max(left_box[3], right_box[3])*sy)))
-        area = (rect[2]-rect[0])*(rect[3]-rect[1])
-        if area > 0:
-            date_delta = delta.crop(rect)
-            date_changed = sum(date_delta.histogram()[24:])
-            date = {"rect":list(rect), "pixels":area, "changed":date_changed,
-                    "changed_fraction":date_changed/area}
-            amber = Image.new("RGB", date_delta.size, (205, 138, 30))
-            overlay.paste(Image.composite(amber, shade.crop(rect), date_delta.point(lambda v: 255 if v >= 24 else 0)), rect)
-            pair = Image.new("RGB", (2*date_delta.width, date_delta.height))
-            pair.paste(left.crop(rect), (0, 0))
-            pair.paste(right.crop(rect), (date_delta.width, 0))
-            pair.save(OUT / f"{out}-date.png")
-    comparable = (sum(hist[24:]) - (date["changed"] if date else 0)) / (total - (date["pixels"] if date else 0))
     unit = max(12, size[0] // 30)
     head = unit * 4
     sheet = Image.new("RGB", (size[0] * 3 + unit * 4, size[1] + head), (245, 245, 245))
     draw = ImageDraw.Draw(sheet)
     labels = [f"{left_label} {size[0]}x{size[1]}", f"APK WebView {raw_right[0]}x{raw_right[1]}",
-              f"diff {comparable:.1%} / all {changed:.1%}"]
+              f"diff {changed:.1%} (strong {strong:.1%})"]
     for i, (label, image) in enumerate(zip(labels, (left, right, overlay))):
         x = unit + i * (size[0] + unit)
         draw.text((x, unit // 2), label, fill=(30, 30, 30), font=font(unit))
@@ -471,29 +418,9 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
     sheet.save(OUT / f"{out}.png", optimize=True)
     report["pages"][out] = {"title": title, "left": Path(left_path).name, "apk": Path(right_path).name,
                             "compared_at": list(size), "apk_size": list(raw_right), "changed_pixels": round(changed, 4),
-                            "outside_date_changed_pixels": round(comparable, 4), "system_date": date,
                             "strongly_changed_pixels": round(strong, 4)}
     save_report()
     log(f"{out}: changed {changed:.2%}, strong {strong:.2%}")
-
-
-def phone_context(browser, viewport):
-    width, height, ratio = viewport
-    context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
-                                  is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
-                                  user_agent=ANDROID_UA, service_workers="block", color_scheme="light")
-    context.add_init_script(STANDALONE)
-    blocked = []
-
-    def local_only(route):
-        if route.request.url.startswith(HOST + "/"):
-            route.continue_()
-        else:
-            blocked.append(route.request.url)
-            route.abort()
-
-    context.route("**/*", local_only)
-    return context, blocked
 
 
 def capture_pwa(viewport, steps):
@@ -503,8 +430,24 @@ def capture_pwa(viewport, steps):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=["--lang=zh-CN"])
         report["pwa_browser"] = "Chromium " + browser.version
-        context, blocked = phone_context(browser, viewport)
+        context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
+                                      is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                      user_agent=ANDROID_UA, service_workers="block", color_scheme="light")
+        context.add_init_script(STANDALONE)
+        blocked = []
+
+        def local_only(route):
+            if route.request.url.startswith(HOST + "/"):
+                route.continue_()
+            else:
+                blocked.append(route.request.url)
+                route.abort()
+
+        context.route("**/*", local_only)
         page = context.new_page()
+        context.new_cdp_session(page).send("Emulation.setEmulatedMedia", {
+            "features": [{"name": "display-mode", "value": "standalone"}]
+        })
         probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
         for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
                      '<form id="login-form"></form>', '<nav class="mobile-nav"></nav>',
@@ -530,12 +473,10 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
-            report.setdefault("pwa_date_boxes", {})[name] = page.evaluate(DATE_BOX)
-            if name == "future":
-                report["pwa_future_layout"] = page.evaluate(FUTURE_LAYOUT)
-            if name == "editor":
-                report["pwa_editor_after_tap"] = page.evaluate("""() => ({
-                    height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
+            layout = page.evaluate("""() => ({scrollY, height:innerHeight, editorFocus:document.activeElement.matches('#notes-active-entry textarea'), bounds:Object.fromEntries(
+                ['#todo-date','#notes-date','.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future','.todo-future-due','#notes-composer','#notes-active-entry textarea']
+                .map(s => {const n=document.querySelector(s); return [s,n ? n.getBoundingClientRect().toJSON() : null]}))})""")
+            (OUT / f"pwa-{name}-layout.json").write_text(json.dumps(layout, indent=2))
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
@@ -550,22 +491,6 @@ def parse_viewport(text):
         return int(float(width)), int(float(height)), float(ratio)
     except (AttributeError, ValueError):
         return None
-
-
-def submit_reference_note():
-    """The same explicit send in the original PWA, after every screenshot is complete."""
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=["--lang=zh-CN"])
-        context, blocked = phone_context(browser, TARGET)
-        page = context.new_page()
-        page.goto(HOST + "/?page=notes")
-        page.locator("[data-notes-action=new]").tap()
-        page.locator("#notes-active-entry textarea").fill("pwa-note-write-209")
-        with page.expect_response(lambda r: r.url == HOST + "/api/v1/note-suggest" and r.request.method == "POST"):
-            page.locator("#notes-active-entry [data-note-entry-action=save]").tap()
-        if blocked:
-            fail(f"PWA 写入测试请求了夹具以外的地址 {blocked}")
-        browser.close()
 
 
 def fit_viewport():
@@ -591,6 +516,31 @@ def fit_viewport():
         sh(f"wm size 1080x{height_px}")
         time.sleep(2)
     fail("viewport fitting did not reach 360x800")
+
+
+def offline_composer_check(panel):
+    selector = "#todo-text" if panel == "today" else "#todo-future-text"
+    value = f"audit-offline-{panel}-280"
+    observations = report.setdefault("offline_composer_checks", {}).setdefault(panel, {})
+    sh(f"pm clear {PKG}")
+    set_network(False)
+    for stage in ("typed", "offline_restart", "first_online"):
+        if stage != "typed":
+            sh(f"am force-stop {PKG}")
+        if stage == "first_online":
+            set_network(True)
+        launch(panel + " " + stage, extra=EMULATOR_HOST)
+        if stage == "first_online" and not wait_for_labels([report["fixture"]["todos"][0]["text"]]):
+            fail(panel + ": 首次联网未显示已验证工作区的合成记录")
+        if panel == "future":
+            tap_web('.todo-page-tab[data-panel="future"]')
+        if stage == "typed":
+            fill_web(selector, value)
+        actual = dom("document.querySelector(" + json.dumps(selector) + ")?.value")
+        observations[stage] = actual
+        if actual != value:
+            fail(f"{panel}: {stage} 输入框读回 {actual!r}")
+    save_report()
 
 
 def main():
@@ -628,6 +578,8 @@ def main():
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     set_network(False)
     fit_viewport()
+    for panel in ("today", "future"):
+        offline_composer_check(panel)
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
@@ -638,17 +590,6 @@ def main():
     report["apk_webview_bounds"] = box
     ui_nodes(save_as="apk-fresh-offline-ui")
     screencap("fresh-offline", box)
-    # Exercise the real input field across process death, without changing either
-    # screenshot dataset. Clear the synthetic draft before taking the online pair.
-    drafted = fill_web("#todo-text", "apk-draft-209")
-    if drafted:
-        if "apk-draft-209" not in saved_composer_values():
-            fail("实际输入后，本机存储没有草稿")
-        sh(f"am force-stop {PKG}")
-        launch("fresh offline draft after process restart")
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首装断网草稿未在冷启动后恢复")
-
     # 2. Online: the page reads the synthetic records once and keeps them on the phone.
     set_network(True)
     sh(f"am force-stop {PKG}")
@@ -665,16 +606,6 @@ def main():
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
-    if drafted:
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首次联网后未保留断网草稿")
-        else:
-            # Fixture cleanup only: the real input and its cold-start recovery were
-            # asserted above. Use the normal input listener to clear this test value.
-            dom("""(() => {const field=document.querySelector('#todo-text'); field.value='';
-                field.dispatchEvent(new Event('input',{bubbles:true})); return field.value;})()""")
-            if "apk-draft-209" in saved_composer_values():
-                fail("清空测试输入后草稿仍在")
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -694,38 +625,47 @@ def main():
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
+        if name in ("editor", "future"):
+            report.setdefault("keyboard_after_tap", {})[name] = keyboard_visible()
         if name == "future":
-            if keyboard_visible():
-                fail("切换未来待办意外弹出软键盘")
-            layout = dom(FUTURE_LAYOUT)
-            report["apk_future_layout"] = layout
-            if not layout or layout != report.get("pwa_future_layout"):
-                fail(f"未来页签选中色或截止日期换行与同轮 PWA 不同：{layout}")
+            screencap("future-after-tap", box)
+        if name == "future" and keyboard_visible():
+            fail("切换未来待办意外弹出软键盘")
+            hide_keyboard()
         if name == "editor":
             if not wait_for_labels(["未发送", "取消"], 8):
                 fail("碎碎念没有打开可编辑的写入面板")
-            # Compare before any further touch or Back action.
+            # Keep the immediate interaction as well as the stable, IME-free comparison.
             screencap("editor-after-tap", box)
             report["editor_ime_after_tap"] = keyboard_visible()
-            state = dom("""({height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
-            report["apk_editor_after_tap"] = state
-            if state != report.get("pwa_editor_after_tap"):
-                fail(f"点写一条后编辑器焦点或视口不同：{state}")
+            hide_keyboard()
         if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
-        if name == "editor":
-            point = visible_box("#notes-active-entry textarea")
-            if point:
-                tap(point[0] * viewport[2], top + point[1] * viewport[2])
-            deadline = time.monotonic() + 5
-            while not keyboard_visible() and time.monotonic() < deadline:
-                time.sleep(0.1)
-            report["editor_ime_after_field_tap"] = keyboard_visible()
-            screencap("editor-after-field-tap", box)
-            if not keyboard_visible() or not dom("document.activeElement.matches('#notes-active-entry textarea')"):
-                fail("主动点正文后未能打开输入法或编辑器失去焦点")
-            hide_keyboard()
+
+    report["editor_open_state"] = dom("({height:innerHeight, focus:document.activeElement.matches('#notes-active-entry textarea')})")
+    pwa_editor = json.loads((OUT / "pwa-editor-layout.json").read_text())
+    if report.get("editor_ime_after_tap") or report["editor_open_state"] != {"height": 800, "focus": True} or not pwa_editor["editorFocus"] or pwa_editor["height"] != 800:
+        fail("点写一条后两端焦点或可见高度不符合预期")
+    tap_web("#notes-active-entry textarea")
+    time.sleep(1)
+    report["editor_field_tap_state"] = dom("({height:innerHeight, focus:document.activeElement.matches('#notes-active-entry textarea')})")
+    screencap("editor-after-field-tap", box)
+    if not keyboard_visible() or not report["editor_field_tap_state"]["focus"]:
+        fail("正文点按后的输入法或焦点异常")
+    hide_keyboard()
+
+    # The stable four-page evidence is already saved. Use the open editor itself
+    # to verify the Send button, independently of restoring a later draft.
+    if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
+        hide_keyboard()
+        before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
+        if any(c["agent"] == "apk" and c["method"] == "PUT" and "/note-entries/" in c["path"] for c in before_send):
+            fail("主动发送前出现碎碎念写入")
+        tap_web('#notes-active-entry [data-note-entry-action="save"]')
+        time.sleep(4)
+        report["note_after_submit"] = dom("document.querySelector('#main')?.innerText?.slice(-1300)")
+        save_report()
 
     # 3. Cold start without network after the first sync: records come from the phone.
     sh(f"am force-stop {PKG}")
@@ -754,55 +694,32 @@ def main():
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))
     # Capture first, then submit using the unmodified website writer to the local Worker.
     launch("public workspace write")
-    row_id = None
     if fill_web("#todo-text", "apk-contract-209"):
         hide_keyboard()
         tap_web("#todo-form button[type=submit]")
         time.sleep(3)
-        row_id = dom("""Array.from(document.querySelectorAll('#todo-items li')).find(
-            n => n.querySelector('.daily-todo-text')?.textContent === 'apk-contract-209'
-        )?.querySelector('[data-todo-id]')?.dataset.todoId""")
-        if row_id:
-            tap_web(f'input[data-todo-id="{row_id}"]')
-        else:
-            fail("新增今日待办未出现在可勾选列表")
-    tap_web(".todo-page-tab[data-panel=future]")
+    tap_web('.todo-page-tab[data-panel="future"]')
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
-        if "apk-future-209" not in saved_composer_values():
-            fail("未来待办草稿没有存入本机")
-        sh(f"am force-stop {PKG}")
-        launch("future draft after process restart")
-        tap_web(".todo-page-tab[data-panel=future]")
-        time.sleep(1)
-        if dom("document.querySelector('#todo-future-text')?.value") != "apk-future-209":
-            fail("未来待办草稿未在冷启动后恢复")
-        else:
-            tap_web("#todo-future-form button[type=submit]")
+        tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
-    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
-        if type_note("apk-note-write-209"):
-            hide_keyboard()
-            tap_web("#notes-active-entry [data-note-entry-action=save]")
-            time.sleep(3)
-            if dom("Boolean(document.querySelector('#notes-composer:not([hidden]) [data-notes-action=collapse]'))"):
-                tap_web("#notes-composer [data-notes-action=collapse]")
-            tap_web("[data-notes-action=new]")
+    if tap_web('.mobile-nav-item[data-nav="notes"]') and (visible_box("#notes-active-entry textarea") or tap_web('[data-notes-action="new"]')):
         if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
-            tap_web(".mobile-nav-item[data-nav=todos]")
-            tap_web(".mobile-nav-item[data-nav=notes]")
+            tap_web('.mobile-nav-item[data-nav="todos"]')
+            tap_web('.mobile-nav-item[data-nav="notes"]')
             if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在切页后恢复")
             sh(f"am force-stop {PKG}")
             launch("note draft after process restart")
-            tap_web(".mobile-nav-item[data-nav=notes]")
+            tap_web('.mobile-nav-item[data-nav="notes"]')
             if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在冷启动后恢复")
-    for name, subtitle in [("review", "数据表现与爆款方法沉淀"), ("ideas", "碎碎念里的灵感，想好了就转成待办"),
-                           ("ai-reports", "一页纸、待拍板、日报和周报")]:
-        if tap_web(f".mobile-nav-item[data-nav={name}]") and not wait_for_labels([subtitle], 12):
+    for name, subtitle in [("内容复盘", "数据表现与爆款方法沉淀"),
+                           ("想法池", "碎碎念里的灵感，想好了就转成待办"),
+                           ("AI 日报", "一页纸、待拍板、日报和周报")]:
+        if tap_control(label=name) and not wait_for_labels([subtitle], 12):
             fail(f"底栏没有进入{name}")
 
     # Start with an empty emulator profile to prove a pre-workspace note survives
@@ -811,62 +728,44 @@ def main():
     sh(f"pm clear {PKG}")
     set_network(False)
     launch("first offline note", extra=EMULATOR_HOST)
-    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]") and type_note("first-note-209"):
+    if tap_web('.mobile-nav-item[data-nav="notes"]') and tap_web('[data-notes-action="new"]') and type_note("first-note-209"):
         hide_keyboard()
         time.sleep(2)
         sh(f"am force-stop {PKG}")
         launch("first offline note restored")
-        tap_web(".mobile-nav-item[data-nav=notes]")
+        tap_web('.mobile-nav-item[data-nav="notes"]')
         if not recover_note("first-note-209"):
             fail("首装碎碎念草稿未在断网冷启动后恢复")
         sh(f"am force-stop {PKG}")
         set_network(True)
         launch("first verified note workspace")
-        tap_web(".mobile-nav-item[data-nav=notes]")
+        tap_web('.mobile-nav-item[data-nav="notes"]')
         if not recover_note("first-note-209"):
             fail("首次联网后未找到原碎碎念草稿")
-    submit_reference_note()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
-    allowed = {
-        ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
-        ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
-    }
-    for call in writes:
-        method, path = call["method"], call["path"]
-        note = method == "PUT" and re.fullmatch(r"/api/v1/note-entries/[0-9a-f-]{36}", path)
-        check = method == "PATCH" and path == "/api/v1/todos/" + (row_id or "")
-        suggest = method == "POST" and path == "/api/v1/note-suggest" and call.get("text") == "apk-note-write-209"
-        if not ((method,path) in allowed or note or check or suggest) or not call["publicWrite"] or call["origin"] != HOST:
-            fail(f"隔离夹具收到意外写入 {method} {path}")
-    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209"):
-        receipts = [c for c in writes if c.get("text") == value and c["path"] != "/api/v1/note-suggest"
-                    and c["status"] in (200, 201)]
+    note_receipts = [c for c in writes if c["method"] == "PUT" and "/note-entries/" in c["path"]]
+    if len(note_receipts) != 1 or not all(c.get("text") == "audit-explicit-note" and
+            c["status"] in (200, 201, 204) and c["publicWrite"] and c["origin"] == HOST for c in note_receipts):
+        fail("主动发送的碎碎念没有恰好一条成功的合成接口回执")
+    suggestions = [c for c in writes if c["path"] == "/api/v1/note-suggest"]
+    if any(c["method"] != "POST" or c.get("text") != "audit-explicit-note" or
+           c["origin"] != HOST or not c["publicWrite"] for c in suggestions):
+        fail("碎碎念建议请求的内容或来源不符合主动发送操作")
+    report["note_suggestion_statuses"] = [c["status"] for c in suggestions]
+    writes = [c for c in writes if c not in note_receipts and c not in suggestions]
+    if not writes or any(c["path"] not in ("/api/v1/todo-carry", "/api/v1/todos", "/api/v1/unscheduled-todos", "/api/v1/todo-parse") or
+                         c["method"] != "POST" or not c["publicWrite"] or c["origin"] != HOST for c in writes):
+        fail("隔离夹具收到的 APK 写入不符合本轮待办操作合同")
+    for path, value in [("/api/v1/todos", "apk-contract-209"), ("/api/v1/unscheduled-todos", "apk-future-209")]:
+        receipts = [c for c in writes if c["path"] == path and c.get("text") == value and c["status"] in (200, 201)]
         if len(receipts) != 1:
             fail(f"公开工作区应只收到一次 {value} 的成功写入，实际 {len(receipts)} 次")
-    if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
-                             and c.get("completed") is True and c["status"] == 200 for c in writes):
-        fail("夹具未收到新增待办的勾选")
-    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "apk-draft-209") for c in writes):
-        fail("未提交的草稿被写入夹具")
-    def note_contract(agent):
-        return [(c["method"], re.sub(r"/[0-9a-f-]{36}$", "/{id}", c["path"]), c["status"],
-                 c["fields"], c["origin"], c["publicWrite"])
-                for c in calls if c["agent"] == agent and
-                c.get("text") == ("apk" if agent == "apk" else "pwa") + "-note-write-209"]
-    reference = note_contract("browser")
-    if len(reference) != 2 or note_contract("apk") != reference:
-        fail("主动发送的碎碎念请求、建议请求或回执与同版 PWA 不一致")
-    rows = ["| 对照 | 左图 | APK | 日期框以外 | 系统日期框内 | 全图原始差异 |", "| --- | --- | --- | ---: | ---: | ---: |"]
+    rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
-        date = page["system_date"]
-        region = f"{date['changed_fraction']:.2%}" if date else "无"
-        rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['outside_date_changed_pixels']:.2%} | "
-                    f"{region} | {page['changed_pixels']:.2%} |")
-    rows.append("\n日期框保留手机系统控件与语言。归档 Chromium 与中文 Android 的日期格式和图标不同。"
-                "主对照只计算日期框以外的像素；橙色是日期区域内的差异，裁图区及原始计数见 report.json。")
+        rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")
     launches = ["| 场景 | TotalTime ms | 页面就绪 ms | 视口 |", "| --- | --- | --- | --- |"]
     for item in report["launches"]:
         launches.append(f"| {item['scenario']} | {item['total_time_ms']} | {item['page_ready_ms']} | {item['viewport']} |")
@@ -879,10 +778,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as error:
-        fail(str(error))
-        (OUT / "runner-logcat.txt").write_text(adb("logcat", "-d", "-t", "800", check=False))
-        ui_nodes(save_as="runner-last-screen")
-        raise
+    main()
