@@ -433,6 +433,10 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
+            layout = page.evaluate("""() => ({scrollY, bounds:Object.fromEntries(
+                ['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future','.todo-future-due','#notes-composer','#notes-active-entry textarea']
+                .map(s => {const n=document.querySelector(s); return [s,n ? n.getBoundingClientRect().toJSON() : null]}))})""")
+            (OUT / f"pwa-{name}-layout.json").write_text(json.dumps(layout, indent=2))
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
@@ -671,6 +675,13 @@ def main():
     before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
     if any(c["agent"] == "apk" and c["method"] == "PUT" and "/note-entries/" in c["path"] for c in before_send):
         fail("点击发送前，草稿已经向合成服务器发出了写入")
+    if not dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
+        resume = find_node(ui_nodes(), "继续编辑草稿")
+        if resume is not None:
+            tap_node(resume)
+        else:
+            tap_control(label="＋ 写一条")
+        time.sleep(1)
     if dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
         if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
             hide_keyboard()
