@@ -25,6 +25,7 @@
 
 - **只在 GitHub Actions 构建和运行测试。** 本机可读改源码、检查差异、提交、推分支、用 `gh` 看日志或下载成品。本机不装 JDK、Android SDK，不运行 Gradle、模拟器、单测或截图测试。
 - **Android CI**（`.github/workflows/android-ci.yml`）随 PR 运行。在 `native-app/android/` 执行 `gradle :app:assembleCloudPreview` 和 `gradle :app:testCloudPreviewUnitTest`，校验 APK 的包名、版本与调试签名，生成合成截图。用 `gh pr checks` 看检查项，失败时用 `gh run view <run-id> --log-failed` 查原因。APK 在 `cloud-preview`，新截图在 `android-visual-after`。
+- **冷启动实测**（同一工作流的 `cold-start` 作业）在 Android 14 模拟器上，用同一调试签名分别构建 PR base 和本分支。每个包依次全新安装，断网、联网各冷启动一次；再经快记写入三条合成待办，断网、联网各冷启动一次；最后验证从 base 原地升级后记录仍在。产物 `android-cold-start` 含首帧和稳定后的截图、界面树、TotalTime 与 Fully drawn 耗时、应用套接字数和 WebView 映射数。脚本在 `.github/scripts/cold_start.py`，从不授权同步，不会写入网站。
 - **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签；含 `-preview` 的标签创建预发布。Release 附件包含调试签名的体验 APK 和 SHA-256 文件。
 
 ## 分支、签名和数据

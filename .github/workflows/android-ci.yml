@@ -32,7 +32,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.paritypreview' versionCode='50000' versionName='5.0.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.paritypreview' versionCode='50001' versionName='5.0.1-preview'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - uses: actions/upload-artifact@v4
         with:
@@ -71,6 +71,7 @@ jobs:
             test -s "validation/native-current-review/$mode-review-360.png"
           done
           test -s validation/p0/native-ideas-360x800.png
+          for icon in masked layers-safe-zone monochrome; do test -s "validation/launcher/ic_launcher-$icon.png"; done
           test -s validation/native-ai-daily-renders/ai-daily-reminders-360.png
       - uses: actions/upload-artifact@v4
         if: always()
@@ -81,6 +82,7 @@ jobs:
             validation/p0/*.png
             validation/native-ai-daily-renders/ai-daily-reminders-360.png
             validation/native-current-review/*-review-360.png
+            validation/launcher/*.png
           if-no-files-found: error
   cold-start:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
