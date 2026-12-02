@@ -578,8 +578,7 @@ def main():
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     set_network(False)
     fit_viewport()
-    for panel in ("today", "future"):
-        offline_composer_check(panel)
+    offline_composer_check("today")
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
@@ -742,6 +741,9 @@ def main():
         tap_web('.mobile-nav-item[data-nav="notes"]')
         if not recover_note("first-note-209"):
             fail("首次联网后未找到原碎碎念草稿")
+    # This case also clears the app profile. Keep its network transitions
+    # independent from the screenshot and note scenarios.
+    offline_composer_check("future")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
