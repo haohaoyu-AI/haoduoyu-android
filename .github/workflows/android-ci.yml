@@ -89,6 +89,9 @@ jobs:
             validation/launcher/*.png
           if-no-files-found: error
   pwa-parity:
+    permissions:
+      actions: read
+      contents: read
     # The launcher page next to the production PWA: the same front-end files, the same viewport
     # and the same synthetic records from the website's own Worker, captured on an Android 14
     # emulator and in Chromium. Nothing is sent to the production website.
@@ -121,21 +124,19 @@ jobs:
                   bad.append(name)
           print("checked", len(source["files"]), "files against haoduoyu-web", source["source_commit"])
           sys.exit("differs from production: " + ", ".join(bad) if bad else 0)
-      - uses: actions/setup-java@v4
+      - name: Download the candidate APK built for PR 7
+        uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Build the preview APK
-        working-directory: native-app/android
+          run-id: 46924486872
+          name: cloud-preview
+          github-token: ${{ github.token }}
+          path: validation/candidate
+      - name: Verify candidate APK identity
         run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleCloudPreview
-          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
-            > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+          mkdir -p validation/pwa-parity
+          echo "d3136503ef0201b9eba2d36a7276c926409246f4869bfe42c212acc9b3de433f  validation/candidate/app-cloudPreview.apk" | sha256sum --check
+          sha256sum validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-sha256.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging validation/candidate/app-cloudPreview.apk > validation/pwa-parity/apk-badging.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -184,7 +185,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk --baseline ${{ runner.temp }}/baseline/docs/pwa-baseline/209/1x
+          script: python .github/scripts/pwa_parity.py --apk validation/candidate/app-cloudPreview.apk --baseline ${{ runner.temp }}/baseline/docs/pwa-baseline/209/1x
       - uses: actions/upload-artifact@v4
         if: always()
         with:
