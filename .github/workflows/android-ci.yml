@@ -1,6 +1,9 @@
 name: Android CI
 on:
   pull_request:
+    branches-ignore: [claude/pwa-local-shell]
+  push:
+    branches: [codex/pwa-209-independent-audit]
 permissions:
   contents: read
 jobs:

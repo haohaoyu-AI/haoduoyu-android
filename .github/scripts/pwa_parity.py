@@ -216,6 +216,9 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
         return
     left, right = Image.open(left_path).convert("RGB"), Image.open(right_path).convert("RGB")
     raw_right = right.size
+    if raw_right != (1080, 2400):
+        fail(f"{out}: APK content dimensions {raw_right}, expected 1080x2400")
+        return
     size = scale or left.size
     if left.size != size:
         left = left.resize(size, Image.LANCZOS)
@@ -363,7 +366,7 @@ def main():
     entry = launch("online, after first install")
     viewport = parse_viewport(entry["viewport"]) or TARGET
     report["viewport_css"] = list(viewport)
-    if viewport[:2] != TARGET[:2]:
+    if viewport != TARGET:
         fail(f"APK viewport {viewport} is not {TARGET}")
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
@@ -393,8 +396,8 @@ def main():
             if "mInputShown=true" in sh("dumpsys input_method"):
                 sh("input keyevent KEYCODE_BACK")
                 time.sleep(1)
-            if not any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true" for n in ui_nodes()):
-                report["notes"].append("editor: inspect screenshot and UI tree for open composer")
+            if not wait_for_labels(["未发送", "取消"], 10):
+                fail("APK: tapping write did not reveal the unsent editor")
         if name != "todos-again":
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
