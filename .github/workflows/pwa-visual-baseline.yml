@@ -40,9 +40,10 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p pwa-baseline
-          committed=$(grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' web/public/index.html | sed 's/.*content="//')
+          committed=$(git -C web show HEAD:public/index.html | grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' | sed 's/.*content="//')
+          built=$(grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' web/public/index.html | sed 's/.*content="//')
           live=$(curl -fsS --max-time 20 -A 'haoduoyu-android-visual-baseline' https://haoduoyu.xyz/ | grep -o 'haoduoyu-shell-version" content="[0-9a-f]*' | sed 's/.*content="//' || true)
-          printf '{"committed_shell_version":"%s","production_shell_version":"%s","checked_at":"%s"}\n' "$committed" "$live" "$(date -u +%FT%TZ)" > pwa-baseline/production-shell.json
+          printf '{"committed_shell_version":"%s","built_shell_version":"%s","production_shell_version":"%s","checked_at":"%s"}\n' "$committed" "$built" "$live" "$(date -u +%FT%TZ)" > pwa-baseline/production-shell.json
           cat pwa-baseline/production-shell.json
       - name: Install Chromium and phone-like fonts
         run: |

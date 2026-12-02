@@ -6,8 +6,6 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {fixture} from './harness.mjs';
-import {frontendBundle} from '../scripts/frontend-build.mjs';
-import {buildServiceWorkerAssets, shellAssetPaths} from '../scripts/service-worker-build.mjs';
 import worker from '../dist/server/index.js';
 import {beijingDay, shift} from '../src/lib/time.mjs';
 
@@ -20,15 +18,14 @@ globalThis.Date = class extends NativeDate {
 };
 
 const dataset = JSON.parse(await readFile(process.env.BASELINE_DATASET, 'utf8'));
-const root = new URL('../', import.meta.url), paths = [...shellAssetPaths.filter(path => path !== '/'), '/offline.css'];
+// Serve the files `npm run build` wrote, exactly as production serves them (same shell version).
+const root = new URL('../', import.meta.url);
+const files = ['index.html', 'sw.js', 'app.js', 'tokens.css', 'style.css', 'memos.css', 'glass.css', 'workbench.css',
+  'review.css', 'mobile.css', 'sw-update.css', 'offline.css', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png'];
 const assets = {};
-for (const path of paths) assets[path] = path === '/app.js' ? await frontendBundle(root.pathname) :
-  await readFile(new URL('public' + path, root), 'utf8');
-const shell = buildServiceWorkerAssets({indexHtml: await readFile(new URL('public/index.html', root), 'utf8'),
-  swSource: await readFile(new URL('public/sw.js', root), 'utf8'), assets});
-const shellVersion = (shell.indexHtml.match(/haoduoyu-shell-version" content="([0-9a-f]+)"/) || [])[1] || null;
-const committedVersion = ((await readFile(new URL('public/index.html', root), 'utf8'))
-  .match(/haoduoyu-shell-version" content="([0-9a-f]+)"/) || [])[1] || null;
+for (const name of files) assets[name === 'index.html' ? '/' : '/' + name] = await readFile(new URL('public/' + name, root));
+const shellVersion = (assets['/'].toString('utf8').match(/haoduoyu-shell-version" content="([0-9a-f]+)"/) || [])[1] || null;
+const committedVersion = shellVersion;
 
 let environment;
 const calls = [], adjusted = [];
@@ -58,10 +55,11 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       outgoing.end(Buffer.from(await response.arrayBuffer())); return;
     }
-    const data = url.pathname === '/' ? shell.indexHtml : url.pathname === '/sw.js' ? shell.swSource : assets[url.pathname];
+    const data = assets[url.pathname];
     const type = url.pathname.endsWith('.js') ? 'text/javascript' : url.pathname.endsWith('.css') ? 'text/css' :
-      url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.webmanifest') ? 'application/manifest+json' : 'text/html';
-    outgoing.writeHead(data === undefined ? 404 : 200, {'Content-Type': type + '; charset=utf-8',
+      url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.webmanifest') ? 'application/manifest+json' :
+      url.pathname.endsWith('.png') ? 'image/png' : 'text/html';
+    outgoing.writeHead(data === undefined ? 404 : 200, {'Content-Type': type + (type === 'image/png' ? '' : '; charset=utf-8'),
       'Cache-Control': 'no-store', 'Service-Worker-Allowed': '/'});
     outgoing.end(data ?? 'Synthetic fixture: not found');
   } catch (error) {
@@ -95,11 +93,11 @@ const isoWeek = value => {
 const periodFor = name => name === 'this_week' ? isoWeek(day) : name === 'next_week' ? isoWeek(shift(day, 7)) :
   name === 'this_month' ? day.slice(0, 7) : name === 'next_month' ?
     new NativeDate(NativeDate.UTC(+day.slice(0, 4), +day.slice(5, 7), 1)).toISOString().slice(0, 7) : null;
-// Each record is written at its Beijing clock time; a time still ahead of now is moved to just before now.
-let fallback = 0;
+// Each record is written at its exact Beijing clock time from the dataset, so cards show the same times on
+// every run. A time still ahead of the real clock (an early-morning run) is kept and listed in `adjusted`.
 function at(date, time, label) {
-  let stamp = NativeDate.parse(date + 'T' + time + ':00+08:00');
-  if (stamp > NativeDate.now() - 60000) { stamp = NativeDate.now() - (20 - fallback++) * 60000; adjusted.push(label); }
+  const stamp = NativeDate.parse(date + 'T' + time + ':00+08:00');
+  if (stamp > NativeDate.now()) adjusted.push(label + ' (ahead of clock)');
   offset = stamp - NativeDate.now();
 }
 const seeded = {todos: [], future: [], notes: []};
