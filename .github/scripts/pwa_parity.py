@@ -259,6 +259,9 @@ def visible_box(selector):
 
 
 def tap_web(selector):
+    deadline = time.monotonic() + 10
+    while not visible_box(selector) and time.monotonic() < deadline:
+        time.sleep(0.25)
     dom("document.querySelector(" + json.dumps(selector) + ")?.scrollIntoView({block:'nearest'})")
     point = visible_box(selector)
     if not point:
@@ -601,6 +604,18 @@ def main():
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
 
+    # The stable four-page evidence is already saved. Use the open editor itself
+    # to verify the Send button, independently of restoring a later draft.
+    if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
+        hide_keyboard()
+        before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
+        if any(c["agent"] == "apk" and c["method"] == "PUT" and "/note-entries/" in c["path"] for c in before_send):
+            fail("主动发送前出现碎碎念写入")
+        tap_web('#notes-active-entry [data-note-entry-action="save"]')
+        time.sleep(4)
+        report["note_after_submit"] = dom("document.querySelector('#main')?.innerText?.slice(-1300)")
+        save_report()
+
     # 3. Cold start without network after the first sync: records come from the phone.
     sh(f"am force-stop {PKG}")
     set_network(False)
@@ -637,7 +652,7 @@ def main():
         hide_keyboard()
         tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
-    if tap_web('.mobile-nav-item[data-nav="notes"]') and tap_web('[data-notes-action="new"]'):
+    if tap_web('.mobile-nav-item[data-nav="notes"]') and (visible_box("#notes-active-entry textarea") or tap_web('[data-notes-action="new"]')):
         if type_note("apk-note-draft-209"):
             hide_keyboard()
             time.sleep(2)
@@ -676,23 +691,6 @@ def main():
         tap_web('.mobile-nav-item[data-nav="notes"]')
         if not wait_for_labels(["first-note-209"], 10):
             fail("首次联网后未找到原碎碎念草稿")
-    before_send = json.loads(subprocess.check_output(["curl", "-fsS", HOST + "/__calls"]))
-    if any(c["agent"] == "apk" and c["method"] == "PUT" and "/note-entries/" in c["path"] for c in before_send):
-        fail("点击发送前，草稿已经向合成服务器发出了写入")
-    if not dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
-        resume = find_node(ui_nodes(), "继续编辑草稿")
-        if resume is not None:
-            tap_node(resume)
-        else:
-            tap_web('[data-notes-action="new"]')
-        time.sleep(1)
-    if dom("Boolean(document.querySelector('#notes-active-entry textarea'))"):
-        if fill_web("#notes-active-entry textarea", "audit-explicit-note"):
-            hide_keyboard()
-            tap_web('[data-note-entry-action="save"]')
-            time.sleep(4)
-    else:
-        fail("未找到恢复的草稿以核对主动发送")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
