@@ -47,6 +47,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha")
     parser.add_argument("output", nargs="?", type=Path)
+    parser.add_argument("--artifact-id", type=int)
+    parser.add_argument("--sha256")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.sha):
         parser.error("请输入 7 到 40 位十六进制 Git SHA")
@@ -55,7 +57,13 @@ def main():
     output = (args.output or Path(branch.split("/")[-1])).resolve()
     if output.exists() and any(output.iterdir()):
         parser.error("输出目录必须为空，以免混入上一版的图")
-    source_run = candidate_artifact(sha)
+    if args.artifact_id:
+        artifact = api(f"actions/artifacts/{args.artifact_id}")
+        if artifact["name"] != "cloud-preview" or artifact["workflow_run"]["head_sha"] != sha or artifact["expired"]:
+            raise SystemExit("指定产物与候选不匹配")
+        source_run = artifact["workflow_run"]["id"]
+    else:
+        source_run = candidate_artifact(sha)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "audit"
         run("git", "clone", "--quiet", "--no-checkout", "--shared", str(ROOT), str(work))
@@ -70,6 +78,8 @@ def main():
         apk_dir = Path(tmp) / "apk"
         run("gh", "run", "download", str(source_run), "-R", REPO, "-n", "cloud-preview", "-D", str(apk_dir))
         digest = hashlib.sha256((apk_dir / "app-cloudPreview.apk").read_bytes()).hexdigest()
+        if args.sha256 and digest != args.sha256.lower():
+            raise SystemExit("下载的 APK 与交接散列不符")
         # The product comparison job records the bytes it installed. Verify these
         # before scheduling any emulator installation on the independent runner.
         evidence = Path(tmp) / "product-evidence"

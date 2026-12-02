@@ -196,7 +196,7 @@ def screencap(name, box):
       return {viewport:[innerWidth,innerHeight,devicePixelRatio], scrollY,
         active:document.activeElement?.outerHTML.slice(0,220), coarse:matchMedia('(pointer:coarse)').matches,
         semibold:getComputedStyle(document.documentElement).getPropertyValue('--apk-semibold'),
-        bounds:Object.fromEntries(['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future',
+        bounds:Object.fromEntries(['#todo-date','#notes-date','.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future',
           '#todo-future-items','.todo-future-due','#notes-composer','#notes-active-entry textarea']
           .map(s => [s,box(s)]))};
     })()""")
@@ -254,15 +254,23 @@ def dom(expression):
 
 
 def visible_box(selector):
-    return dom("(()=>{const r=document.querySelector(" + json.dumps(selector) +
-               ")?.getBoundingClientRect();return r?.width&&r.height?[r.x+r.width/2,r.y+r.height/2]:null})()")
+    return dom("""(() => {
+        const el = document.querySelector(""" + json.dumps(selector) + """);
+        if (!el || el.disabled || !el.getClientRects().length) return null;
+        const center = () => { const r=el.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2]; };
+        let point = center();
+        if (!el.contains(document.elementFromPoint(...point))) {
+          el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+          point = center();
+        }
+        return el.contains(document.elementFromPoint(...point)) ? point : null;
+    })()""")
 
 
 def tap_web(selector):
     deadline = time.monotonic() + 10
     while not visible_box(selector) and time.monotonic() < deadline:
         time.sleep(0.25)
-    dom("document.querySelector(" + json.dumps(selector) + ")?.scrollIntoView({block:'nearest'})")
     point = visible_box(selector)
     if not point:
         fail(f"网页中找不到 {selector}")
@@ -313,6 +321,26 @@ def tap_control(*, label=None, resource=None, widget=None):
 
 def type_note(value):
     return fill_web("#notes-active-entry textarea", value)
+
+
+def recover_note(value):
+    # After navigation or restart, a draft may be below the published cards and
+    # outside Android's current accessibility viewport. Use its real edit button.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        opened = dom("""(() => { const el = document.querySelector('#notes-active-entry textarea');
+              return el?.getClientRects().length ? el.value : null; })()""")
+        if opened == value:
+            hide_keyboard()
+            return True
+        row = dom("""Array.from(document.querySelectorAll('#notes-unpublished [data-draft=true]')).find(
+          el => el.getClientRects().length && el.querySelector('.note-entry-reader')?.textContent === """
+          + json.dumps(value) + ")?.dataset.noteEntry")
+        if row and re.fullmatch("[0-9a-f-]{36}", row):
+            if not tap_web(f'[data-note-entry="{row}"] [data-note-entry-action=edit]'):
+                return False
+        time.sleep(0.25)
+    return False
 
 
 def keyboard_visible():
@@ -438,8 +466,8 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
-            layout = page.evaluate("""() => ({scrollY, bounds:Object.fromEntries(
-                ['.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future','.todo-future-due','#notes-composer','#notes-active-entry textarea']
+            layout = page.evaluate("""() => ({scrollY, height:innerHeight, editorFocus:document.activeElement.matches('#notes-active-entry textarea'), bounds:Object.fromEntries(
+                ['#todo-date','#notes-date','.mobile-bar','.mobile-nav','h1','#todo-main','#todo-future','.todo-future-due','#notes-composer','#notes-active-entry textarea']
                 .map(s => {const n=document.querySelector(s); return [s,n ? n.getBoundingClientRect().toJSON() : null]}))})""")
             (OUT / f"pwa-{name}-layout.json").write_text(json.dumps(layout, indent=2))
             log(f"PWA {name} captured")
@@ -483,6 +511,31 @@ def fit_viewport():
     fail("viewport fitting did not reach 360x800")
 
 
+def offline_composer_check(panel):
+    selector = "#todo-text" if panel == "today" else "#todo-future-text"
+    value = f"audit-offline-{panel}-280"
+    observations = report.setdefault("offline_composer_checks", {}).setdefault(panel, {})
+    sh(f"pm clear {PKG}")
+    set_network(False)
+    for stage in ("typed", "offline_restart", "first_online"):
+        if stage != "typed":
+            sh(f"am force-stop {PKG}")
+        if stage == "first_online":
+            set_network(True)
+        launch(panel + " " + stage, extra=EMULATOR_HOST)
+        if stage == "first_online" and not wait_for_labels([report["fixture"]["todos"][0]["text"]]):
+            fail(panel + ": 首次联网未显示已验证工作区的合成记录")
+        if panel == "future":
+            tap_web('.todo-page-tab[data-panel="future"]')
+        if stage == "typed":
+            fill_web(selector, value)
+        actual = dom("document.querySelector(" + json.dumps(selector) + ")?.value")
+        observations[stage] = actual
+        if actual != value:
+            fail(f"{panel}: {stage} 输入框读回 {actual!r}")
+    save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -518,6 +571,8 @@ def main():
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     set_network(False)
     fit_viewport()
+    for panel in ("today", "future"):
+        offline_composer_check(panel)
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
@@ -528,18 +583,6 @@ def main():
     report["apk_webview_bounds"] = box
     ui_nodes(save_as="apk-fresh-offline-ui")
     screencap("fresh-offline", box)
-    # Exercise the real input field across process death, without changing either
-    # screenshot dataset. Clear the synthetic draft before taking the online pair.
-    drafted = fill_web("#todo-text", "apk-draft-209")
-    if drafted:
-        if not dom("Object.values(localStorage).includes('apk-draft-209')"):
-            fail("实际输入后，本机存储没有草稿")
-        sh(f"am force-stop {PKG}")
-        launch("fresh offline draft after process restart")
-        report.setdefault("todo_draft_checks", {})["offline_restart" if not default_network() or default_network() == "none" else "online"] = dom("document.querySelector('#todo-text')?.value")
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首装断网草稿未在冷启动后恢复")
-
     # 2. Online: the page reads the synthetic records once and keeps them on the phone.
     set_network(True)
     sh(f"am force-stop {PKG}")
@@ -556,17 +599,6 @@ def main():
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
-    if drafted:
-        report.setdefault("todo_draft_checks", {})["offline_restart" if not default_network() or default_network() == "none" else "online"] = dom("document.querySelector('#todo-text')?.value")
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首次联网后未保留断网草稿")
-        else:
-            tap_web("#todo-text")
-            dom("document.activeElement.select()")
-            web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown", "key":"Backspace", "windowsVirtualKeyCode":8})
-            web_command("Input.dispatchKeyEvent", {"type":"keyUp", "key":"Backspace", "windowsVirtualKeyCode":8})
-            hide_keyboard()
-            time.sleep(1)
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -603,6 +635,18 @@ def main():
         if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
+
+    report["editor_open_state"] = dom("({height:innerHeight, focus:document.activeElement.matches('#notes-active-entry textarea')})")
+    pwa_editor = json.loads((OUT / "pwa-editor-layout.json").read_text())
+    if report.get("editor_ime_after_tap") or report["editor_open_state"] != {"height": 800, "focus": True} or not pwa_editor["editorFocus"] or pwa_editor["height"] != 800:
+        fail("点写一条后两端焦点或可见高度不符合预期")
+    tap_web("#notes-active-entry textarea")
+    time.sleep(1)
+    report["editor_field_tap_state"] = dom("({height:innerHeight, focus:document.activeElement.matches('#notes-active-entry textarea')})")
+    screencap("editor-after-field-tap", box)
+    if not keyboard_visible() or not report["editor_field_tap_state"]["focus"]:
+        fail("正文点按后的输入法或焦点异常")
+    hide_keyboard()
 
     # The stable four-page evidence is already saved. Use the open editor itself
     # to verify the Send button, independently of restoring a later draft.
@@ -658,12 +702,12 @@ def main():
             time.sleep(2)
             tap_web('.mobile-nav-item[data-nav="todos"]')
             tap_web('.mobile-nav-item[data-nav="notes"]')
-            if not wait_for_labels(["apk-note-draft-209"], 8):
+            if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在切页后恢复")
             sh(f"am force-stop {PKG}")
             launch("note draft after process restart")
             tap_web('.mobile-nav-item[data-nav="notes"]')
-            if not wait_for_labels(["apk-note-draft-209"], 8):
+            if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在冷启动后恢复")
     for name, subtitle in [("内容复盘", "数据表现与爆款方法沉淀"),
                            ("想法池", "碎碎念里的灵感，想好了就转成待办"),
@@ -683,13 +727,13 @@ def main():
         sh(f"am force-stop {PKG}")
         launch("first offline note restored")
         tap_web('.mobile-nav-item[data-nav="notes"]')
-        if not wait_for_labels(["first-note-209"], 10):
+        if not recover_note("first-note-209"):
             fail("首装碎碎念草稿未在断网冷启动后恢复")
         sh(f"am force-stop {PKG}")
         set_network(True)
         launch("first verified note workspace")
         tap_web('.mobile-nav-item[data-nav="notes"]')
-        if not wait_for_labels(["first-note-209"], 10):
+        if not recover_note("first-note-209"):
             fail("首次联网后未找到原碎碎念草稿")
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
