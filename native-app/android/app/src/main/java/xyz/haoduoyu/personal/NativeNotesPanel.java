@@ -241,7 +241,9 @@ final class NativeNotesPanel extends ScrollView {
         empty.setCompoundDrawablePadding(dp(12));todayPane.addView(empty, new LinearLayout.LayoutParams(-1, -2));
         selectionBar=button("",true);selectionBar.setOnClickListener(v->noteSelectionMenu());selectionBar.setVisibility(GONE);todayPane.addView(selectionBar,new LinearLayout.LayoutParams(-1,-2));
         savedList = column(); todayPane.addView(savedList, new LinearLayout.LayoutParams(-1, -2));
-        todayPane.addView(diaryTitle,new LinearLayout.LayoutParams(-1,-2));
+        // Same gap as between saved cards, so 日记小标题 never sits glued to the last card.
+        LinearLayout.LayoutParams diaryTitleLayout=new LinearLayout.LayoutParams(-1,-2);diaryTitleLayout.topMargin=dp(12);
+        todayPane.addView(diaryTitle,diaryTitleLayout);
         if (saved != null) {
             String previous = saved.getString("notes.view", "today");
             if ("history".equals(previous) || "labels".equals(previous) || "ideas".equals(previous)) selectedView = previous;
