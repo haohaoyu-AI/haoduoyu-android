@@ -138,8 +138,29 @@ def wait_for(predicate, seconds=20):
 
 
 def app_uid():
-    found = re.search(r"userId=(\d+)", sh(f"dumpsys package {PKG}"))
-    return int(found.group(1))
+    # "package:<name> uid:<uid>"; Android 12+ dumpsys prints appId= where older releases printed userId=.
+    for line in sh(f"pm list packages -U {PKG}", check=False).splitlines():
+        found = re.match(rf"package:{re.escape(PKG)}\s+uid:(\d+)", line.strip())
+        if found:
+            return int(found.group(1))
+    found = re.search(r"\b(?:appId|userId)=(\d+)", sh(f"dumpsys package {PKG}", check=False))
+    if found:
+        return int(found.group(1))
+    raise RuntimeError(f"could not read the uid of {PKG}")
+
+
+def attempt(label, action, *args, **kwargs):
+    """Run one step; on error record it and keep collecting evidence for the other steps."""
+    try:
+        return action(*args, **kwargs)
+    except Exception as error:  # noqa: BLE001 - every step failure is reported, none is swallowed
+        failures.append(f"{label}: {type(error).__name__}: {error}")
+        log(f"{label} failed: {error!r}")
+        try:
+            screencap(f"error-{len(failures)}")
+        except Exception:  # noqa: BLE001
+            pass
+        return None
 
 
 def sockets(uid):
@@ -278,17 +299,21 @@ def exercise(apk, path, runs):
     adb("uninstall", PKG, check=False)
     set_network(False)
     log(f"install {apk}: {adb('install', path, timeout=240).strip()}")
-    cold_start(apk, "fresh-offline", runs, expect=fresh)
+    attempt(f"{apk}/fresh-offline", cold_start, apk, "fresh-offline", runs, expect=fresh)
     set_network(True)
-    cold_start(apk, "fresh-online", runs, expect=fresh)
+    attempt(f"{apk}/fresh-online", cold_start, apk, "fresh-online", runs, expect=fresh)
     set_network(False)
     for text in SEEDS:
-        seed_todo(text)
-    cold_start(apk, "cached-offline", runs, expect=["每日待办", *SEEDS], forbid=cached_forbid)
+        attempt(f"{apk}/seed {text}", seed_todo, text)
+    attempt(f"{apk}/cached-offline", cold_start, apk, "cached-offline", runs,
+            expect=["每日待办", *SEEDS], forbid=cached_forbid)
     set_network(True)
-    cold_start(apk, "cached-online", runs, expect=["每日待办", *SEEDS], forbid=cached_forbid)
+    attempt(f"{apk}/cached-online", cold_start, apk, "cached-online", runs,
+            expect=["每日待办", *SEEDS], forbid=cached_forbid)
     set_network(False)
-    entries.append(launcher_evidence(apk))
+    entry = attempt(f"{apk}/launcher", launcher_evidence, apk)
+    if entry:
+        entries.append(entry)
     return entries
 
 
@@ -336,15 +361,20 @@ def main():
     log(device)
 
     launchers = []
-    launchers += exercise("before", args.before, args.runs)
+    launchers += attempt("before", exercise, "before", args.before, args.runs) or []
 
     # In-place upgrade from the base build keeps the records typed above.
     set_network(False)
-    log(f"upgrade before -> after: {adb('install', '-r', args.after, timeout=240).strip()}")
-    cold_start("upgrade", "cached-offline", max(3, args.runs // 2), expect=["每日待办", *SEEDS], forbid=FIRST_RUN[:1])
+    upgraded = attempt("upgrade install", adb, "install", "-r", args.after, timeout=240)
+    if upgraded is not None:
+        log(f"upgrade before -> after: {upgraded.strip()}")
+        attempt("upgrade/cached-offline", cold_start, "upgrade", "cached-offline", max(3, args.runs // 2),
+                expect=["每日待办", *SEEDS], forbid=FIRST_RUN[:1])
 
-    launchers += exercise("after", args.after, args.runs)
+    launchers += attempt("after", exercise, "after", args.after, args.runs) or []
     set_network(True)
+    if not any(row["apk"] == "after" for row in results):
+        failures.append("the head build produced no cold-start results")
 
     # The base build is reported as found; only the head build is held to these rules.
     for row in results:
