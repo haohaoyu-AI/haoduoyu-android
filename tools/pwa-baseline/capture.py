@@ -270,18 +270,31 @@ def interactions(browser):
         row = page.locator("#todo-items li", has_text=text).first.inner_text()
         before = [c for c in get_json("/__baseline/calls") if c.get("text") == text]
         ctx.set_offline(False)
-        back = time.monotonic()
-        synced_ms = None
-        while time.monotonic() - back < 60:
-            if any(c.get("text") == text and c["method"] == "POST" and c.get("status") in (200, 201)
-                   for c in get_json("/__baseline/calls")):
+        back, back_ms = time.monotonic(), time.time() * 1000
+
+        def arrived():
+            return any(c.get("text") == text and c["method"] in ("POST", "PUT") and c.get("status") in (200, 201)
+                       for c in get_json("/__baseline/calls"))
+
+        synced_ms, focus_ms = None, None
+        while time.monotonic() - back < 90 and synced_ms is None:
+            if arrived():
                 synced_ms = round((time.monotonic() - back) * 1000)
-                break
             time.sleep(0.25)
+        if synced_ms is None:  # Same as switching back to the app: a focus event.
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+            focused = time.monotonic()
+            while time.monotonic() - focused < 30 and focus_ms is None:
+                if arrived():
+                    focus_ms = round((time.monotonic() - focused) * 1000)
+                time.sleep(0.25)
+        after = [{"method": c["method"], "path": c["path"], "status": c.get("status"), "text": c.get("text"),
+                  "after_reconnect_ms": round(c["at"] - back_ms)} for c in get_json("/__baseline/calls") if c["at"] >= back_ms]
         settle(page, 1500)
         shot(page, 1, "12-after-sync")
         return {"local_row_visible_ms": local_ms, "row_text_offline": row, "server_writes_while_offline": len(before),
-                "server_write_after_reconnect_ms": synced_ms, "user_action_needed_after_reconnect": False,
+                "server_write_after_reconnect_ms": synced_ms, "waited_without_action_s": 90,
+                "server_write_after_focus_event_ms": focus_ms, "requests_after_reconnect": after[:40],
                 "row_text_after_sync": page.locator("#todo-items li", has_text=text).first.inner_text()}
 
     step("offline_add_then_background_sync", offline_add_then_sync, r)
@@ -410,13 +423,17 @@ try:
                      "color_scheme": "light", "locale": "zh-CN", "timezone": "Asia/Shanghai",
                      "website_ref": os.environ.get("WEB_REF", ""), "seeded": info["seeded"]})
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = playwright.chromium.launch(headless=True, args=["--lang=zh-CN"])
         manifest["browser"] = "Chromium " + browser.version
         for dpr in (1, 3):
             manifest["screens_%dx" % dpr] = screens(browser, dpr)
         interactions(browser)
         browser.close()
 finally:
+    try:
+        (out / "calls.json").write_text(json.dumps(get_json("/__baseline/calls"), ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
     manifest["external_requests_blocked"] = external
     manifest["page_errors"] = page_errors
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
