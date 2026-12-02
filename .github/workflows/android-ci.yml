@@ -144,11 +144,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Built at 7ca7aea. Keep the same signed file for this visual round. When the
+          # Built at fb4f0fd. Keep the same signed file for this visual round. When the
           # Android tree changes (or the artifact expires), use this run's build.
-          if [[ "$(git rev-parse HEAD:native-app/android)" == 5032388f54ce0af2f9dc08e4e29b9d70336e701e ]]; then
-            if gh run download 46931888889 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
-              (cd "$RUNNER_TEMP/handed-off" && echo '787da2324aac6929ab2a5fd6d6d701647ea799ea7c96c0bd8805446f5db85dea  app-cloudPreview.apk' | sha256sum -c -)
+          if [[ "$(git rev-parse HEAD:native-app/android)" == b982afee94a6a09d3b91ef6e51afeb5a2adabc6b ]]; then
+            if gh run download 46932915291 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
+              (cd "$RUNNER_TEMP/handed-off" && echo 'c25f0c2afa771857adc997760d2b61ddacb8484218f2f36498786bb6cf97883e  app-cloudPreview.apk' | sha256sum -c -)
               cp "$RUNNER_TEMP/handed-off/app-cloudPreview.apk" native-app/android/app/build/outputs/apk/cloudPreview/
             fi
           fi

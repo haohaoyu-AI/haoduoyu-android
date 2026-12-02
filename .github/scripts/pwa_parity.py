@@ -15,6 +15,7 @@ phone screen), compare-*.png (PWA | APK | difference), report.json and summary.m
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
 import time
@@ -38,6 +39,12 @@ STANDALONE = """(() => {
   window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
 })();"""
 TARGET = (360, 800, 3.0)
+DATE_BOX = """(() => {
+  const input = Array.from(document.querySelectorAll('#todo-date,#notes-date')).find(el => el.getClientRects().length);
+  if (!input) return null;
+  const {x,y,width,height} = input.getBoundingClientRect();
+  return [x,y,x+width,y+height];
+})()"""
 FUTURE_LAYOUT = """(() => {
   const tab = document.querySelector('.todo-page-tab[data-panel=future][aria-current=page]');
   const due = document.querySelector('#todo-future-items .todo-future-due');
@@ -221,6 +228,7 @@ def screencap(name, box):
           .map(s => [s,box(s)]))};
     })()""")
     (OUT / f"apk-{name}-layout.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2))
+    report.setdefault("apk_date_boxes", {})[name] = dom(DATE_BOX)
     return OUT / f"apk-{name}.png"
 
 
@@ -421,12 +429,40 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
     shade = Image.blend(left.convert("L").convert("RGB"), Image.new("RGB", size, "white"), 0.6)
     red = Image.new("RGB", size, (220, 30, 30))
     overlay = Image.composite(red, shade, delta.point(lambda v: 255 if v >= 24 else 0))
+    date = None
+    right_box = report.get("apk_date_boxes", {}).get(name)
+    left_box = report.get("pwa_date_boxes", {}).get(name)
+    if scale:
+        archive = Path(left_path).parent.parent / "layout" / (Path(left_path).stem + ".json")
+        element = next((e for e in json.loads(archive.read_text())["elements"]
+                        if e.get("id") in ("todo-date", "notes-date")), None)
+        left_box = ([element["x"], element["y"], element["x"]+element["w"], element["y"]+element["h"]]
+                    if element else None)
+    if left_box and right_box:
+        sx, sy = size[0] / TARGET[0], size[1] / TARGET[1]
+        rect = (max(0, math.floor(min(left_box[0], right_box[0])*sx)),
+                max(0, math.floor(min(left_box[1], right_box[1])*sy)),
+                min(size[0], math.ceil(max(left_box[2], right_box[2])*sx)),
+                min(size[1], math.ceil(max(left_box[3], right_box[3])*sy)))
+        area = (rect[2]-rect[0])*(rect[3]-rect[1])
+        if area > 0:
+            date_delta = delta.crop(rect)
+            date_changed = sum(date_delta.histogram()[24:])
+            date = {"rect":list(rect), "pixels":area, "changed":date_changed,
+                    "changed_fraction":date_changed/area}
+            amber = Image.new("RGB", date_delta.size, (205, 138, 30))
+            overlay.paste(Image.composite(amber, shade.crop(rect), date_delta.point(lambda v: 255 if v >= 24 else 0)), rect)
+            pair = Image.new("RGB", (2*date_delta.width, date_delta.height))
+            pair.paste(left.crop(rect), (0, 0))
+            pair.paste(right.crop(rect), (date_delta.width, 0))
+            pair.save(OUT / f"{out}-date.png")
+    comparable = (sum(hist[24:]) - (date["changed"] if date else 0)) / (total - (date["pixels"] if date else 0))
     unit = max(12, size[0] // 30)
     head = unit * 4
     sheet = Image.new("RGB", (size[0] * 3 + unit * 4, size[1] + head), (245, 245, 245))
     draw = ImageDraw.Draw(sheet)
     labels = [f"{left_label} {size[0]}x{size[1]}", f"APK WebView {raw_right[0]}x{raw_right[1]}",
-              f"diff {changed:.1%} (strong {strong:.1%})"]
+              f"diff {comparable:.1%} / all {changed:.1%}"]
     for i, (label, image) in enumerate(zip(labels, (left, right, overlay))):
         x = unit + i * (size[0] + unit)
         draw.text((x, unit // 2), label, fill=(30, 30, 30), font=font(unit))
@@ -435,6 +471,7 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
     sheet.save(OUT / f"{out}.png", optimize=True)
     report["pages"][out] = {"title": title, "left": Path(left_path).name, "apk": Path(right_path).name,
                             "compared_at": list(size), "apk_size": list(raw_right), "changed_pixels": round(changed, 4),
+                            "outside_date_changed_pixels": round(comparable, 4), "system_date": date,
                             "strongly_changed_pixels": round(strong, 4)}
     save_report()
     log(f"{out}: changed {changed:.2%}, strong {strong:.2%}")
@@ -493,6 +530,7 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
+            report.setdefault("pwa_date_boxes", {})[name] = page.evaluate(DATE_BOX)
             if name == "future":
                 report["pwa_future_layout"] = page.evaluate(FUTURE_LAYOUT)
             if name == "editor":
@@ -821,9 +859,14 @@ def main():
     reference = note_contract("browser")
     if len(reference) != 2 or note_contract("apk") != reference:
         fail("主动发送的碎碎念请求、建议请求或回执与同版 PWA 不一致")
-    rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
+    rows = ["| 对照 | 左图 | APK | 日期框以外 | 系统日期框内 | 全图原始差异 |", "| --- | --- | --- | ---: | ---: | ---: |"]
     for name, page in report["pages"].items():
-        rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")
+        date = page["system_date"]
+        region = f"{date['changed_fraction']:.2%}" if date else "无"
+        rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['outside_date_changed_pixels']:.2%} | "
+                    f"{region} | {page['changed_pixels']:.2%} |")
+    rows.append("\n日期框保留手机系统控件与语言。归档 Chromium 与中文 Android 的日期格式和图标不同。"
+                "主对照只计算日期框以外的像素；橙色是日期区域内的差异，裁图区及原始计数见 report.json。")
     launches = ["| 场景 | TotalTime ms | 页面就绪 ms | 视口 |", "| --- | --- | --- | --- |"]
     for item in report["launches"]:
         launches.append(f"| {item['scenario']} | {item['total_time_ms']} | {item['page_ready_ms']} | {item['viewport']} |")
