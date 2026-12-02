@@ -715,6 +715,32 @@ public final class LocalRepository {
         });
     }
 
+    /**
+     * 大概什么时候 (本周 / 下周 / 本月 / 下个月 / 不定) through the same versioned schedule request as a deadline.
+     * Repeat and deadline are carried unchanged; a repeat only accepts a week or a month it fits.
+     */
+    public synchronized void setFuturePeriod(String key, long version, String scope, String period) throws Exception {
+        if (period == null || !period.isEmpty() && !FutureTodoTimes.validPeriod(period))
+            throw new IllegalArgumentException("大概时间无效");
+        change(candidate -> {
+            JSONObject entry = editableEntry(candidate, key);
+            JSONObject row = entry.getJSONObject("local");
+            boolean newItem = entry.isNull("server") && version == 0;
+            JSONObject detail = newItem ? new JSONObject() : FutureTodoSchedule.confirmed(candidate, key, entry);
+            if (!"unscheduled_todo".equals(row.optString("source")) || row.optLong("version") != version
+                    || detail == null || !scope.equals(candidate.optString("scope_id"))
+                    || (!newItem && (version != detail.getLong("version") || entry.optBoolean("dirty")))
+                    || entry.has("future_schedule_pending") || entry.has("pending_transition"))
+                throw new IllegalStateException("请先同步并重新核对排期");
+            String repeat = detail.optString("recurrence");
+            if (!repeat.isEmpty() && !FutureTodoTimes.fits(period, repeat))
+                throw new IllegalArgumentException("week".equals(repeat) ? "每周重复的事项只能放在本周或下周" : "每月重复的事项只能放在本月或下个月");
+            if (period.equals(detail.optString("period"))) return;
+            queueFutureSchedule(candidate, key, new JSONObject().put("period", period).put("recurrence", repeat)
+                    .put("due_date", detail.optString("due_date")));
+        });
+    }
+
     private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
         queueFutureSchedule(candidate,key,new JSONObject().put("period",period).put("recurrence",repeat));
     }
