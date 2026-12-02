@@ -1,6 +1,11 @@
 name: Android CI
 on:
   pull_request:
+  push:
+    branches: [claude/pwa-local-shell]
+concurrency:
+  group: android-ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

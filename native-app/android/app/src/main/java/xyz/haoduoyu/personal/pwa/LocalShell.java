@@ -99,6 +99,8 @@ public final class LocalShell {
             String css = new String(bytes, StandardCharsets.UTF_8);
             String changed = css.replaceAll("\\(\\s*display-mode\\s*:\\s*standalone\\s*\\)\\s+and\\s+", "")
                     .replaceAll("\\(\\s*display-mode\\s*:\\s*standalone\\s*\\)", "all");
+            changed = changed.replace("font-weight:600", "font-weight:var(--apk-semibold,600)")
+                    .replace("--font-weight-semibold:600", "--font-weight-semibold:var(--apk-semibold,600)");
             return changed.equals(css) ? bytes : changed.getBytes(StandardCharsets.UTF_8);
         }
         return bytes;

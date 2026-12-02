@@ -377,7 +377,7 @@ def main():
     # Exercise the real input field across process death, without changing either
     # screenshot dataset. Clear the synthetic draft before taking the online pair.
     editor = next((node for node in ui_nodes() if node.get("class") == "android.widget.EditText"
-                   and "今天想完成什么" in str(node.attrib)), None)
+                   and node.get("resource-id") == "todo-text"), None)
     if editor is None:
         fail("首装断网未找到今日输入框")
     else:

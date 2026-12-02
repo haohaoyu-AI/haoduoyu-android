@@ -76,3 +76,26 @@ paintTodos = function() {
       day.loaded && !day.error && !day.loading && root.dataset.date === day.date);
   }
 };
+
+// Older Android WebViews can resolve 600 and 400 to the same CJK glyph. Apply the
+// next available weight only on devices where the font rasterizer does this.
+function distinguishChineseWeights() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 180;
+  canvas.height = 32;
+  const ctx = canvas.getContext("2d", {willReadFrequently: true});
+  if (!ctx) return;
+  const coverage = weight => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = weight + " 20px sans-serif";
+    ctx.fillText("好多鱼工作台", 1, 24);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0;
+    for (let i = 3; i < pixels.length; i += 4) sum += pixels[i];
+    return sum;
+  };
+  const normal = coverage(400);
+  if (normal && coverage(600) === normal && coverage(650) > normal)
+    document.documentElement.style.setProperty("--apk-semibold", "650");
+}
+distinguishChineseWeights();
