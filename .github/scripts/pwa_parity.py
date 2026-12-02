@@ -495,6 +495,9 @@ def capture_pwa(viewport, steps):
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
             if name == "future":
                 report["pwa_future_layout"] = page.evaluate(FUTURE_LAYOUT)
+            if name == "editor":
+                report["pwa_editor_after_tap"] = page.evaluate("""() => ({
+                    height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
@@ -663,13 +666,28 @@ def main():
         if name == "editor":
             if not wait_for_labels(["未发送", "取消"], 8):
                 fail("碎碎念没有打开可编辑的写入面板")
-            # Keep the immediate interaction as well as the stable, IME-free comparison.
+            # Compare before any further touch or Back action.
             screencap("editor-after-tap", box)
             report["editor_ime_after_tap"] = keyboard_visible()
-            hide_keyboard()
+            state = dom("""({height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
+            report["apk_editor_after_tap"] = state
+            if state != report.get("pwa_editor_after_tap"):
+                fail(f"点写一条后编辑器焦点或视口不同：{state}")
         if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
+        if name == "editor":
+            point = visible_box("#notes-active-entry textarea")
+            if point:
+                tap(point[0] * viewport[2], top + point[1] * viewport[2])
+            deadline = time.monotonic() + 5
+            while not keyboard_visible() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            report["editor_ime_after_field_tap"] = keyboard_visible()
+            screencap("editor-after-field-tap", box)
+            if not keyboard_visible() or not dom("document.activeElement.matches('#notes-active-entry textarea')"):
+                fail("主动点正文后未能打开输入法或编辑器失去焦点")
+            hide_keyboard()
 
     # 3. Cold start without network after the first sync: records come from the phone.
     sh(f"am force-stop {PKG}")

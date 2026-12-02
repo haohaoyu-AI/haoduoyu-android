@@ -47,8 +47,13 @@ public final class LocalShell {
         if (script.indexOf(focus) < 0 || script.indexOf(focus) != script.lastIndexOf(focus))
             throw new java.io.IOException("Unexpected panel focus in packaged website");
         // Keep focus on the tab for touchscreen navigation. Tapping the field still opens the IME.
+        String noteFocus = "editor?.focus();";
+        if (script.indexOf(noteFocus) < 0 || script.indexOf(noteFocus) != script.lastIndexOf(noteFocus))
+            throw new java.io.IOException("Unexpected note editor focus in packaged website");
         String adapted = script.replace(focus,
-                "document.querySelector('.todo-page-tab[aria-current=page]')?.focus({preventScroll:true});")
+                "if (document.activeElement === document.body) "
+                        + "document.querySelector('.todo-page-tab[aria-current=page]')?.focus({preventScroll:true});")
+                .replace(noteFocus, "focusNoteEditor(editor);")
                 .replace("touchMode = () => matches2(\"(pointer: coarse)\")",
                         "touchMode = () => document.documentElement.hasAttribute('data-apk-touch') || matches2('(pointer: coarse)')");
         return (new String(prefix, StandardCharsets.UTF_8) + "\n" + adapted).getBytes(StandardCharsets.UTF_8);

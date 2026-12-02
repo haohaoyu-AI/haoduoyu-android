@@ -219,11 +219,35 @@ function distinguishChineseWeights() {
 }
 distinguishChineseWeights();
 
+// Opening a note leaves the caret in its original editor. The mobile reference
+// still shows the full page at that point. Open the IME on explicit field input.
+function focusNoteEditor(editor) {
+  if (!editor) return;
+  if (editor.matches("textarea") && document.documentElement.hasAttribute("data-apk-touch") &&
+      !editor.hasAttribute("data-apk-input-mode")) {
+    editor.dataset.apkInputMode = editor.getAttribute("inputmode") || "";
+    editor.inputMode = "none";
+  }
+  editor.focus();
+}
+function enableNoteKeyboard(target) {
+  if (!target?.matches?.("textarea[data-apk-input-mode]")) return false;
+  const previous = target.dataset.apkInputMode;
+  delete target.dataset.apkInputMode;
+  if (previous) target.setAttribute("inputmode", previous);
+  else target.removeAttribute("inputmode");
+  if (target === document.activeElement) target.blur();
+  return true;
+}
 // A phone WebView can advertise a mouse as the primary pointer even when this
 // event came from the screen. Preserve the website's touch handling for that tap.
 addEventListener("pointerdown", event => {
   document.documentElement.toggleAttribute("data-apk-touch", event.pointerType === "touch");
+  enableNoteKeyboard(event.target);
 }, {capture: true, passive: true});
+addEventListener("click", event => {
+  if (enableNoteKeyboard(event.target)) event.target.focus();
+}, {capture: true});
 
 // Opening a note uses the website's own focus and "nearest" scroll. WebView shrinks
 // the layout for the IME. Restore the full-height alignment when it expands again,
