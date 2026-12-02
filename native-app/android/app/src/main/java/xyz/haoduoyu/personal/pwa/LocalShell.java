@@ -48,7 +48,9 @@ public final class LocalShell {
             throw new java.io.IOException("Unexpected panel focus in packaged website");
         // Keep focus on the tab for touchscreen navigation. Tapping the field still opens the IME.
         String adapted = script.replace(focus,
-                "document.querySelector('.todo-page-tab[aria-current=page]')?.focus({preventScroll:true});");
+                "document.querySelector('.todo-page-tab[aria-current=page]')?.focus({preventScroll:true});")
+                .replace("touchMode = () => matches2(\"(pointer: coarse)\")",
+                        "touchMode = () => document.documentElement.hasAttribute('data-apk-touch') || matches2('(pointer: coarse)')");
         return (new String(prefix, StandardCharsets.UTF_8) + "\n" + adapted).getBytes(StandardCharsets.UTF_8);
     }
 
@@ -100,6 +102,15 @@ public final class LocalShell {
                     .replaceAll("\\(\\s*display-mode\\s*:\\s*standalone\\s*\\)", "all");
             changed = changed.replace("font-weight:600", "font-weight:var(--apk-semibold,600)")
                     .replace("--font-weight-semibold:600", "--font-weight-semibold:var(--apk-semibold,600)");
+            if ("workbench.css".equals(file)) {
+                // Touch leaves :hover behind on WebView 113. Let the website's own
+                // selected-tab colours win after the tap. Keep hover for mouse input.
+                String hover = " > :is(button,.btn):hover:not(:disabled)";
+                changed = changed.replace(hover, hover + ":where(:not(html[data-apk-touch] [aria-current=page],"
+                        + "html[data-apk-touch] [aria-pressed=true]))");
+                changed += "\n#todo-future .daily-todo-main > .todo-future-due {"
+                        + "margin-left:var(--apk-due-margin,8px);}\n";
+            }
             return changed.equals(css) ? bytes : changed.getBytes(StandardCharsets.UTF_8);
         }
         return bytes;

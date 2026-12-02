@@ -38,6 +38,14 @@ STANDALONE = """(() => {
   window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
 })();"""
 TARGET = (360, 800, 3.0)
+FUTURE_LAYOUT = """(() => {
+  const tab = document.querySelector('.todo-page-tab[data-panel=future][aria-current=page]');
+  const due = document.querySelector('#todo-future-items .todo-future-due');
+  const label = due?.parentElement.querySelector('.daily-todo-text');
+  if (!tab || !label) return null;
+  const text = label.getBoundingClientRect(), badge = due.getBoundingClientRect();
+  return {color:getComputedStyle(tab).color, sameRow:badge.top < text.bottom && text.top < badge.bottom};
+})()"""
 OUT = Path("validation/pwa-parity")
 report = {"synthetic": True, "pages": {}, "launches": [], "notes": [], "failures": []}
 
@@ -459,6 +467,8 @@ def capture_pwa(viewport, steps):
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
+            if name == "future":
+                report["pwa_future_layout"] = page.evaluate(FUTURE_LAYOUT)
             log(f"PWA {name} captured")
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
@@ -601,8 +611,13 @@ def main():
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
-        if name == "future" and keyboard_visible():
-            fail("切换未来待办意外弹出软键盘")
+        if name == "future":
+            if keyboard_visible():
+                fail("切换未来待办意外弹出软键盘")
+            layout = dom(FUTURE_LAYOUT)
+            report["apk_future_layout"] = layout
+            if not layout or layout != report.get("pwa_future_layout"):
+                fail(f"未来页签选中色或截止日期换行与同轮 PWA 不同：{layout}")
         if name == "editor":
             if not wait_for_labels(["未发送", "取消"], 8):
                 fail("碎碎念没有打开可编辑的写入面板")

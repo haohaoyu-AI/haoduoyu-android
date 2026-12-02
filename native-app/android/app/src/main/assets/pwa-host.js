@@ -210,10 +210,20 @@ function distinguishChineseWeights() {
     return sum;
   };
   const normal = coverage(400);
-  if (normal && coverage(600) === normal && coverage(650) > normal)
+  if (normal && coverage(600) === normal && coverage(650) > normal) {
     document.documentElement.style.setProperty("--apk-semibold", "650");
+    // The synthesized date badge is wider. Keep the flex gap and use a smaller
+    // extra margin so a short task and its due date still share the reference row.
+    document.documentElement.style.setProperty("--apk-due-margin", "4px");
+  }
 }
 distinguishChineseWeights();
+
+// A phone WebView can advertise a mouse as the primary pointer even when this
+// event came from the screen. Preserve the website's touch handling for that tap.
+addEventListener("pointerdown", event => {
+  document.documentElement.toggleAttribute("data-apk-touch", event.pointerType === "touch");
+}, {capture: true, passive: true});
 
 // Opening a note uses the website's own focus and "nearest" scroll. WebView shrinks
 // the layout for the IME. Restore the full-height alignment when it expands again,
