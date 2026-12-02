@@ -318,16 +318,18 @@ def fit_viewport():
     for attempt in range(3):
         sh(f"pm clear {PKG}")
         entry = launch(f"viewport fitting #{attempt + 1}", extra=EMULATOR_HOST)
+        box = webview_box()
         sh(f"am force-stop {PKG}")
         viewport = parse_viewport(entry["viewport"])
-        if not viewport:
+        if not viewport or not box:
             fail("viewport fitting: no viewport reported")
             return
-        if viewport[:2] == TARGET[:2]:
+        actual_height = box[3] - box[1]
+        if viewport == TARGET and actual_height == 2400:
             report["display"] = {"size": f"1080x{height_px}", "density": 480, "viewport": list(viewport)}
             save_report()
             return
-        height_px += round((TARGET[1] - viewport[1]) * TARGET[2])
+        height_px += 2400 - actual_height
         sh(f"wm size 1080x{height_px}")
         time.sleep(2)
     fail("viewport fitting did not reach 360x800")
@@ -372,6 +374,20 @@ def main():
     report["apk_webview_bounds"] = box
     ui_nodes(save_as="apk-fresh-offline-ui")
     screencap("fresh-offline", box)
+    # Exercise the real input field across process death, without changing either
+    # screenshot dataset. Clear the synthetic draft before taking the online pair.
+    editor = next((node for node in ui_nodes() if node.get("class") == "android.widget.EditText"
+                   and "今天想完成什么" in str(node.attrib)), None)
+    if editor is None:
+        fail("首装断网未找到今日输入框")
+    else:
+        x1, y1, x2, y2 = bounds(editor)
+        tap((x1+x2)/2, (y1+y2)/2)
+        sh("input text apk-draft-209")
+        sh(f"am force-stop {PKG}")
+        launch("fresh offline draft after process restart")
+        if not wait_for_labels(["apk-draft-209"], 10):
+            fail("首装断网草稿未在冷启动后恢复")
 
     # 2. Online: the page reads the synthetic records once and keeps them on the phone.
     set_network(True)
@@ -379,7 +395,9 @@ def main():
     entry = launch("online, after first install")
     viewport = parse_viewport(entry["viewport"]) or TARGET
     report["viewport_css"] = list(viewport)
-    if viewport[:2] != TARGET[:2]:
+    if " zh" not in (entry["viewport"] or ""):
+        fail("APK WebView 未使用中文")
+    if viewport != TARGET:
         fail(f"APK viewport {viewport} is not {TARGET}")
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
@@ -387,6 +405,15 @@ def main():
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
+    if editor is not None and wait_for_labels(["apk-draft-209"], 5):
+        # Do not submit this text. Select it and delete it using Android key events.
+        tap((x1+x2)/2, (y1+y2)/2)
+        sh("input keycombination 113 29")
+        sh("input keyevent KEYCODE_DEL")
+        sh("input keyevent KEYCODE_BACK")
+        time.sleep(1)
+    elif editor is not None:
+        fail("首次联网后未保留断网草稿")
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
