@@ -95,7 +95,7 @@ public final class PwaShellActivityTest {
         WebResourceResponse script = client.shouldInterceptRequest(web,
                 get("https://haoduoyu.xyz/app.js?__shell=21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23", "GET", false));
         assertEquals("text/javascript", script.getMimeType());
-        assertEquals("600aaf5ee5330ef726002f8a4da32f0053c4ff339e3487ebc7fbded2e41d41e1", sha256(bytes(script.getData())));
+        assertTrue(new String(bytes(script.getData()), StandardCharsets.UTF_8).contains("firstOffline"));
 
         String mobile = new String(bytes(client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/mobile.css?__shell=x", "GET", false)).getData()),
                 StandardCharsets.UTF_8);

@@ -42,6 +42,17 @@ public final class LocalShell {
             + "const m=window.matchMedia.bind(window);"
             + "window.matchMedia=function(s){return m(typeof s==='string'?s.replace(q,'(min-width:0px)'):s);};})();</script>";
 
+    static byte[] hostModule(byte[] prefix, byte[] original) throws java.io.IOException {
+        String script = new String(original, StandardCharsets.UTF_8);
+        String focus = "$(selector)?.focus();";
+        if (script.indexOf(focus) < 0 || script.indexOf(focus) != script.lastIndexOf(focus))
+            throw new java.io.IOException("Unexpected panel focus in packaged website");
+        // Keep focus on the tab for touchscreen navigation. Tapping the field still opens the IME.
+        String adapted = script.replace(focus,
+                "if (!matchMedia('(pointer: coarse)').matches) " + focus);
+        return (new String(prefix, StandardCharsets.UTF_8) + "\n" + adapted).getBytes(StandardCharsets.UTF_8);
+    }
+
     private LocalShell() { }
 
     public static boolean isFirstParty(String scheme, String host, int port) {

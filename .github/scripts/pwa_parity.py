@@ -162,7 +162,7 @@ def launch(scenario, extra=None):
     report["launches"].append(entry)
     save_report()
     log(f"launch {scenario}: {entry}")
-    if not ready:
+    if not ready or " today " not in ready.group(2):
         fail(f"{scenario}: the page never reported ready")
     return entry
 
@@ -252,7 +252,7 @@ def capture_pwa(viewport, steps):
     width, height, ratio = viewport
     points = {}
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(args=["--lang=zh-CN"])
         report["pwa_browser"] = "Chromium " + browser.version
         context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
                                       is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
@@ -269,6 +269,13 @@ def capture_pwa(viewport, steps):
 
         context.route("**/*", local_only)
         page = context.new_page()
+        probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
+        for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
+                     '<form id="login-form"></form>', '<nav class="mobile-nav"></nav>',
+                     '<section id="daily-todos"><input id="todo-text"><ul id="todo-items"></ul></section>']:
+            page.set_content(html)
+            if page.evaluate(probe):
+                fail("错误页、登录页或未完成的今日页被判为已就绪")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(HOST + "/?page=todos")
@@ -339,13 +346,25 @@ def main():
                         "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
     save_report()
 
+    # WebView uses Chromium's process locale for native date widgets. Configure the test
+    # phone itself, including the zygote inherited by the WebView renderer.
+    adb("root")
+    adb("wait-for-device")
+    sh("setprop persist.sys.locale zh-CN")
+    adb("reboot")
+    adb("wait-for-device", timeout=120)
+    for _ in range(90):
+        if sh("getprop sys.boot_completed").strip() == "1":
+            break
+        time.sleep(2)
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
     adb("install", "-r", args.apk, timeout=240)
-    # The owner's phone runs in Chinese; date fields follow the app's language.
-    report["app_locale"] = sh(f"cmd locale set-app-locales {PKG} --locales zh-CN", check=False).strip() or "zh-CN"
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     fit_viewport()
-    # 1. A brand-new install without network: the packaged page opens with no download.
     sh(f"pm clear {PKG}")
+    sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
+    report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
     set_network(False)
     launch("fresh install, offline", extra=EMULATOR_HOST)
     time.sleep(3)
@@ -364,7 +383,7 @@ def main():
         fail(f"APK viewport {viewport} is not {TARGET}")
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
-        report["notes"].append("today: seeded todo text not found in the accessibility tree; captured after a fixed wait")
+        fail("今日首屏没有显示合成待办")
     time.sleep(2)
     box = webview_box() or box
     ui_nodes(save_as="apk-today-ui")
@@ -373,19 +392,23 @@ def main():
     steps = [("today", None, ".mobile-nav"),
              ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
              ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
-             ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])")]
+             ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])"),
+             ("notes-again", ".mobile-nav-item[data-nav=notes]", "[data-notes-action=new]"),
+             ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
     points = capture_pwa(viewport, steps)
     top = box[1] if box else 0
-    for name in ("notes", "todos-again", "future"):
+    for name in ("notes", "todos-again", "future", "notes-again", "editor"):
         if name not in points:
             fail(f"APK {name}: no PWA control position to mirror")
             continue
         x, y = points[name]
-        label = {"notes": "碎碎念", "todos-again": "每日待办", "future": "未来待办"}[name]
+        label = {"editor": "＋ 写一条", "notes-again": "碎碎念", "notes": "碎碎念", "todos-again": "每日待办", "future": "未来待办"}[name]
         how = tap_label(label, (x, y + top))
         report["notes"].append(f"{name}: tapped {label} via {how}")
         time.sleep(3)
-        if name != "todos-again":
+        if name == "future" and "mInputShown=true" in sh("dumpsys input_method"):
+            fail("切换未来待办意外弹出软键盘")
+        if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
 
@@ -403,13 +426,14 @@ def main():
         sh(f"am force-stop {PKG}")
 
     for name, title in (("today", "今日 · 首屏（联网，合成记录）"), ("notes", "碎碎念（点底栏）"),
-                        ("future", "未来待办（点「未来待办」标签）")):
+                        ("future", "未来待办（点「未来待办」标签）"), ("editor", "碎碎念写入面板")):
         compare(name, title)
     if args.baseline:
         base = Path(args.baseline)
         for name, file, title in (("today", "01-first-screen-today.png", "今日首屏：验收基准 PWA 1x 对 APK"),
                                   ("future", "05-future.png", "未来待办：验收基准 PWA 1x 对 APK"),
                                   ("notes", "08-notes.png", "碎碎念：验收基准 PWA 1x 对 APK"),
+                                  ("editor", "09-notes-new-editor.png", "碎碎念写入面板：验收基准 PWA 1x 对 APK"),
                                   ("today-offline", "10-offline-cold-start.png", "断网冷启动：验收基准 PWA 1x 对 APK")):
             compare(name, title, left_path=base / file, out=f"compare-baseline-{name}",
                     left_label="baseline PWA 209 (1x)", scale=(360, 800))

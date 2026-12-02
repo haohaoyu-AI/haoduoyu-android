@@ -58,10 +58,7 @@ public final class PwaShellActivity extends Activity {
     public static final String OPEN_LOGIN = "xyz.haoduoyu.personal.pwa.OPEN_LOGIN";
     private static final int AUDIO_REQUEST = 41;
     private static final int FILE_REQUEST = 42;
-    private static final String READY_PROBE = "(()=>{const m=document.getElementById('main');"
-            + "if(!m||m.classList.contains('initial-loading'))return '';"
-            + "return [innerWidth,innerHeight,devicePixelRatio,document.querySelector('.mobile-nav')?'nav':"
-            + "(document.querySelector('.minimal-login')?'login':'other'),navigator.language].join(' ');})()";
+    private String readyProbe;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, byte[]> adapted = new ConcurrentHashMap<>();
@@ -82,6 +79,11 @@ public final class PwaShellActivity extends Activity {
         createdAt = SystemClock.uptimeMillis();
         synthetic = SyntheticBackend.from(this, getIntent());
         if (synthetic != null) Log.i(TAG, "synthetic backend " + synthetic.base());
+        try {
+            readyProbe = new String(read("pwa-ready.js"), StandardCharsets.UTF_8);
+        } catch (IOException missing) {
+            throw new IllegalStateException("Missing packaged readiness check", missing);
+        }
         buildLayout();
         createWebView();
         registerNetwork();
@@ -192,10 +194,12 @@ public final class PwaShellActivity extends Activity {
     private WebResourceResponse asset(String file) {
         try {
             InputStream body;
-            if (LocalShell.adapted(file)) {
+            if (LocalShell.adapted(file) || "app.js".equals(file)) {
                 byte[] bytes = adapted.get(file);
                 if (bytes == null) {
-                    bytes = LocalShell.adapt(file, read(LocalShell.ASSET_DIR + file));
+                    byte[] original = read(LocalShell.ASSET_DIR + file);
+                    bytes = "app.js".equals(file) ? LocalShell.hostModule(read("pwa-host.js"), original)
+                            : LocalShell.adapt(file, original);
                     adapted.put(file, bytes);
                 }
                 body = new ByteArrayInputStream(bytes);
@@ -239,14 +243,14 @@ public final class PwaShellActivity extends Activity {
 
     private void probeReady(int attempt) {
         if (reportedDrawn || web == null || isDestroyed()) return;
-        web.evaluateJavascript(READY_PROBE, value -> {
+        web.evaluateJavascript(readyProbe, value -> {
             String text = value == null ? "" : value.replace("\"", "");
             if (!text.isEmpty() && !"null".equals(text)) {
                 markDrawn(text);
             } else if (attempt < 150) {
                 handler.postDelayed(() -> probeReady(attempt + 1), 100);
             } else {
-                markDrawn("timeout");
+                Log.i(TAG, "today not ready");
             }
         });
     }
