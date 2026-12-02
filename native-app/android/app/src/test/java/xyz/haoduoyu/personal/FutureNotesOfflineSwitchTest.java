@@ -149,6 +149,12 @@ public final class FutureNotesOfflineSwitchTest {
         assertTrue(cardText(notes, OFFLINE_NOTE), cardText(notes, OFFLINE_NOTE).contains("已存本机 · 待同步"));
         assertFalse(cardText(notes, RUN), cardText(notes, RUN).contains("待同步"));
         measureWorkbench(activity);
+        LinearLayout savedCards = field(notes, "savedList", LinearLayout.class);
+        Button diaryTitle = findButton(notes, "日记小标题");
+        assertNotNull(diaryTitle);
+        assertSame(savedCards.getParent(), diaryTitle.getParent());
+        assertTrue("日记小标题 touches the last 碎碎念 card", diaryTitle.getTop() - savedCards.getBottom()
+                >= Math.round(10 * activity.getResources().getDisplayMetrics().density));
         capture(activity, mode + "-notes-offline");
 
         // Back to 待办: the 未来 panel is remembered, not reset to 今日, and its rows are unchanged.
