@@ -123,7 +123,7 @@ const server = createServer(async (incoming, outgoing) => {
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
-        text: payload.text, completed: payload.completed,
+        text: payload.text, completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;

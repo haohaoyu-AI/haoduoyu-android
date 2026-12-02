@@ -347,6 +347,26 @@ def type_note(value):
     return fill_web(selector, value)
 
 
+def recover_note(value):
+    # After navigation or restart, a draft may be below the published cards and
+    # outside Android's current accessibility viewport. Use its real edit button.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        opened = dom("""(() => { const el = document.querySelector('#notes-active-entry textarea');
+              return el?.getClientRects().length ? el.value : null; })()""")
+        if opened == value:
+            hide_keyboard()
+            return True
+        row = dom("""Array.from(document.querySelectorAll('#notes-unpublished [data-draft=true]')).find(
+          el => el.getClientRects().length && el.querySelector('.note-entry-reader')?.textContent === """
+          + json.dumps(value) + ")?.dataset.noteEntry")
+        if row and re.fullmatch("[0-9a-f-]{36}", row):
+            if not tap_web(f'[data-note-entry="{row}"] [data-note-entry-action=edit]'):
+                return False
+        time.sleep(0.25)
+    return False
+
+
 def keyboard_visible():
     # The window resizes for IME insets. dumpsys also contains historical IME
     # states which can wrongly turn Back into a real navigation action.
@@ -420,6 +440,25 @@ def compare(name, title, left_path=None, right_path=None, out=None, left_label="
     log(f"{out}: changed {changed:.2%}, strong {strong:.2%}")
 
 
+def phone_context(browser, viewport):
+    width, height, ratio = viewport
+    context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
+                                  is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                  user_agent=ANDROID_UA, service_workers="block", color_scheme="light")
+    context.add_init_script(STANDALONE)
+    blocked = []
+
+    def local_only(route):
+        if route.request.url.startswith(HOST + "/"):
+            route.continue_()
+        else:
+            blocked.append(route.request.url)
+            route.abort()
+
+    context.route("**/*", local_only)
+    return context, blocked
+
+
 def capture_pwa(viewport, steps):
     """Production front end in Chromium at the APK's own viewport; returns tap points in device pixels."""
     width, height, ratio = viewport
@@ -427,20 +466,7 @@ def capture_pwa(viewport, steps):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=["--lang=zh-CN"])
         report["pwa_browser"] = "Chromium " + browser.version
-        context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=ratio,
-                                      is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai",
-                                      user_agent=ANDROID_UA, service_workers="block", color_scheme="light")
-        context.add_init_script(STANDALONE)
-        blocked = []
-
-        def local_only(route):
-            if route.request.url.startswith(HOST + "/"):
-                route.continue_()
-            else:
-                blocked.append(route.request.url)
-                route.abort()
-
-        context.route("**/*", local_only)
+        context, blocked = phone_context(browser, viewport)
         page = context.new_page()
         probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
         for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
@@ -483,6 +509,22 @@ def parse_viewport(text):
         return int(float(width)), int(float(height)), float(ratio)
     except (AttributeError, ValueError):
         return None
+
+
+def submit_reference_note():
+    """The same explicit send in the original PWA, after every screenshot is complete."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(args=["--lang=zh-CN"])
+        context, blocked = phone_context(browser, TARGET)
+        page = context.new_page()
+        page.goto(HOST + "/?page=notes")
+        page.locator("[data-notes-action=new]").tap()
+        page.locator("#notes-active-entry textarea").fill("pwa-note-write-209")
+        with page.expect_response(lambda r: r.url == HOST + "/api/v1/note-suggest" and r.request.method == "POST"):
+            page.locator("#notes-active-entry [data-note-entry-action=save]").tap()
+        if blocked:
+            fail(f"PWA 写入测试请求了夹具以外的地址 {blocked}")
+        browser.close()
 
 
 def fit_viewport():
@@ -695,12 +737,12 @@ def main():
             time.sleep(2)
             tap_web(".mobile-nav-item[data-nav=todos]")
             tap_web(".mobile-nav-item[data-nav=notes]")
-            if not wait_for_labels(["apk-note-draft-209"], 8):
+            if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在切页后恢复")
             sh(f"am force-stop {PKG}")
             launch("note draft after process restart")
             tap_web(".mobile-nav-item[data-nav=notes]")
-            if not wait_for_labels(["apk-note-draft-209"], 8):
+            if not recover_note("apk-note-draft-209"):
                 fail("碎碎念草稿未在冷启动后恢复")
     for name, subtitle in [("review", "数据表现与爆款方法沉淀"), ("ideas", "碎碎念里的灵感，想好了就转成待办"),
                            ("ai-reports", "一页纸、待拍板、日报和周报")]:
@@ -719,14 +761,15 @@ def main():
         sh(f"am force-stop {PKG}")
         launch("first offline note restored")
         tap_web(".mobile-nav-item[data-nav=notes]")
-        if not wait_for_labels(["first-note-209"], 10):
+        if not recover_note("first-note-209"):
             fail("首装碎碎念草稿未在断网冷启动后恢复")
         sh(f"am force-stop {PKG}")
         set_network(True)
         launch("first verified note workspace")
         tap_web(".mobile-nav-item[data-nav=notes]")
-        if not wait_for_labels(["first-note-209"], 10):
+        if not recover_note("first-note-209"):
             fail("首次联网后未找到原碎碎念草稿")
+    submit_reference_note()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
@@ -739,10 +782,12 @@ def main():
         method, path = call["method"], call["path"]
         note = method == "PUT" and re.fullmatch(r"/api/v1/note-entries/[0-9a-f-]{36}", path)
         check = method == "PATCH" and path == "/api/v1/todos/" + (row_id or "")
-        if not ((method,path) in allowed or note or check) or not call["publicWrite"] or call["origin"] != HOST:
+        suggest = method == "POST" and path == "/api/v1/note-suggest" and call.get("text") == "apk-note-write-209"
+        if not ((method,path) in allowed or note or check or suggest) or not call["publicWrite"] or call["origin"] != HOST:
             fail(f"隔离夹具收到意外写入 {method} {path}")
     for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209"):
-        receipts = [c for c in writes if c.get("text") == value and c["status"] in (200, 201)]
+        receipts = [c for c in writes if c.get("text") == value and c["path"] != "/api/v1/note-suggest"
+                    and c["status"] in (200, 201)]
         if len(receipts) != 1:
             fail(f"公开工作区应只收到一次 {value} 的成功写入，实际 {len(receipts)} 次")
     if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
@@ -750,6 +795,14 @@ def main():
         fail("夹具未收到新增待办的勾选")
     if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "apk-draft-209") for c in writes):
         fail("未提交的草稿被写入夹具")
+    def note_contract(agent):
+        return [(c["method"], re.sub(r"/[0-9a-f-]{36}$", "/{id}", c["path"]), c["status"],
+                 c["fields"], c["origin"], c["publicWrite"])
+                for c in calls if c["agent"] == agent and
+                c.get("text") == ("apk" if agent == "apk" else "pwa") + "-note-write-209"]
+    reference = note_contract("browser")
+    if len(reference) != 2 or note_contract("apk") != reference:
+        fail("主动发送的碎碎念请求、建议请求或回执与同版 PWA 不一致")
     rows = ["| 对照 | 左图 | APK | 差异像素 |", "| --- | --- | --- | --- |"]
     for name, page in report["pages"].items():
         rows.append(f"| {page['title']} | {page['left']} | {page['apk']} | {page['changed_pixels']:.1%} |")
