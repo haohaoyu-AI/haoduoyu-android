@@ -13,6 +13,7 @@ Output (validation/pwa-parity): pwa-*.png, apk-*.png (WebView area), apk-*-full.
 phone screen), compare-*.png (PWA | APK | difference), report.json and summary.md.
 """
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -471,6 +472,7 @@ def main():
     parser.add_argument("--apk", required=True)
     parser.add_argument("--baseline", help="independent PWA baseline 1x directory (docs/pwa-baseline/209/1x)")
     args = parser.parse_args()
+    report["apk_sha256"] = hashlib.sha256(Path(args.apk).read_bytes()).hexdigest()
     OUT.mkdir(parents=True, exist_ok=True)
     report["fixture"] = json.loads(subprocess.run(["curl", "-sf", HOST + "/__fixture"], capture_output=True,
                                                   text=True, timeout=30).stdout or "{}")
@@ -490,6 +492,8 @@ def main():
         if sh("getprop sys.boot_completed").strip() == "1":
             break
         time.sleep(2)
+    sh("svc power stayon true")
+    sh("settings put system screen_off_timeout 1800000")
     sh("input keyevent KEYCODE_WAKEUP")
     sh("wm dismiss-keyguard")
     sh("cmd alarm set-timezone Asia/Shanghai")
