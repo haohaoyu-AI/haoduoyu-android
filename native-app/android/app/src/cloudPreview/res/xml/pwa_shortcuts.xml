@@ -4,7 +4,7 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="sign_in" android:icon="@drawable/ic_fish"
         android:shortcutShortLabel="@string/pwa_sign_in_short" android:shortcutLongLabel="@string/pwa_sign_in_long">
-        <intent android:action="xyz.haoduoyu.personal.pwa.OPEN_LOGIN" android:targetPackage="xyz.haoduoyu.personal.livepwa"
+        <intent android:action="xyz.haoduoyu.personal.pwa.OPEN_LOGIN" android:targetPackage="xyz.haoduoyu.personal.livepwa.preview2"
             android:targetClass="xyz.haoduoyu.personal.pwa.PwaShellActivity" />
     </shortcut>
 </shortcuts>

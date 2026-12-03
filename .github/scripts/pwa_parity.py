@@ -28,7 +28,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
-PKG = "xyz.haoduoyu.personal.livepwa"
+PKG = "xyz.haoduoyu.personal.livepwa.preview2"
 LAUNCHER = "xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"

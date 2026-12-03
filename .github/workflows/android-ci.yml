@@ -35,7 +35,10 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa' versionCode='50200' versionName='5.2.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50201' versionName='5.2.1-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+            grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
+          done
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - name: Record APK checksum and verify the website is absent
@@ -215,10 +218,16 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleCloudPreview
           cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/base.apk"
+          # Rebuild the exact 5.2.0 currently on the phone. Historical CI artifacts expire.
+          git worktree add "$RUNNER_TEMP/previous-live" 8e606cd3a32ea8cfd825c48aebad86adbdac7f67
+          cd "$RUNNER_TEMP/previous-live/native-app/android"
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleCloudPreview
+          cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/previous-live.apk"
           cd "$GITHUB_WORKSPACE"
           bt="$ANDROID_HOME/build-tools/35.0.0"
-          for side in base head; do
-            apk="$RUNNER_TEMP/base.apk"
+          for side in base previous-live head; do
+            apk="$RUNNER_TEMP/$side.apk"
             if [ "$side" = head ]; then apk="$RUNNER_TEMP/candidate/app-cloudPreview.apk"; fi
             "$bt/aapt" dump badging "$apk" > "validation/cold-start/$side-badging.txt"
             "$bt/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "validation/cold-start/$side-cert.txt"
@@ -262,7 +271,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/pwa_cold_start.py --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
+          script: python3 .github/scripts/pwa_cold_start.py --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

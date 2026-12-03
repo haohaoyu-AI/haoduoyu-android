@@ -14,6 +14,7 @@ import pwa_parity as phone
 
 OUT = Path("validation/cold-start")
 BASE_PACKAGE = "xyz.haoduoyu.personal.pwashell"
+PREVIOUS_LIVE_PACKAGE = "xyz.haoduoyu.personal.livepwa"
 HEAD_PACKAGE = phone.PKG
 
 
@@ -115,7 +116,7 @@ def old_draft_values():
     })""")
 
 
-def verify_coexistence(candidate):
+def verify_coexistence(candidate, previous_live):
     # Use the bundled app's original first-offline composer UI to create two genuine
     # local drafts. Keep the radio and the site tunnel off across both installations.
     old_drafts = {"#todo-text": "cold-old-today-draft", "#todo-future-text": "cold-old-future-draft"}
@@ -128,8 +129,17 @@ def verify_coexistence(candidate):
     assert set(old_drafts.values()) <= set(before), f"old drafts were not on disk before installation: {before}"
     phone.sh(f"am force-stop {BASE_PACKAGE}")
 
+    phone.adb("install", previous_live, timeout=240)
+    phone.PKG = metrics.PKG = PREVIOUS_LIVE_PACKAGE
+    capture("previous-live-first-offline", False, fallback=True)
+    field = phone.find_node(phone.ui_nodes(), "断网待办草稿")
+    x1, y1, x2, y2 = phone.bounds(field)
+    phone.tap((x1+x2)/2, (y1+y2)/2)
+    phone.sh("input text current-phone-draft")
+    assert phone.find_node(phone.ui_nodes(), "断网待办草稿").get("text") == "current-phone-draft"
+    phone.sh(f"am force-stop {PREVIOUS_LIVE_PACKAGE}")
     phone.adb("install", candidate, timeout=240)
-    for installed in (BASE_PACKAGE, HEAD_PACKAGE):
+    for installed in (BASE_PACKAGE, PREVIOUS_LIVE_PACKAGE, HEAD_PACKAGE):
         component = phone.sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
                              f"-c android.intent.category.LAUNCHER {installed}").strip().splitlines()[-1]
         assert component == f"{installed}/{phone.LAUNCHER}", component
@@ -138,6 +148,10 @@ def verify_coexistence(candidate):
     field = phone.find_node(phone.ui_nodes(), "断网待办草稿")
     assert field is not None and field.get("text") in ("", "今天想完成什么？"), "candidate reused an old draft"
     phone.sh(f"am force-stop {HEAD_PACKAGE}")
+    phone.PKG = metrics.PKG = PREVIOUS_LIVE_PACKAGE
+    capture("previous-live-coinstalled-offline", False, fallback=True)
+    previous = phone.find_node(phone.ui_nodes(save_as="previous-live-preserved"), "断网待办草稿").get("text")
+    assert previous == "current-phone-draft"
     phone.PKG = metrics.PKG = BASE_PACKAGE
     capture("base-coinstalled-offline", False)
     after = old_draft_values()
@@ -146,7 +160,8 @@ def verify_coexistence(candidate):
     assert phone.tap_web(".todo-page-tab[data-panel=future]")
     assert phone.dom("document.querySelector('#todo-future-text').value") == old_drafts["#todo-future-text"]
     phone.ui_nodes(save_as="base-coinstalled-future")
-    phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, HEAD_PACKAGE],
+    phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, PREVIOUS_LIVE_PACKAGE, HEAD_PACKAGE],
+                                   "previous_live_draft_after": previous,
                                    "old_drafts_before": before, "old_drafts_after": after,
                                    "both_old_fields_restored": True, "head_offline_draft_empty": True}
     phone.save_report()
@@ -154,6 +169,7 @@ def verify_coexistence(candidate):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--previous-live", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--after", required=True)
     args = parser.parse_args()
@@ -168,7 +184,7 @@ def main():
     with empty_workspace("base"):
         phone.adb("install", args.before, timeout=240)
         capture("base-first-offline", False)
-        verify_coexistence(args.after)
+        verify_coexistence(args.after, args.previous_live)
         exercise_cached_launches("base")
         with urlopen(phone.HOST + "/__calls", timeout=5) as response:
             assert all(not (c.get("text") or "").startswith("cold-old-") for c in json.load(response))

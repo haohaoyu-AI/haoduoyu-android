@@ -24,10 +24,10 @@ android {
         }
         cloudPreview {
             initWith release
-            // A new package: installs next to the Edge PWA, the native apps and the bundled 5.1 preview without removing them.
-            applicationIdSuffix '.livepwa'
+            // Independent of the signed 5.2.0 trial already in use, as well as the bundled 5.1 app.
+            applicationIdSuffix '.livepwa.preview2'
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', '好多鱼'
+            resValue 'string', 'app_name', '好多鱼·新版'
         }
     }
     compileOptions {
@@ -47,8 +47,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("cloudPreview")) { variant ->
         variant.outputs.each { output ->
-            output.versionName.set("5.2.0-preview")
-            output.versionCode.set(50200)
+            output.versionName.set("5.2.1-preview")
+            output.versionCode.set(50201)
         }
     }
 }
