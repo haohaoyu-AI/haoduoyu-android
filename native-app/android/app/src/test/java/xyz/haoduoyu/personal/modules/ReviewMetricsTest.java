@@ -73,9 +73,85 @@ public final class ReviewMetricsTest {
     @Test public void visibleOverviewMatchesActualBrowserGoldenForAllThreeRanges() throws Exception {
         JSONObject fixture = contract(), data = fixtureData(fixture);
         JSONObject expected = fixture.getJSONObject("browser_computed_golden").getJSONObject("overview");
-        for (String range : new String[]{"24h", "this", "last"})
-            equalJson(expected.getJSONObject(range), ReviewMetrics.overview(data, ACCOUNT, range, NOW));
+        for (String range : new String[]{"24h", "this", "last"}) {
+            JSONObject golden = expected.getJSONObject(range);
+            // These historical fixtures contain only published articles.
+            golden.put("pendingCount", 0).put("unmatchedCount", 0);
+            equalJson(golden, ReviewMetrics.overview(data, ACCOUNT, range, NOW));
+        }
         assertFalse(ReviewMetrics.overview(data, ACCOUNT, "this", NOW).has("hit_rate"));
+    }
+
+    @Test public void rollingThirtyDaysSeparatesPublishedPendingAndUnmatched() throws Exception {
+        JSONArray articles = new JSONArray()
+                .put(article("start", "2026-10-05T16:00:00Z"))
+                .put(article("before", "2026-10-05T15:59:59Z"))
+                .put(article("today", NOW))
+                .put(article("future", "2026-11-04T08:00:01Z"))
+                .put(article("draft", "").put("publish_status", "pending").put("created_at", NOW))
+                .put(article("old-draft", NOW).put("publish_status", "pending").put("created_at", NOW)
+                        .put("draft_saved_at", "2026-09-01"))
+                .put(article("unknown", "2024-01-01").put("publish_status", "unmatched"));
+        JSONArray snapshots = new JSONArray().put(snapshot("s1", "today", 24, 100, 1))
+                .put(snapshot("s2", "draft", 24, 10000, 30)).put(snapshot("s3", "unknown", 24, 99, 2));
+        JSONObject fixture = data(articles, snapshots);
+        JSONObject result = ReviewMetrics.overview(fixture, ACCOUNT, "30d", NOW);
+        assertEquals(2, result.getInt("count"));
+        assertEquals(1, result.getInt("pendingCount"));
+        assertEquals(1, result.getInt("unmatchedCount"));
+        assertEquals(100, result.getInt("readsMedian"));
+        JSONObject basis = find(ReviewMetrics.enrichArticles(fixture, ACCOUNT), "today").getJSONObject("verdict_basis");
+        assertEquals(1, basis.getInt("sample_count"));
+        assertEquals("today", basis.getJSONArray("sample_ids").getString(0));
+    }
+
+    @Test public void previousWeeksAndThirtyDaysKeepTheirOwnClosedPublicationCohorts() throws Exception {
+        JSONArray articles = new JSONArray().put(article("current", NOW))
+                .put(article("last1", "2026-10-26")).put(article("last2", "2026-11-01"))
+                .put(article("earlier", "2026-10-19")).put(article("previous30", "2026-09-30"))
+                .put(article("pending", "2026-11-01").put("publish_status", "pending"));
+        JSONArray rows = ReviewMetrics.enrichArticles(data(articles, new JSONArray()), ACCOUNT);
+        JSONObject week = ReviewMetrics.overview(rows, "this", NOW, true);
+        assertEquals(1, week.getInt("count"));
+        assertEquals(2, week.getJSONObject("previous").getInt("count"));
+        assertEquals("较上周", week.getString("comparisonLabel"));
+        assertEquals(1, ReviewMetrics.overview(rows, "last", NOW, true).getJSONObject("previous").getInt("count"));
+        assertEquals(1, ReviewMetrics.overview(rows, "30d", NOW, true).getJSONObject("previous").getInt("count"));
+        assertEquals("-50%", ReviewMetrics.change(1, 2));
+        assertEquals("+25%", ReviewMetrics.change(5, 4));
+        assertEquals("持平", ReviewMetrics.change(0, 0));
+        assertEquals("持平", ReviewMetrics.change(1.001, 1));
+        assertEquals("—", ReviewMetrics.change(12, 0));
+        assertEquals("—", ReviewMetrics.change(JSONObject.NULL, 2));
+    }
+
+    @Test public void rollingMediansReachBeforeTheWindowAndSkipFutureIneligibleOrMissingSamples() throws Exception {
+        JSONArray articles = new JSONArray(), snapshots = new JSONArray();
+        String now = "2026-11-10T12:00:00Z";
+        for (int i = 1; i <= 6; i++) articles.put(article("p" + i, "2026-11-0" + i + "T00:00:00Z"));
+        articles.put(article("draft", "2026-11-03").put("publication_status", "draft_saved"));
+        snapshots.put(snapshot("1", "p1", 24, 0, 4).put("snapshot_date", "2026-11-02"));
+        snapshots.put(snapshot("2", "p2", 24, 20, 8).put("snapshot_date", "2026-11-03"));
+        snapshots.put(snapshot("3", "p3", 24, 10, null).put("snapshot_date", "2026-11-04"));
+        snapshots.put(snapshot("4", "p4", 24, 8000, 95).put("snapshot_date", "2026-11-11"));
+        snapshots.put(snapshot("5", "p5", 24, 8000, 95).put("snapshot_date", "2026-11-04"));
+        snapshots.put(snapshot("6", "p6", 12, 100, 0).put("snapshot_date", "2026-11-07"));
+        snapshots.put(snapshot("draft", "draft", 24, 8000, 95));
+        JSONArray enriched = ReviewMetrics.enrichArticles(data(articles, snapshots), ACCOUNT);
+        ReviewTrends series = new ReviewTrends(enriched, snapshots, java.time.LocalDate.parse("2026-11-03"),
+                java.time.LocalDate.parse("2026-11-10"), now);
+        assertEquals(4, series.points.size());
+        assertEquals(8, series.days.size());
+        assertEquals(10, series.days.get(0).reads, 0);
+        assertNull(series.days.get(0).ctr);
+        assertNull(series.points.get(1).reads);
+        assertNull(series.points.get(2).reads);
+        assertTrue(series.points.get(3).provisional);
+        assertEquals(0, series.points.get(3).ctr, 0);
+        assertEquals(4, series.days.get(3).ctr, 0);
+        assertNull(series.days.get(7).reads);
+        assertTrue(series.priorGuide);
+        assertEquals(6, series.ctrGuide, 0);
     }
 
     @Test public void articleEnrichmentObservationAndFormattingMatchActualBrowserGolden() throws Exception {

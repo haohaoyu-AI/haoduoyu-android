@@ -40,7 +40,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     private NativeReportCalendar calendar;
     private LinearLayout body;
     private TextView status;
-    private Button remindersTab, reportsTab, offlineButton, importReminders, importReports;
+    private Button remindersTab, reportsTab, onePageTab, offlineButton, importReminders, importReports;
     private Dialog sheet;
     private String selectedDate, visibleMonth, selectedTab="reminders", sheetKind="";
     private LocalRemindersStore reminders;
@@ -64,7 +64,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         super.onCreate(saved);alive=true;selectedDate=AIReportsReader.today();
         if(saved!=null&&!opensToday(getIntent())){
             String day=saved.getString("aiDaily.date",selectedDate);if(validCalendarDay(day))selectedDate=day;
-            String tab=saved.getString("aiDaily.tab","reminders");if("reports".equals(tab))selectedTab=tab;
+            String tab=saved.getString("aiDaily.tab","reminders");if("reports".equals(tab) || "onepage".equals(tab))selectedTab=tab;
         }
         visibleMonth=selectedDate.substring(0,7);
         if(saved!=null&&!opensToday(getIntent())){
@@ -79,6 +79,8 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         LinearLayout tabs=row();tabs.setPadding(dp(4),dp(4),dp(4),dp(4));tabs.setBackground(WorkbenchTheme.surface(this,0x61ffffff,16,true));
         remindersTab=action("每日提醒",()->selectTab("reminders"));reportsTab=action("AI汇报",()->selectTab("reports"));
         tabs.addView(remindersTab,new LinearLayout.LayoutParams(0,dp(44),1));LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(0,dp(44),1);second.leftMargin=dp(4);tabs.addView(reportsTab,second);
+        onePageTab=action("一页纸",()->selectTab("onepage"));
+        tabs.addView(onePageTab,new LinearLayout.LayoutParams(0,dp(44),1));
         shell.content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         calendar=new NativeReportCalendar(this,"ai_day_",this::moveMonth,this::selectDate);
         calendar.setContentDescription("AI 日报月日历");
@@ -91,9 +93,14 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         body=column();body.setTag("ai_daily_body");body.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);shell.content.addView(body,new LinearLayout.LayoutParams(-1,-2));paintTabs();
     }
     private void paintTabs(){
-        for(Button button:new Button[]{remindersTab,reportsTab}){boolean active=(button==remindersTab)=="reminders".equals(selectedTab);button.setSelected(active);button.setTextColor(active?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED);}
+        for (Button button : new Button[]{remindersTab, reportsTab, onePageTab}) {
+            boolean active = button == ("reminders".equals(selectedTab) ? remindersTab : "reports".equals(selectedTab) ? reportsTab : onePageTab);
+            button.setSelected(active);
+            button.setTextColor(active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
+        }
+        calendar.setVisibility("onepage".equals(selectedTab) ? View.GONE : View.VISIBLE);
     }
-    private void selectTab(String tab){if(!"reminders".equals(tab)&&!"reports".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
+    private void selectTab(String tab){if(!"reminders".equals(tab)&&!"reports".equals(tab)&&!"onepage".equals(tab))return;selectedTab=tab;paintTabs();if(ready)paintPanel();}
     private void paintCalendar(){
         calendar.display(YearMonth.parse(visibleMonth),selectedDate,Collections.emptySet());
     }
@@ -122,9 +129,9 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
             }else{
                 if(!reportError.isEmpty()){setStatus(reportError);return;}
                 String provenance=reportCollection==null?"":"本机保存的汇报 · "+stamp(reportCollection.importedAt)+" 导入";
-                if(reportCollection!=null){int unknown=AiDailyPresentation.unknownDates(reportCollection.data);if(unknown>0)provenance+="\n另有 "+unknown+" 条工作日期未知的汇报，原文保留。";}
+                if(reportCollection!=null && !"onepage".equals(selectedTab)){int unknown=AiDailyPresentation.unknownDates(reportCollection.data);if(unknown>0)provenance+="\n另有 "+unknown+" 条工作日期未知的汇报，原文保留。";}
                 setStatus(provenance);
-                if(reportCollection==null){body.addView(empty("本机暂无汇报"));addWebsiteRead("reports");return;}
+                if(reportCollection==null){body.addView(empty("onepage".equals(selectedTab) ? "本机暂无一页纸" : "本机暂无汇报"));addWebsiteRead("reports");return;}
                 paintReports(reportCollection.data,true);
             }
         }catch(Exception invalid){body.removeAllViews();setStatus("本机内容格式无法验证；原资料保留");}
@@ -142,6 +149,20 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         for(ReminderPresentation.Card reminder:cards){LinearLayout card=card();TextView summary=text("",14,WorkbenchTheme.INK);summary.setText(ReportsActivity.markdown(reminder.summary));summary.setTextIsSelectable(true);cssLineHeight(summary,1.8f);summary.setTag("ai_reminder_summary");card.addView(summary);body.addView(card,cardSpace());}
     }
     private void paintReports(ModuleData data,boolean local)throws Exception{
+        if ("onepage".equals(selectedTab)) {
+            AiDailyPresentation.Report latest = AiDailyPresentation.newestOnePager(data);
+            if (latest == null) { body.addView(empty("还没有一页纸")); return; }
+            LinearLayout summary = card();
+            summary.setTag("ai_onepage");
+            summary.addView(text(latest.author + " · " + latest.submitted, 13, WorkbenchTheme.MUTED));
+            TextView content = text("", 16, WorkbenchTheme.INK);
+            content.setText(ReportsActivity.markdown(latest.body));
+            content.setTextIsSelectable(true);
+            cssLineHeight(content, 1.8f);
+            summary.addView(content);
+            body.addView(summary, cardSpace());
+            return;
+        }
         Map<String,List<AiDailyPresentation.Report>> groups=AiDailyPresentation.groups(data,selectedDate);int count=0;for(List<?> rows:groups.values())count+=rows.size();
         if(count==0){body.addView(empty(local?"本机暂无汇报":"暂无汇报"));return;}
         for(Map.Entry<String,List<AiDailyPresentation.Report>> group:groups.entrySet()){
@@ -179,7 +200,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
     /** The only network entry. Cached/offline/partial deliveries can never be silently imported. */
     private void importOnline(String kind){
         if(!"reports".equals(kind)&&!"reminders".equals(kind))return;
-        cancelPending();long target=++generation;String day=selectedDate;ready=false;selectedTab=kind;paintTabs();clearOffline();body.removeAllViews();
+        cancelPending();long target=++generation;String day=selectedDate;ready=false;if(!"reports".equals(kind) || !"onepage".equals(selectedTab))selectedTab=kind;paintTabs();clearOffline();body.removeAllViews();
         if(SystemClock.elapsedRealtime()<retryAt){setStatus("在线读取暂时受限；本机资料保留，请稍后再试");updateImportButtons();return;}
         setStatus("reports".equals(kind)?"正在读取在线 AI 汇报…":"正在读取在线工作提醒…");
         ModuleRuntime.Fetcher fetcher="reports".equals(kind)?AIReportsReader::read:api->RemindersReader.fetch(api,day);
@@ -218,7 +239,7 @@ public final class NativeAiDailyActivity extends Activity implements NativePageS
         LinearLayout controls=column();controls.addView(text("当前无法在线核实身份。这份保存于 "+stamp(entry.fetchedAt)+" 的副本可能属于以前的登录身份。查看不会自动将它存入本机记录。",14,WorkbenchTheme.INK));
         controls.addView(action("查看离线副本",()->{
             dismissSheet();if(!current(target,day))return;body.removeAllViews();
-            try{selectedTab=kind;paintTabs();if("reports".equals(kind))paintReports(entry.data,false);else paintReminders(entry.data,false);offlineViewed=true;setStatus("离线副本 · 当前身份未在线核实；尚未存入本机");}
+            try{if(!"reports".equals(kind) || !"onepage".equals(selectedTab))selectedTab=kind;paintTabs();if("reports".equals(kind))paintReports(entry.data,false);else paintReminders(entry.data,false);offlineViewed=true;setStatus("离线副本 · 当前身份未在线核实；尚未存入本机");}
             catch(Exception invalid){body.removeAllViews();clearOffline();setStatus("离线副本格式无法验证；未存入本机");}
         }));controls.addView(action("取消",()->{dismissSheet();offlineCandidate=null;offlineKind="";offlineDay="";}));openSheet("offline","查看保存的离线副本？",controls);
     }

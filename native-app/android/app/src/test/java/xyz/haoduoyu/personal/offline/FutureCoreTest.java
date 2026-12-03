@@ -39,7 +39,8 @@ public final class FutureCoreTest {
     private static final class Server implements ApiClient.Transport {
         final SyncEngineTest.Server original = new SyncEngineTest.Server();
         final Map<String, JSONObject> futures = new LinkedHashMap<>();
-        int creates, deletes, restores, moves;
+        int creates, deletes, restores, moves, schedules;
+        boolean loseScheduleReply;
         boolean v2 = true, loseReply, beforeCommit, laterTargetChange;
         @Override public ApiClient.Response send(String method, String path, JSONObject body) throws Exception {
             if (path.equals(ApiClient.PREFIX + "/workbench-snapshot/index?version=2")) return v2 ? ok(index()) : error(404, "VERSION_UNAVAILABLE");
@@ -57,6 +58,16 @@ public final class FutureCoreTest {
             String[] parts = path.substring(prefix.length() + 1).split("/"); String id = parts[0];
             JSONObject source = futures.get(id); if (source == null) return error(404, "NOT_FOUND");
             String action = parts.length == 1 ? "" : parts[1];
+            if ("GET".equals(method) && action.isEmpty()) return ok(raw(source));
+            if ("PATCH".equals(method) && "period".equals(action)) {
+                assertEquals(new HashSet<>(Arrays.asList("period", "recurrence", "version")), new HashSet<>(JsonUtil.keys(body)));
+                if (source.getLong("version") != body.getLong("version")) return error(409, "VERSION_CONFLICT");
+                source.put("version", source.getLong("version") + 1).put("period", body.get("period"))
+                        .put("recurrence", body.get("recurrence"));
+                schedules++;
+                if (loseScheduleReply) { loseScheduleReply = false; throw new IOException("lost committed schedule reply"); }
+                return ok(raw(source));
+            }
             if ("DELETE".equals(method) || "restore".equals(action)) {
                 if ("DELETE".equals(method)) deletes++; else restores++;
                 if (beforeCommit) { beforeCommit = false; throw new IOException("lost before commit"); }
@@ -78,6 +89,15 @@ public final class FutureCoreTest {
                         .put("created_at", STAMP).put("updated_at", STAMP).put("deleted_at", JSONObject.NULL);
                 original.rows.put("todo:" + id, hashed(target));
                 source.put("completed", complete ? 1 : source.getInt("completed")).put("version", source.getInt("version") + 1).put("deleted_at", STAMP);
+                if (!source.isNull("recurrence")) {
+                    String nextId = java.util.UUID.randomUUID().toString();
+                    LocalDate nextDay = "week".equals(source.optString("recurrence"))
+                            ? LocalDate.parse(today()).plusWeeks(1) : LocalDate.parse(today()).plusMonths(1);
+                    JSONObject next = future(nextId, source.getString("text"), 1)
+                            .put("period", FutureTodoTimes.period(source.getString("recurrence"), nextDay))
+                            .put("recurrence", source.getString("recurrence"));
+                    futures.put(nextId, next);
+                }
                 if (laterTargetChange) { target.put("version", 2).put("completed", target.getInt("completed") == 1 ? 0 : 1); original.rows.put("todo:" + id, hashed(target)); }
                 loseIfRequested(); return ok(new JSONObject().put("source", raw(source)).put("todo", raw(target)));
             }
@@ -96,6 +116,7 @@ public final class FutureCoreTest {
             for (JSONObject row : original.rows.values()) result.put(row.getString("entity_id"), JsonUtil.copy(row));
             for (JSONObject row : futures.values()) {
                 JSONObject canonical = JsonUtil.copy(row);
+                for (String field : new String[]{"period", "recurrence", "due_date", "note"}) canonical.remove(field);
                 if (!canonical.isNull("deleted_at")) { canonical.remove("text"); canonical.remove("completed"); }
                 result.put(canonical.getString("entity_id"), hashed(canonical));
             }
@@ -152,6 +173,46 @@ public final class FutureCoreTest {
         assertNull(repository.nextOperation()); assertEquals(1, server.creates);
         assertEquals("未来原文🐟", entry(repository, key).getJSONObject("local").getString("text"));
         assertTrue(original.getJSONObject("body").has("id")); assertFalse(original.getJSONObject("body").has("save_id"));
+    }
+
+    @Test public void existingFutureSchedulesOnceAfterLostReplyAndMoveKeepsExactlyOneSuccessor() throws Exception {
+        Memory memory = new Memory();
+        LocalRepository repo = repository(memory);
+        Server server = new Server();
+        String key = create(repo, "Synthetic monthly task");
+        sync(repo, server);
+        LocalDate day = LocalDate.parse(today());
+        JSONObject row = repo.confirmed(key);
+        JSONObject original = server.futures.get(row.getString("source_id"));
+        original.put("due_date", day.plusDays(3).toString()).put("note", "synthetic note");
+        repo.mutateTodoFeatures(features -> FutureTodoSchedule.save(features, key,
+                FutureTodoSchedule.verifiedDetail(row, Server.raw(original)).put("scope", SCOPE)));
+        assertThrows(IllegalStateException.class,
+                () -> repo.setFutureRecurrence(key, 0, row.getString("text"), SCOPE, "month", day));
+        repo.setFutureRecurrence(key, 1, row.getString("text"), SCOPE, "month", day);
+        server.loseScheduleReply = true;
+        sync(repo, server);
+        assertEquals("frozen", repo.nextOperation().getString("status"));
+        LocalRepository reopened = new LocalRepository(memory);
+        sync(reopened, server);
+        assertNull(reopened.nextOperation());
+        assertEquals(1, server.schedules);
+        JSONObject details = FutureTodoSchedule.cached(reopened.snapshot(), key);
+        assertEquals("month", details.getString("recurrence"));
+        assertEquals(day.plusDays(3).toString(), details.getString("due_date"));
+        assertEquals("synthetic note", details.getString("note"));
+        String dated = reopened.moveFutureTodo(key, day.toString());
+        server.loseReply = true;
+        sync(reopened, server);
+        sync(reopened, server);
+        assertEquals(1, server.moves);
+        assertNull(reopened.nextOperation());
+        assertEquals(2, server.futures.size());
+        assertEquals(day.toString(), reopened.confirmed(dated).getString("date"));
+        for (JSONObject future : server.futures.values()) if (future.isNull("deleted_at")) {
+            assertEquals(FutureTodoTimes.period("month", day.plusMonths(1)), future.getString("period"));
+            assertNotNull(reopened.confirmed(future.getString("entity_id")));
+        }
     }
 
     @Test public void localTransitionAndDraftAreAtomicAndCreateMayBeQueuedBeforeMove() throws Exception {

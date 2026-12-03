@@ -462,6 +462,7 @@ public final class SyncEngine {
         }
         if ("move".equals(wire.optString("action")) || "complete_today".equals(wire.optString("action")))
             return sendFutureTransition(original, wire, recovered);
+        if ("schedule".equals(wire.optString("action"))) return sendFutureSchedule(operationId, wire, recovered);
         String receiptPath = wire.optString("receipt_path", "");
         if (recovered && !receiptPath.isEmpty()) {
             JSONObject receipt = request("GET", receiptPath, null, wire.optJSONObject("headers"));
@@ -518,22 +519,73 @@ public final class SyncEngine {
         }
     }
 
+    private boolean sendFutureSchedule(String operationId, JSONObject wire, boolean recovered) throws Exception {
+        JSONObject payload = wire.getJSONObject("payload"), body = wire.getJSONObject("body");
+        long version = wire.getLong("expected_version");
+        if (recovered) {
+            JSONObject baseline = currentEntity(payload);
+            if (confirmFutureSchedule(operationId, wire, baseline, null)) return true;
+            if (baseline == null || isDeleted(baseline) || baseline.optLong("version") != version) {
+                repository.markConflict(operationId, baseline, "排期原请求的线上版本已变化，保留本机方案");
+                return false;
+            }
+        }
+        JSONObject response;
+        try {
+            response = request(wire.getString("method"), wire.getString("path"), body);
+        } catch (ApiClient.ApiException failure) {
+            if (failure.status != 400 && failure.status != 404 && failure.status != 409 && failure.status != 410)
+                throw failure;
+            JSONObject baseline = currentEntity(payload);
+            if (confirmFutureSchedule(operationId, wire, baseline, null)) return true;
+            repository.markConflict(operationId, baseline, "排期更新暂无法确认（" + failure.code + "），保留本机方案");
+            return false;
+        }
+        JSONObject baseline = currentEntity(payload);
+        if (confirmFutureSchedule(operationId, wire, baseline, response)) return true;
+        repository.markConflict(operationId, baseline, "排期回应与已核线上版本不一致，保留本机方案");
+        return false;
+    }
+
+    private boolean confirmFutureSchedule(String operationId, JSONObject wire, JSONObject baseline, JSONObject response) throws Exception {
+        JSONObject payload = wire.getJSONObject("payload");
+        if (baseline == null || isDeleted(baseline) || baseline.optLong("version") != wire.getLong("expected_version") + 1
+                || !payload.optString("text").equals(baseline.optString("text"))) return false;
+        if (response == null) response = get("/unscheduled-todos/" + payload.getString("source_id"));
+        JSONObject schedule;
+        try {
+            schedule = FutureTodoSchedule.verifiedDetail(baseline, response);
+        } catch (java.io.IOException changed) {
+            return false;
+        }
+        if (!payload.optString("period").equals(schedule.optString("period"))
+                || !payload.optString("recurrence").equals(schedule.optString("recurrence"))) return false;
+        repository.acknowledge(operationId, baseline, schedule);
+        return true;
+    }
+
+    private static final class FutureTransitionState {
+        JSONObject source, target;
+        final List<JSONObject> rows;
+        FutureTransitionState(List<JSONObject> rows) { this.rows = rows; }
+    }
+
     private boolean sendFutureTransition(JSONObject operation, JSONObject wire, boolean recovered) throws Exception {
         JSONObject payload = wire.getJSONObject("payload");
         String operationId = operation.getString("op_id");
-        JSONObject[] current = currentFutureTransition(payload);
+        FutureTransitionState current = currentFutureTransition(payload);
         if (recovered && transitionApplied(wire, current)) {
-            repository.acknowledgeFutureTransition(operationId, current[0], current[1]);
+            repository.acknowledgeFutureTransition(operationId, current.source, current.target, current.rows);
             return true;
         }
         long expected = wire.getLong("expected_version");
-        if (current[0] == null || isDeleted(current[0]) || current[0].getLong("version") != expected || current[1] != null) {
-            repository.markFutureTransitionConflict(operationId, current[0], current[1],
+        if (current.source == null || isDeleted(current.source) || current.source.getLong("version") != expected || current.target != null) {
+            repository.markFutureTransitionConflict(operationId, current.source, current.target,
                     "排期原请求结果或目标已变化，来源与日期副本均保留，请核对后处理");
             return false;
         }
         if ("complete_today".equals(wire.getString("action")) && !today().equals(payload.getString("target_date"))) {
-            repository.markFutureTransitionConflict(operationId, current[0], current[1],
+            repository.markFutureTransitionConflict(operationId, current.source, current.target,
                     "FUTURE_COMPLETE_TODAY_ONLY：原日期完成请求已跨日，原请求和日期副本保留；请明确选择新日期，未自动改写");
             return false;
         }
@@ -545,10 +597,10 @@ public final class SyncEngine {
                     && payload.getString("source_id").equals(responseTarget.optString("id")), "排期回应来源或目标身份不一致");
             current = currentFutureTransition(payload);
             if (transitionApplied(wire, current)) {
-                repository.acknowledgeFutureTransition(operationId, current[0], current[1]);
+                repository.acknowledgeFutureTransition(operationId, current.source, current.target, current.rows);
                 return true;
             }
-            repository.markFutureTransitionConflict(operationId, current[0], current[1],
+            repository.markFutureTransitionConflict(operationId, current.source, current.target,
                     "排期已有回应但来源或日期副本随后改变，两份资料与原请求均保留");
             return false;
         } catch (ApiClient.ApiException failure) {
@@ -556,10 +608,10 @@ public final class SyncEngine {
             if (failure.status == 400 || failure.status == 404 || failure.status == 409 || failure.status == 410) {
                 current = currentFutureTransition(payload);
                 if (transitionApplied(wire, current)) {
-                    repository.acknowledgeFutureTransition(operationId, current[0], current[1]);
+                    repository.acknowledgeFutureTransition(operationId, current.source, current.target, current.rows);
                     return true;
                 }
-                repository.markFutureTransitionConflict(operationId, current[0], current[1],
+                repository.markFutureTransitionConflict(operationId, current.source, current.target,
                         "排期原请求被拒绝（" + failure.code + "），来源、日期副本和原请求均保留");
                 return false;
             }
@@ -567,19 +619,19 @@ public final class SyncEngine {
         }
     }
 
-    private JSONObject[] currentFutureTransition(JSONObject payload) throws Exception {
+    private FutureTransitionState currentFutureTransition(JSONObject payload) throws Exception {
         String date = payload.getString("target_date");
         require(FORMAT_V2.equals(negotiatedFormat) && validDay(date), "未来排期需要已核实的v2快照");
-        JSONObject[] result = new JSONObject[2];
-        for (JSONObject row : verifiedRecoveryRows(date)) {
-            if (payload.getString("entity_id").equals(row.getString("entity_id"))) result[0] = row;
-            if (payload.getString("target_key").equals(row.getString("entity_id"))) result[1] = row;
+        FutureTransitionState result = new FutureTransitionState(verifiedRecoveryRows(date));
+        for (JSONObject row : result.rows) {
+            if (payload.getString("entity_id").equals(row.getString("entity_id"))) result.source = row;
+            if (payload.getString("target_key").equals(row.getString("entity_id"))) result.target = row;
         }
         return result;
     }
 
-    private static boolean transitionApplied(JSONObject wire, JSONObject[] current) throws Exception {
-        JSONObject source = current[0], target = current[1], payload = wire.getJSONObject("payload");
+    private static boolean transitionApplied(JSONObject wire, FutureTransitionState current) throws Exception {
+        JSONObject source = current.source, target = current.target, payload = wire.getJSONObject("payload");
         return source != null && target != null && isDeleted(source) && !isDeleted(target)
                 && source.getLong("version") == wire.getLong("expected_version") + 1
                 // This client only converts into an absent UUID; a newly created target is version 1.
@@ -718,7 +770,7 @@ public final class SyncEngine {
         JSONObject payload = copy(operation.getJSONObject("payload"));
         String source = payload.getString("source"), id = payload.getString("source_id");
         String action = operation.getString("action");
-        require(Arrays.asList("upsert", "complete", "delete", "restore", "move", "complete_today").contains(action), "本地操作类型无效");
+        require(Arrays.asList( "upsert", "complete", "delete", "restore", "move", "complete_today", "schedule").contains(action), "本地操作类型无效");
         JSONObject confirmed = repository.confirmed(key);
         long version = confirmed == null ? 0 : confirmed.getLong("version");
         boolean restoring = "restore".equals(action);
@@ -736,6 +788,16 @@ public final class SyncEngine {
                 require(version > 0, "未来事项尚未建立线上基线");
                 method = restoring ? "POST" : "DELETE"; path = "/unscheduled-todos/" + id + (restoring ? "/restore" : "");
                 body.put("version", version);
+            } else if ("schedule".equals(action)) {
+                String period = payload.getString("period"), repeat = payload.getString("recurrence");
+                require(version > 0 && FutureTodoTimes.validPeriod(period)
+                        && (repeat.isEmpty() || FutureTodoTimes.fits(period, repeat)), "未来待办排期无效");
+                method = "PATCH"; path = "/unscheduled-todos/" + id + "/period";
+                body.put("period", period).put("recurrence", repeat.isEmpty() ? JSONObject.NULL : repeat).put("version", version);
+            } else if ("complete".equals(action)) {
+                require(version > 0, "未来事项尚未建立线上基线");
+                method = "PATCH"; path = "/unscheduled-todos/" + id;
+                body.put("completed", completed(payload)).put("version", version);
             } else {
                 require("upsert".equals(action) && version == 0, "未来事项接口不支持修改已保存的正文");
                 method = "POST"; path = "/unscheduled-todos";

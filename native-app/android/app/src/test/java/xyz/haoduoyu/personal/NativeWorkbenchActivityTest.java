@@ -1,6 +1,9 @@
 package xyz.haoduoyu.personal;
 
 import android.app.AlertDialog;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.AudioRecord;
 import android.app.Application;
 import android.app.DatePickerDialog;
 import android.app.job.JobInfo;
@@ -41,6 +44,9 @@ import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.SQLiteMode;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowAudioRecord;
+import org.robolectric.shadows.ShadowToast;
 
 import java.io.IOException;
 import java.io.File;
@@ -56,6 +62,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -160,6 +169,10 @@ public final class NativeWorkbenchActivityTest {
         System.err.println("[native-startup] scheduler framework bootstrap complete hostElapsedMs=" + (hostMillis() - started));
     }
 
+    void assertNoWebsiteRequests() {
+        assertTrue("Local rendering must not send a website request: " + attemptedMethods, attemptedMethods.isEmpty());
+    }
+
     @After public void stopWorkersAndRestoreEnvironment() throws Exception {
         try {
             if (controller != null) destroy(null);
@@ -177,13 +190,53 @@ public final class NativeWorkbenchActivityTest {
         }
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35,qualifiers="w360dp-h800dp-port-mdpi")
+    public void rendersRepeatedFutureTodosWithSyntheticData() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        java.time.LocalDate day = java.time.LocalDate.parse(beijingToday());
+        runtime.local.submit(() -> {
+            JSONArray rows = new JSONArray();
+            JSONObject schedule = new JSONObject();
+            for (int i = 0; i < 5; i++) {
+                String id = String.format(java.util.Locale.ROOT, "72000000-0000-4000-8000-%012d", i);
+                String key = "unscheduled_todo:" + id;
+                String task = i < 2 ? "练习英语口语" : "整理本月读书笔记";
+                rows.put(new JSONObject().put("entity_id", key).put("source_id", id)
+                        .put("source", "unscheduled_todo").put("entity_type", "unscheduled_todo")
+                        .put("completed", i == 4 ? 1 : 0).put("version", 2)
+                        .put("date", JSONObject.NULL).put("deleted_at", JSONObject.NULL)
+                        .put("created_at", day + "T00:00:00.000Z").put("text", task));
+                String repeat = i < 2 ? "week" : "month";
+                java.time.LocalDate target = i == 0 || i == 4 ? day : i == 1 ? day.plusWeeks(1) : day.plusMonths(1);
+                schedule.put(key, new JSONObject().put("version", 2).put("scope", "fixture-scope")
+                        .put("period", xyz.haoduoyu.personal.offline.FutureTodoTimes.period(repeat, target))
+                        .put("recurrence", i == 4 ? "" : repeat));
+            }
+            runtime.repository.applyRemote("fixture-owner", "fixture-scope", rows,
+                    new JSONObject().put("complete", true).put("scope_id", "fixture-scope")
+                            .put("snapshot_format", "haoduoyu-workbench-snapshot-v2"));
+            runtime.repository.mutateTodoFeatures(features -> features.put("future_schedule_details", schedule));
+            return null;
+        }).get(5, TimeUnit.SECONDS);
+        button(activity, "未来待办").performClick();
+        runtime.changed();
+        ListView list = field(activity, "list", ListView.class);
+        await("Repeating copies were not grouped", () -> recordAdapter(list).getCount() == 2);
+        measureWorkbench(activity, 360, 800);
+        String visible = viewText(workbenchRoot(activity));
+        assertTrue(visible.contains("每周 2 次 · 本周 1/2"));
+        assertTrue(visible.contains("每月 2 次 · 本月 3/2，多做了 1 次"));
+        assertNotNull(findAction(workbenchRoot(activity), "额外完成一次：整理本月读书笔记"));
+    }
+
     @Test public void startsWithoutWebViewAndPreservesEarlyInputAcrossNativeTabs() throws Exception {
         NativeWorkbenchActivity activity=launch(null);EditText composer=field(activity,"composer",EditText.class);
         assertEquals(0,webViews(activity.getWindow().getDecorView()));assertTrue(composer.isEnabled());
         composer.setText("A thought entered before local startup finished");OfflineRuntime runtime=ready(activity);
         assertEquals(5,field(activity,"tabs",LinearLayout.class).getChildCount());assertEquals("A thought entered before local startup finished",composer.getText().toString());
         NativeNotesPanel notes=openNotes(activity,"life");notes.add.performClick();notes.editor.setText("A separate life-note draft");
-        button(activity,"待办").performClick();assertEquals("A thought entered before local startup finished",composer.getText().toString());drain(runtime);
+        button(activity,"每日待办").performClick();assertEquals("A thought entered before local startup finished",composer.getText().toString());drain(runtime);
         assertTrue(runtime.repository.snapshot().getJSONObject("drafts").toString().contains("A separate life-note draft"));
     }
 
@@ -191,9 +244,9 @@ public final class NativeWorkbenchActivityTest {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         await("Initial workbench state was not rendered", () -> field(activity,"displayedState",JSONObject.class)!=null);
         LinearLayout navigation=field(activity,"tabs",LinearLayout.class);
-        String[] labels={"待办","碎碎念","复盘","AI 日报","AI诊断"},pages={"todo","notes","review","ai-reports","ai-diagnosis"};
+        String[] labels={"内容复盘","每日待办","碎碎念","想法池","AI 日报"},pages={"review","todo","notes","ideas","ai-reports"};
         assertEquals(5,navigation.getChildCount());
-        for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals(i==0,item.isSelected());}
+        for(int i=0;i<labels.length;i++){Button item=(Button)navigation.getChildAt(i);assertEquals(labels[i],item.getText().toString());assertEquals(pages[i],item.getTag());assertEquals(labels[i],item.getContentDescription());assertNotNull(item.getCompoundDrawables()[1]);assertEquals("todo".equals(pages[i]),item.isSelected());}
         LinearLayout root=workbenchRoot(activity);assertEquals(root.getChildCount()-1,root.indexOfChild(navigation));
         LinearLayout headingRow=(LinearLayout)root.getChildAt(0);
         assertEquals(2,headingRow.getChildCount());
@@ -206,12 +259,42 @@ public final class NativeWorkbenchActivityTest {
         assertEquals(View.VISIBLE,field(activity,"status",android.widget.TextView.class).getVisibility());
         assertTrue(field(activity,"status",android.widget.TextView.class).getText().toString().contains("从网页版读取数据"));
         field(activity,"composer",EditText.class).setText("Keep input while opening native destinations");String slot=field(activity,"slot",String.class);
-        button(activity,"复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
+        button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
         button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");
-        button(activity,"AI诊断").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDiagnosisActivity");
+        assertNull(navigation.findViewWithTag("ai-diagnosis"));
         button(activity,"设置").performClick();assertNull(settingsView(activity).findViewWithTag(NativeSettingsSheet.ACTION_TAG+13));
-        assertEquals("todo",field(activity,"tab",String.class));assertTrue(navigation.getChildAt(0).isSelected());
+        assertEquals("todo",field(activity,"tab",String.class));assertTrue(navigation.findViewWithTag("todo").isSelected());
         drain(runtime);assertEquals("Keep input while opening native destinations",runtime.repository.draft(slot));assertEquals(0,runtime.repository.snapshot().getJSONArray("operations").length());assertEquals(0,webViews(root));
+    }
+
+    @Test public void mobileIdeasOpensLocalAndBackKeepsDailyDraft() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        EditText composer = field(activity, "composer", EditText.class);
+        composer.setText("合成待办草稿");
+        String slot = field(activity, "slot", String.class);
+        LinearLayout tabs = field(activity, "tabs", LinearLayout.class);
+        assertTrue(tabs.findViewWithTag("ideas").performClick());
+        Intent intent = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertEquals(NativeIdeasActivity.class.getName(), intent.getComponent().getClassName());
+        controller.pause().stop();
+        ActivityController<NativeIdeasActivity> opened = Robolectric.buildActivity(NativeIdeasActivity.class, intent).setup();
+        try {
+            NativeIdeasActivity ideas = opened.get();
+            View root = ideas.getWindow().getDecorView();
+            await("Local ideas were not displayed", () -> root.findViewWithTag("ideas-filter:open") != null);
+            assertTrue(root.findViewWithTag("native_tab_ideas").isSelected());
+            assertTrue(findButton((ViewGroup)root, "本机").isSelected());
+            assertFalse(findButton((ViewGroup)root, "网站公开").isSelected());
+            ideas.onBackPressed();
+            assertTrue(ideas.isFinishing());
+        } finally { opened.pause().stop().destroy(); }
+        controller.restart().start().resume();
+        assertTrue(tabs.findViewWithTag("todo").isSelected());
+        assertEquals("合成待办草稿", composer.getText().toString());
+        drain(runtime);
+        assertEquals("合成待办草稿", runtime.repository.draft(slot));
+        assertEquals(0, runtime.repository.snapshot().getJSONArray("operations").length());
     }
 
     @Test public void nativeSettingsCloseAndBackPreserveTheExactTodoEditorAndSelection() throws Exception {
@@ -252,7 +335,7 @@ public final class NativeWorkbenchActivityTest {
         await("Settings not restored after local startup",()->field(restored,"settingsSheet",NativeSettingsSheet.class)!=null&&field(restored,"settingsSheet",NativeSettingsSheet.class).isShowing());
         assertNotNull(settingsView(restored).findViewWithTag(NativeSettingsSheet.ACTION_TAG+17));settingsView(restored).findViewWithTag("native_settings_close").performClick();
         NativeNotesPanel restoredNotes=notes(restored);await("Notes draft not restored",()->restoredNotes.hasOpenEditor());assertEquals("Synthetic note draft before settings",restoredNotes.editor.getText().toString());
-        button(restored,"待办").performClick();assertEquals("Synthetic daily draft before settings",field(restored,"composer",EditText.class).getText().toString());drain(runtime);
+        button(restored,"每日待办").performClick();assertEquals("Synthetic daily draft before settings",field(restored,"composer",EditText.class).getText().toString());drain(runtime);
         assertEquals("Synthetic daily draft before settings",runtime.repository.draft(daily));assertEquals("Synthetic note draft before settings",runtime.repository.draft(note));assertEquals(0,webViews(workbenchRoot(restored)));assertTrue(attemptedMethods.isEmpty());
     }
 
@@ -260,11 +343,11 @@ public final class NativeWorkbenchActivityTest {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
         field(activity,"composer",EditText.class).setText("Independent daily draft");String daily=field(activity,"slot",String.class);
         NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("Work note survives reader navigation");String work=notes.activeDraftSlot();
-        button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
-        assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).getChildAt(1).isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
+        button(activity,"AI 日报").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeAiDailyActivity");button(activity,"内容复盘").performClick();assertNativeIntent(activity,"xyz.haoduoyu.personal.modules.NativeContentReviewActivity");
+        assertEquals("work",field(activity,"tab",String.class));assertTrue(field(activity,"tabs",LinearLayout.class).findViewWithTag("notes").isSelected());assertEquals("碎碎念",field(activity,"heading",TextView.class).getText().toString());
         Bundle state=new Bundle();destroy(state);NativeWorkbenchActivity restored=launch(state);ready(restored);NativeNotesPanel restoredNotes=notes(restored);
         await("Work note not restored",()->restoredNotes.hasOpenEditor());assertEquals("work",field(restored,"tab",String.class));assertEquals(work,restoredNotes.activeDraftSlot());assertEquals("Work note survives reader navigation",restoredNotes.editor.getText().toString());
-        button(restored,"待办").performClick();assertEquals("Independent daily draft",field(restored,"composer",EditText.class).getText().toString());
+        button(restored,"每日待办").performClick();assertEquals("Independent daily draft",field(restored,"composer",EditText.class).getText().toString());
         drain(runtime);assertEquals("Independent daily draft",runtime.repository.draft(daily));assertEquals("Work note survives reader navigation",runtime.repository.draft(work));assertEquals(0,webViews(restored.getWindow().getDecorView()));
     }
 
@@ -284,7 +367,7 @@ public final class NativeWorkbenchActivityTest {
     }
 
     @Test public void tappingSelectedBottomTabKeepsCursorCategoryQueryAndDraftSlot() throws Exception {
-        NativeWorkbenchActivity activity=launch(null);ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("An existing daily draft");input.setSelection(3);String daily=field(activity,"slot",String.class);button(activity,"待办").performClick();assertEquals(3,input.getSelectionStart());assertEquals(daily,field(activity,"slot",String.class));
+        NativeWorkbenchActivity activity=launch(null);ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("An existing daily draft");input.setSelection(3);String daily=field(activity,"slot",String.class);button(activity,"每日待办").performClick();assertEquals(3,input.getSelectionStart());assertEquals(daily,field(activity,"slot",String.class));
         NativeNotesPanel notes=openNotes(activity,"work");notes.add.performClick();notes.editor.setText("A selected work-note draft");notes.editor.setSelection(4);String work=notes.activeDraftSlot();button(activity,"碎碎念").performClick();
         assertEquals("work",field(activity,"tab",String.class));assertEquals(work,notes.activeDraftSlot());assertEquals(4,notes.editor.getSelectionStart());assertEquals("A selected work-note draft",notes.editor.getText().toString());
         assertEquals(View.GONE,field(activity,"list",ListView.class).getVisibility());assertFalse(viewText(notes).contains("历史日历"));
@@ -331,6 +414,200 @@ public final class NativeWorkbenchActivityTest {
         assertTrue(records.getMeasuredHeight()>=48);assertTrue(navigation.getBottom()<=root.getMeasuredHeight());
         View row=recordAdapter(records).getView(0,null,records);measureRow(row,records.getMeasuredWidth());assertTouchTarget(findAction(row,"标记完成"));assertTouchTarget(findAction(row,"记录操作"));
         assertNoHorizontalOverflow(root);button(activity,"碎碎念").performClick();measureWorkbench(activity,320,740);assertNoHorizontalOverflow(root);assertEquals(0,webViews(root));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=35, qualifiers="w320dp-h740dp-port-mdpi")
+    public void voicePermissionDenialKeepsNarrowDailyComposerUsable() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成键盘草稿");
+        Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
+        measureWorkbench(activity, 320, 740);
+        Button microphone = field(activity, "todoVoice", Button.class);
+        assertEquals(View.VISIBLE, microphone.getVisibility());
+        assertTouchTarget(microphone);
+        assertTouchTarget(field(activity, "previousDay", Button.class));
+        assertTouchTarget(field(activity, "nextDay", Button.class));
+        assertNoHorizontalOverflow((ViewGroup) microphone.getParent());
+        assertTrue(editor.getMeasuredWidth() >= 150);
+
+        microphone.performClick();
+        ShadowActivity.PermissionsRequest request = Shadows.shadowOf(activity).getLastRequestedPermission();
+        assertNotNull(request);
+        assertEquals(NativeVoiceInput.PERMISSION, request.requestCode);
+        assertArrayEquals(new String[]{Manifest.permission.RECORD_AUDIO}, request.requestedPermissions);
+        activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
+                new int[]{PackageManager.PERMISSION_DENIED});
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("未获得麦克风权限，可以继续打字", ShadowToast.getTextOfLatestToast());
+        assertFalse(field(activity, "voiceInput", NativeVoiceInput.class).isOpen());
+        assertTrue(editor.isEnabled());
+        editor.append("继续");
+        assertEquals("合成键盘草稿继续", editor.getText().toString());
+    }
+
+    @Test public void voiceCancelWhileRecordingStopsMicrophoneWithoutTranscribing() throws Exception {
+        assertVoiceCaptureDiscarded(false);
+    }
+
+    @Test public void voiceBackgroundWhileRecordingStopsMicrophoneWithoutTranscribing() throws Exception {
+        assertVoiceCaptureDiscarded(true);
+    }
+
+    private void assertVoiceCaptureDiscarded(boolean background) throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成保留草稿");
+        List<byte[]> sent = new CopyOnWriteArrayList<>();
+        NativeVoiceInput voice = installSyntheticTranscriber(activity, (wav, cancelled) -> {
+            sent.add(wav);
+            return "合成识别";
+        });
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch finishRead = new CountDownLatch(1);
+        AtomicReference<AudioRecord> recorder = new AtomicReference<>();
+        AtomicReference<Thread> captureThread = new AtomicReference<>();
+        ShadowAudioRecord.setSourceProvider(input -> new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] samples, int offset, int length, boolean blocking) {
+                recorder.set(input);
+                captureThread.set(Thread.currentThread());
+                reading.countDown();
+                try {
+                    if (!finishRead.await(10, TimeUnit.SECONDS)) return AudioRecord.ERROR;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return AudioRecord.ERROR;
+                }
+                samples[offset] = 17;
+                return 1;
+            }
+        });
+        boolean paused = false;
+        try {
+            AlertDialog dialog = startSyntheticRecording(activity);
+            assertTrue("The capture worker reached the microphone", reading.await(5, TimeUnit.SECONDS));
+            assertEquals(AudioRecord.RECORDSTATE_RECORDING, recorder.get().getRecordingState());
+            if (background) {
+                controller.pause();
+                paused = true;
+            } else {
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing());
+            assertFalse(voice.isOpen());
+            assertEquals(AudioRecord.RECORDSTATE_STOPPED, recorder.get().getRecordingState());
+            finishRead.countDown();
+            captureThread.get().join(5000);
+            assertFalse("Capture worker must exit", captureThread.get().isAlive());
+            assertEquals(AudioRecord.STATE_UNINITIALIZED, recorder.get().getState());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(sent.isEmpty());
+            assertEquals("合成保留草稿", editor.getText().toString());
+        } finally {
+            finishRead.countDown();
+            voice.dismiss();
+            ShadowAudioRecord.clearSource();
+            if (paused) controller.resume();
+        }
+    }
+
+    @Test public void voiceAt55SecondsWaitsForManualSendAndPreservesChangedEditor() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("原始合成草稿");
+        editor.setSelection(2);
+        List<byte[]> sent = new CopyOnWriteArrayList<>();
+        CountDownLatch returnTranscript = new CountDownLatch(1);
+        String transcript = "合成识别结果";
+        NativeVoiceInput voice = installSyntheticTranscriber(activity, (wav, cancelled) -> {
+            sent.add(wav);
+            if (!returnTranscript.await(10, TimeUnit.SECONDS)) throw new IOException("Timed out waiting for draft edit");
+            return transcript;
+        });
+        AtomicInteger supplied = new AtomicInteger();
+        ShadowAudioRecord.setSource(new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] samples, int offset, int length, boolean blocking) {
+                java.util.Arrays.fill(samples, offset, offset + length, (short) 17);
+                supplied.addAndGet(length);
+                return length;
+            }
+        });
+        try {
+            AlertDialog dialog = startSyntheticRecording(activity);
+            Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            await("Full recording should wait for manual recognition", () -> "识别".contentEquals(action.getText()));
+            int expectedSamples = 55 * 16000;
+            assertEquals(expectedSamples, supplied.get());
+            assertTrue(sent.isEmpty());
+            assertEquals("原始合成草稿", editor.getText().toString());
+            action.performClick();
+            await("One explicit recognition request", () -> sent.size() == 1);
+            byte[] wav = sent.get(0);
+            assertEquals(44 + expectedSamples * 2, wav.length);
+            java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            assertEquals(16000, header.getInt(24));
+            assertEquals(expectedSamples * 2, header.getInt(40));
+            editor.setText("用户改写的合成草稿");
+            returnTranscript.countDown();
+            await("Changed editor should offer copy", () -> "复制文字".contentEquals(action.getText()));
+            assertEquals("用户改写的合成草稿", editor.getText().toString());
+            action.performClick();
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            assertEquals(transcript, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals("用户改写的合成草稿", editor.getText().toString());
+            assertEquals(1, sent.size());
+        } finally {
+            returnTranscript.countDown();
+            voice.dismiss();
+            ShadowAudioRecord.clearSource();
+        }
+    }
+
+    private static NativeVoiceInput installSyntheticTranscriber(NativeWorkbenchActivity activity,
+            NativeVoiceInput.Transcriber transcriber) throws ReflectiveOperationException {
+        NativeVoiceInput voice = new NativeVoiceInput(activity, transcriber);
+        Field owner = NativeWorkbenchActivity.class.getDeclaredField("voiceInput");
+        owner.setAccessible(true);
+        owner.set(activity, voice);
+        Shadows.shadowOf(activity.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO);
+        return voice;
+    }
+
+    private static AlertDialog startSyntheticRecording(NativeWorkbenchActivity activity) throws Exception {
+        field(activity, "todoVoice", Button.class).performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        Button start = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        assertEquals("开始录音", start.getText().toString());
+        start.performClick();
+        return dialog;
+    }
+
+    @Test public void dailyDateStepsKeepSeparateDraftsAndDoNotShowInFuture() throws Exception {
+        NativeWorkbenchActivity activity = launch(null);
+        OfflineRuntime runtime = ready(activity);
+        EditText editor = field(activity, "composer", EditText.class);
+        editor.setText("合成当天草稿");
+        field(activity, "previousDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("", editor.getText().toString());
+        editor.setText("合成前一天草稿");
+        field(activity, "nextDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("合成当天草稿", editor.getText().toString());
+        field(activity, "previousDay", Button.class).performClick();
+        drain(runtime);
+        assertEquals("合成前一天草稿", editor.getText().toString());
+        button(activity, "未来待办").performClick();
+        drain(runtime);
+        assertEquals(View.GONE, field(activity, "nextDay", Button.class).getVisibility());
+        assertEquals(View.GONE, field(activity, "todoVoice", Button.class).getVisibility());
     }
 
     @Test public void repeatedStaleCompletionTapDisablesOnlyAffectedRowUntilDurableWrite() throws Exception {
@@ -579,7 +856,7 @@ public final class NativeWorkbenchActivityTest {
         assertEquals("My unfinished input must survive",runtime.repository.draft(originalSlot));
         assertEquals("Existing synced todo",runtime.repository.snapshot().getJSONObject("entities")
                 .getJSONObject("todo:copy-fixture").getJSONObject("local").getString("text"));
-        button(recreated,"待办").performClick();
+        button(recreated,"每日待办").performClick();
         assertEquals("My unfinished input must survive",field(recreated,"composer",EditText.class).getText().toString());
     }
 
@@ -2010,7 +2287,7 @@ public final class NativeWorkbenchActivityTest {
     private NativeWorkbenchActivity launch(Bundle state) {
         return launch(state,null);
     }
-    private NativeWorkbenchActivity launch(Bundle state,Intent intent) {
+    NativeWorkbenchActivity launch(Bundle state,Intent intent) {
         long started = hostMillis();
         System.err.println("[native-startup] launch begin hostUptimeMs=" + started);
         controller = intent==null?Robolectric.buildActivity(NativeWorkbenchActivity.class):Robolectric.buildActivity(NativeWorkbenchActivity.class,intent);
@@ -2029,7 +2306,7 @@ public final class NativeWorkbenchActivityTest {
         controller.stop().destroy(); controller = null;
         assertTrue(field(activity, "startupAndLogin", ExecutorService.class).awaitTermination(5, TimeUnit.SECONDS));
     }
-    private static OfflineRuntime ready(NativeWorkbenchActivity activity) throws Exception {
+    static OfflineRuntime ready(NativeWorkbenchActivity activity) throws Exception {
         long started = hostMillis();
         System.err.println("[native-startup] ready begin hostUptimeMs=" + started);
         try {

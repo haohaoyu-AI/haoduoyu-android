@@ -63,7 +63,7 @@ public final class NativePageShellTest {
             assertEquals("review".equals(entry.id),button.isSelected());assertNotNull(button.getCompoundDrawables()[1]);button.performClick();
         }
         shell.settingsButton.performClick();
-        assertEquals(Arrays.asList("todo","notes","review","ai-reports","ai-diagnosis","settings"),routes);
+        assertEquals(Arrays.asList("review","todo","notes","ideas","ai-reports","settings"),routes);
     }
     @Test public void cutoutsAndKeyboardReserveSpaceAndRestoreNavigation() {
         WindowInsets keyboard=new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars(),Insets.of(7,24,9,20))

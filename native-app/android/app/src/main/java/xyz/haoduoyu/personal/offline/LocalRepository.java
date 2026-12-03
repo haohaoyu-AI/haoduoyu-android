@@ -197,7 +197,7 @@ public final class LocalRepository {
     }
 
     /** Unknown native commit outcomes block later writes until one of the two exact states is read. */
-    private void reconcileNativeCommitOutcome() throws Exception {
+    synchronized void reconcileNativeCommitOutcome() throws Exception {
         if (uncertainNativeCommitCandidate == null) return;
         JSONObject durable = store.read();
         if (durable == null || !JsonUtil.equal(durable, state)
@@ -213,12 +213,26 @@ public final class LocalRepository {
                                                             NativeFeatureTodoChange mutation) throws Exception {
         if (mutation == null) throw new IllegalArgumentException("Native todo association required");
         final String[] key = new String[1];
-        change(candidate -> {
-            JSONObject features = nativeFeaturesIn(candidate);
-            key[0] = createIn(candidate, "todo", null, date, new JSONObject().put("text", text));
-            mutation.apply(features, key[0]);
-            candidate.put("native_local_features_v1", JsonUtil.copy(features));
-        });
+        JSONObject[] submitted = new JSONObject[1];
+        try {
+            change(candidate -> {
+                JSONObject features = nativeFeaturesIn(candidate);
+                String source = date == null ? "unscheduled_todo" : "todo";
+                key[0] = createIn(candidate, source, null, date, new JSONObject().put("text", text));
+                mutation.apply(features, key[0]);
+                candidate.put("native_local_features_v1", JsonUtil.copy(features));
+            }, submitted);
+        } catch (Exception failure) {
+            if (submitted[0] == null) throw failure;
+            uncertainNativeCommitCandidate = submitted[0];
+            try {
+                reconcileNativeCommitOutcome();
+                if (!JsonUtil.equal(state, submitted[0])) throw failure;
+            } catch (Exception unreadable) {
+                if (unreadable != failure) failure.addSuppressed(unreadable);
+                throw failure;
+            }
+        }
         return key[0];
     }
 
@@ -644,13 +658,106 @@ public final class LocalRepository {
         edit(key, new JSONObject().put("text", text).put("labels", NoteLabelsProtocol.normalizeLabels(labels)));
     }
 
+    public synchronized void createCountedFutureTodos(String text, String repeat, int times, String draftSlot) throws Exception {
+        if (times < 1 || times > FutureTodoTimes.MAX_TIMES)
+            throw new IllegalArgumentException("每个周期可以设置 1 至 7 次");
+        String period = FutureTodoTimes.period(repeat, beijingToday());
+        if (!FutureTodoTimes.fits(period, repeat)) throw new IllegalArgumentException("重复周期无效");
+        change(candidate -> {
+            for (int index = 0; index < times; index++) createScheduledFuture(candidate, text, period, repeat);
+            candidate.getJSONObject("drafts").remove(draftSlot);
+        });
+    }
+
+    private static String createScheduledFuture(JSONObject candidate, String text, String period, String repeat) throws Exception {
+        String key = createIn(candidate, "unscheduled_todo", null, null, new JSONObject().put("text", text));
+        queueFutureSchedule(candidate, key, period, repeat);
+        return key;
+    }
+
+    public synchronized void setFutureRecurrence(String key, long shownVersion, String shownText,
+            String shownScope, String repeat, java.time.LocalDate day) throws Exception {
+        if (!isOneOf(repeat, "week", "month", "") || !beijingToday().equals(day))
+            throw new IllegalArgumentException("请重新打开待办并选择重复规则");
+        change(candidate -> {
+            JSONObject entry = editableEntry(candidate, key), row = entry.getJSONObject("local");
+            JSONObject schedule = FutureTodoSchedule.effective(candidate, key);
+            if (!"unscheduled_todo".equals(row.optString("source")) || !shownScope.equals(candidate.optString("scope_id"))
+                    || row.optLong("version") != shownVersion || !shownText.equals(row.optString("text"))
+                    || entry.has("future_schedule_pending") || entry.has("pending_transition"))
+                throw new IllegalStateException("此项或排期已变化，请重新打开待办");
+            if (schedule == null) throw new IllegalStateException("请先核对网站排期");
+            String oldPeriod = schedule.optString("period");
+            String period = repeat.isEmpty() || FutureTodoTimes.fits(oldPeriod, repeat)
+                    ? oldPeriod : FutureTodoTimes.period(repeat, day);
+            if (repeat.equals(schedule.optString("recurrence")) && period.equals(oldPeriod)) return;
+            queueFutureSchedule(candidate, key, period, repeat);
+        });
+    }
+
+    private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
+        JSONObject entry = candidate.getJSONObject("entities").getJSONObject(key);
+        entry.put("dirty", true).put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
+        JSONObject payload = JsonUtil.copy(entry.getJSONObject("local")).put("period", period).put("recurrence", repeat);
+        enqueue(candidate, payload, "schedule");
+    }
+
+    /** One tap either completes the oldest open copy or commits both halves of an extra completion. */
+    public synchronized void countFutureTodo(String groupKey, String expected, java.time.LocalDate day) throws Exception {
+        FutureTodoTimes.Group group = checkedRepeat(groupKey, expected, day);
+        if (!group.open.isEmpty()) {
+            transitionFutureTodo(group.lead().getString("entity_id"), day.toString(), true);
+            return;
+        }
+        change(candidate -> {
+            String extra = createScheduledFuture(candidate, group.text, group.current, "");
+            setCompleteIn(candidate, extra, true, "unscheduled_todo");
+            String dated = createIn(candidate, "todo", null, day.toString(), new JSONObject().put("text", group.text));
+            setCompleteIn(candidate, dated, true, "todo");
+        });
+    }
+
+    public synchronized void resizeFutureTodo(String groupKey, String expected, java.time.LocalDate day, int times) throws Exception {
+        if (times < 1 || times > FutureTodoTimes.MAX_TIMES)
+            throw new IllegalArgumentException("每个周期可以设置 1 至 7 次");
+        FutureTodoTimes.Group group = checkedRepeat(groupKey, expected, day);
+        int delta = times - group.copies.size();
+        if (delta == 0) return;
+        change(candidate -> {
+            if (delta > 0) {
+                for (int index = 0; index < delta; index++)
+                    createScheduledFuture(candidate, group.text, group.current, group.repeat);
+            } else {
+                java.util.List<JSONObject> drop = new java.util.ArrayList<>(group.open);
+                java.util.Collections.reverse(drop);
+                java.util.List<JSONObject> done = new java.util.ArrayList<>(group.done);
+                java.util.Collections.reverse(done);
+                drop.addAll(done);
+                for (int index = 0; index < -delta; index++)
+                    removeIn(candidate, drop.get(index).getString("entity_id"));
+            }
+        });
+    }
+
+    private FutureTodoTimes.Group checkedRepeat(String groupKey, String expected, java.time.LocalDate day) {
+        if (!beijingToday().equals(day)) throw new IllegalStateException("北京时间日期已变化，请重新打开此事项");
+        FutureTodoTimes.Group group = FutureTodoTimes.groups(state, day).get(groupKey);
+        if (group == null || group.pending || group.incomplete || !group.signature().equals(expected))
+            throw new IllegalStateException("计次或排期已变化，请核对当前记录后再操作");
+        return group;
+    }
+
+    private static java.time.LocalDate beijingToday() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+    }
+
     /** One queued server transition owns both the undated source and its dated local projection. */
     public synchronized String moveFutureTodo(String key, String date) throws Exception {
         return transitionFutureTodo(key, date, false);
     }
 
     public synchronized String completeFutureTodoToday(String key) throws Exception {
-        return transitionFutureTodo(key, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString(), true);
+        return transitionFutureTodo(key, beijingToday().toString(), true);
     }
 
     private String transitionFutureTodo(String key, String date, boolean completeToday) throws Exception {
@@ -749,41 +856,45 @@ public final class LocalRepository {
     }
 
     public synchronized void setComplete(String key, boolean completed) throws Exception {
-        change(candidate -> {
-            JSONObject entry = editableEntry(candidate, key), row = JsonUtil.copy(entry.getJSONObject("local"));
-            if (!"todo".equals(row.getString("source"))) throw new IllegalArgumentException("此记录没有完成状态");
-            if (completed(row) == completed) return;
-            row.put("completed", completed).put("updated_at", Instant.now().toString());
-            entry.put("local", row).put("dirty", true);
-            enqueue(candidate, row, "complete");
-        });
+        change(candidate -> setCompleteIn(candidate, key, completed, "todo"));
+    }
+
+    private static void setCompleteIn(JSONObject candidate, String key, boolean completed, String source) throws Exception {
+        JSONObject entry = editableEntry(candidate, key), row = JsonUtil.copy(entry.getJSONObject("local"));
+        if (!source.equals(row.getString("source"))) throw new IllegalArgumentException("此记录没有完成状态");
+        if (completed(row) == completed) return;
+        row.put("completed", completed).put("updated_at", Instant.now().toString());
+        entry.put("local", row).put("dirty", true);
+        enqueue(candidate, row, "complete");
     }
 
     public synchronized void remove(String key) throws Exception {
-        change(candidate -> {
-            JSONObject entry = editableEntry(candidate, key), row = JsonUtil.copy(entry.getJSONObject("local"));
-            if ("memo_group".equals(row.getString("source"))) {
-                if (!entry.isNull("server") || hasFrozen(candidate, key))
-                    throw new IllegalStateException("已同步分组暂不在本机删除；分组和笔记均保留，可继续改名和编辑笔记");
-                for (String otherKey : JsonUtil.keys(candidate.getJSONObject("entities"))) {
-                    JSONObject other = candidate.getJSONObject("entities").getJSONObject(otherKey).getJSONObject("local");
-                    if ("memo_note".equals(other.optString("source"))
-                            && row.getString("source_id").equals(other.optString("group_id")) && !deleted(other))
-                        throw new IllegalStateException("请先处理组内笔记；本机首版不批量删除备忘录组");
-                }
+        change(candidate -> removeIn(candidate, key));
+    }
+
+    private static void removeIn(JSONObject candidate, String key) throws Exception {
+        JSONObject entry = editableEntry(candidate, key), row = JsonUtil.copy(entry.getJSONObject("local"));
+        if ("memo_group".equals(row.getString("source"))) {
+            if (!entry.isNull("server") || hasFrozen(candidate, key))
+                throw new IllegalStateException("已同步分组暂不在本机删除；分组和笔记均保留，可继续改名和编辑笔记");
+            for (String otherKey : JsonUtil.keys(candidate.getJSONObject("entities"))) {
+                JSONObject other = candidate.getJSONObject("entities").getJSONObject(otherKey).getJSONObject("local");
+                if ("memo_note".equals(other.optString("source"))
+                        && row.getString("source_id").equals(other.optString("group_id")) && !deleted(other))
+                    throw new IllegalStateException("请先处理组内笔记；本机首版不批量删除备忘录组");
             }
-            // Keep the last actual local text even when a later server tombstone redacts its body.
-            entry.put("deleted_local_copy", JsonUtil.copy(row));
-            row.put("deleted_at", Instant.now().toString()).put("updated_at", Instant.now().toString());
-            entry.put("local", row);
-            if (entry.isNull("server") && !hasFrozen(candidate, key) && !entry.has("transition_source")) {
-                removeOperations(candidate, key);
-                entry.put("dirty", false).put("local_only_deleted", true);
-            } else {
-                entry.put("dirty", true);
-                enqueue(candidate, row, "delete");
-            }
-        });
+        }
+        // Keep the last actual local text even when a later server tombstone redacts its body.
+        entry.put("deleted_local_copy", JsonUtil.copy(row));
+        row.put("deleted_at", Instant.now().toString()).put("updated_at", Instant.now().toString());
+        entry.put("local", row);
+        if (entry.isNull("server") && !hasFrozen(candidate, key) && !entry.has("transition_source")) {
+            removeOperations(candidate, key);
+            entry.put("dirty", false).put("local_only_deleted", true);
+        } else {
+            entry.put("dirty", true);
+            enqueue(candidate, row, "delete");
+        }
     }
 
     /** Restore a local soft deletion or enqueue the server's explicit versioned restore operation. */
@@ -831,9 +942,16 @@ public final class LocalRepository {
                 entry.put("local", restored).put("dirty", true);
                 entry.remove("local_only_deleted");
                 JSONObject createPayload = JsonUtil.copy(restored);
-                if ("todo".equals(source)) createPayload.put("completed", false);
+                boolean todo = isOneOf(source, "todo", "unscheduled_todo");
+                if (todo) createPayload.put("completed", false);
                 enqueue(candidate, createPayload, "upsert");
-                if ("todo".equals(source) && completed(restored)) enqueue(candidate, restored, "complete");
+                JSONObject schedule = entry.optJSONObject("future_schedule_pending");
+                if ("unscheduled_todo".equals(source) && schedule != null) {
+                    JSONObject payload = JsonUtil.copy(createPayload).put("period", schedule.getString("period"))
+                            .put("recurrence", schedule.getString("recurrence"));
+                    enqueue(candidate, payload, "schedule");
+                }
+                if (todo && completed(restored)) enqueue(candidate, restored, "complete");
             } else {
                 if (!deleted(server))
                     throw new IllegalStateException("线上删除尚未确认，请先同步核对；原记录仍保留");
@@ -908,6 +1026,10 @@ public final class LocalRepository {
     }
 
     public synchronized void acknowledge(String opId, JSONObject serverRow) throws Exception {
+        acknowledge(opId, serverRow, null);
+    }
+
+    public synchronized void acknowledge(String opId, JSONObject serverRow, JSONObject schedule) throws Exception {
         change(candidate -> {
             JSONObject operation = findOperation(candidate, opId);
             if (operation == null) return; // Repeated completion notifications cannot acknowledge another request.
@@ -922,7 +1044,20 @@ public final class LocalRepository {
             if (serverRow.optLong("version", -1) < 1) throw new IllegalArgumentException("同步收据版本无效");
             long oldVersion = entry.optJSONObject("server") == null ? 0 : entry.getJSONObject("server").optLong("version");
             if (serverRow.getLong("version") < oldVersion) throw new IllegalArgumentException("同步收据比已确认数据更旧");
+            JSONObject oldSchedule = FutureTodoSchedule.confirmed(candidate, key, entry);
             entry.put("server", JsonUtil.copy(serverRow));
+            if ("unscheduled_todo".equals(serverRow.optString("source"))) {
+                if ("schedule".equals(operation.optString("action"))) {
+                    if (schedule == null || schedule.optLong("version") != serverRow.getLong("version"))
+                        throw new IllegalStateException("排期结果尚未核对，原请求保留");
+                    entry.remove("future_schedule_pending");
+                } else if ("complete".equals(operation.optString("action")) && oldSchedule != null
+                        && serverRow.getLong("version") == oldVersion + 1) {
+                    // The completion PATCH can only update completion and timestamps at this version.
+                    scheduleFromCompletion(candidate, key, oldSchedule, serverRow.getLong("version"));
+                }
+                if (schedule != null) scheduleFromCompletion(candidate, key, schedule, serverRow.getLong("version"));
+            }
             JSONArray operations = candidate.getJSONArray("operations");
             for (int index = 0; index < operations.length(); index++)
                 if (opId.equals(operations.getJSONObject(index).getString("op_id"))) { operations.remove(index); break; }
@@ -945,8 +1080,20 @@ public final class LocalRepository {
         });
     }
 
+    private static void scheduleFromCompletion(JSONObject candidate, String key, JSONObject detail, long version) throws Exception {
+        JSONObject features = candidate.optJSONObject("todo_features_v1");
+        if (features == null) features = new JSONObject();
+        FutureTodoSchedule.save(features, key, JsonUtil.copy(detail).put("version", version).put("scope", candidate.getString("scope_id")));
+        candidate.put("todo_features_v1", features);
+    }
+
     /** Confirm the source tombstone and dated target in the same durable transaction. */
     public synchronized void acknowledgeFutureTransition(String opId, JSONObject sourceRow, JSONObject targetRow) throws Exception {
+        acknowledgeFutureTransition(opId, sourceRow, targetRow, java.util.Collections.emptyList());
+    }
+
+    public synchronized void acknowledgeFutureTransition(String opId, JSONObject sourceRow, JSONObject targetRow,
+                                                           java.util.List<JSONObject> verifiedRows) throws Exception {
         change(candidate -> {
             JSONObject operation = findOperation(candidate, opId);
             if (operation == null) return;
@@ -971,6 +1118,15 @@ public final class LocalRepository {
             target.put("server", JsonUtil.copy(targetRow)).put("dirty", hasPending(candidate, targetKey));
             if (!hasPending(candidate, targetKey)) target.put("local", JsonUtil.copy(targetRow));
             target.remove("transition_source");
+            // The Worker creates the next repeat under a different UUID in the same transaction.
+            // Recovery uses the verified snapshot too, because a replay response may omit that UUID.
+            JSONObject entities = candidate.getJSONObject("entities");
+            for (JSONObject row : verifiedRows) {
+                String key = row.optString("entity_id");
+                if ("unscheduled_todo".equals(row.optString("source")) && !deleted(row) && !entities.has(key))
+                    entities.put(key, new JSONObject().put("server", JsonUtil.copy(row))
+                            .put("local", JsonUtil.copy(row)).put("dirty", false));
+            }
         });
     }
 
@@ -1040,6 +1196,11 @@ public final class LocalRepository {
         conflict.put("local", JsonUtil.copy(desired)).put("retained_operations", operationsFor(candidate, key))
                 .put("resolved", true).put("resolved_at", Instant.now().toString()).put("resolution", "server_with_local_archive");
         removeOperations(candidate, key);
+        JSONObject schedule = entry.optJSONObject("future_schedule_pending");
+        if (schedule != null) {
+            conflict.put("local_schedule", JsonUtil.copy(schedule));
+            entry.remove("future_schedule_pending");
+        }
         JSONObject remote = conflict.optJSONObject("remote");
         JSONObject transition = entry.optJSONObject("pending_transition");
         if (transition != null) {
@@ -1098,6 +1259,9 @@ public final class LocalRepository {
             resolveIn(candidate, opId);
             result[0] = createIn(candidate, source, desired.optString("category", null),
                     desired.isNull("date") ? null : desired.optString("date", null), content);
+            JSONObject schedule = conflict.optJSONObject("local_schedule");
+            if ("unscheduled_todo".equals(source) && schedule != null)
+                queueFutureSchedule(candidate, result[0], schedule.getString("period"), schedule.getString("recurrence"));
             conflict.put("resolution", "new_identity_with_local_archive").put("copy_entity_id", result[0]);
             if ("todo".equals(source) && completed(desired)) {
                 JSONObject entry = candidate.getJSONObject("entities").getJSONObject(result[0]);
@@ -1667,7 +1831,7 @@ public final class LocalRepository {
     }
 
     /** Match ECMAScript String.trim used by the shared server input validators. */
-    private static String webTrim(String value) {
+    static String webTrim(String value) {
         int start = 0, end = value.length();
         while (start < end && webSpace(value.charAt(start))) start++;
         while (end > start && webSpace(value.charAt(end - 1))) end--;

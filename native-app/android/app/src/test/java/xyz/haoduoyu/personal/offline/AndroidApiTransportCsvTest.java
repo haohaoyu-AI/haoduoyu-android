@@ -315,6 +315,71 @@ public final class AndroidApiTransportCsvTest {
         assertEquals(0, publicWrite.cookies.writes);
     }
 
+    @Test public void diaryTitleAllowsOnlyAnExactOwnerPutWithItsPinnedCsrf() throws Exception {
+        Harness h = new Harness();
+        String path = "/api/v1/diary-titles/2026-11-28";
+        JSONObject data = new JSONObject().put("title", "合成").put("version", 3).put("save_id", "synthetic");
+        h.add(200, ADMIN.getBytes(StandardCharsets.UTF_8));
+        assertEquals("owner:synthetic-admin", h.transport.diaryIdentity());
+        expectIo(() -> h.transport.send("POST", path, data));
+        expectIo(() -> h.transport.send("PUT", path + "/other", data));
+        expectIo(() -> h.transport.send("PUT", "/api/v1/note-entries/another", data));
+        h.add(200, "{\"data\":{}}".getBytes(StandardCharsets.UTF_8));
+        h.transport.send("PUT", path, data);
+        FakeHttpsConnection put = h.opened.get(1);
+        assertEquals("synthetic-csrf", put.getRequestProperty("X-CSRF-Token"));
+        assertNull(put.getRequestProperty("X-Public-Business"));
+        assertEquals(AndroidApiTransport.ORIGIN, put.getRequestProperty("Origin"));
+        assertEquals("synthetic-session=first", put.getRequestProperty("Cookie"));
+        assertFalse(put.getInstanceFollowRedirects());
+        h.add(403, "{}".getBytes(StandardCharsets.UTF_8));
+        h.transport.send("GET", path, null);
+        expectIo(() -> h.transport.send("PUT", path, data));
+        assertEquals(3, h.opened.size());
+    }
+
+    @Test public void speechUsesFixedEndpointPinnedIdentityAndOnlyAudio() throws Exception {
+        for (boolean admin : new boolean[]{false, true}) {
+            Harness h = new Harness();
+            h.add(200, (admin ? ADMIN : PUBLIC).getBytes(StandardCharsets.UTF_8));
+            h.add(200, "{\"data\":{\"text\":\" 合成文字 \"}}".getBytes(StandardCharsets.UTF_8));
+            byte[] wav = new byte[48];
+            assertEquals("合成文字", h.transport.transcribeSpeech(wav, () -> false));
+            FakeHttpsConnection post = h.opened.get(1);
+            assertEquals("POST", post.getRequestMethod());
+            assertEquals("/api/v1/speech/transcribe", post.getURL().getPath());
+            assertEquals("audio/wav", post.getRequestProperty("Content-Type"));
+            assertEquals(AndroidApiTransport.ORIGIN, post.getRequestProperty("Origin"));
+            assertEquals(admin ? null : "1", post.getRequestProperty("X-Public-Business"));
+            assertEquals(admin ? "synthetic-csrf" : null, post.getRequestProperty("X-CSRF-Token"));
+            assertFalse(post.getInstanceFollowRedirects());
+            assertArrayEquals(wav, post.written.toByteArray());
+        }
+    }
+
+    @Test public void speechStopsBeforeUploadOnCancelOrUnverifiedIdentity() throws Exception {
+        Harness h = new Harness();
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> true));
+        assertTrue(h.opened.isEmpty());
+        h.add(200, "{\"data\":{}}".getBytes(StandardCharsets.UTF_8));
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> false));
+        assertEquals(1, h.opened.size());
+        h.add(200, PUBLIC.getBytes(StandardCharsets.UTF_8));
+        expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> h.opened.size() > 1));
+        assertEquals(2, h.opened.size());
+    }
+
+    @Test public void speechNeverFollowsRedirectsOrRetriesAfterFailedRecognition() throws Exception {
+        for (int status : new int[]{302, 403, 429, 503}) {
+            Harness h = new Harness();
+            h.add(200, PUBLIC.getBytes(StandardCharsets.UTF_8));
+            h.add(status, new byte[0]).header("Location", "https://example.invalid/");
+            expectIo(() -> h.transport.transcribeSpeech(new byte[48], () -> false));
+            assertEquals(2, h.opened.size());
+            assertTrue(h.opened.get(1).disconnected);
+        }
+    }
+
     private interface CheckedAction { void run() throws Exception; }
     private static void expectIo(CheckedAction action) throws Exception {
         try { action.run(); fail("Expected IOException"); } catch (IOException expected) { }

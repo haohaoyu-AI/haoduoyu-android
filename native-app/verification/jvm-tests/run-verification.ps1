@@ -21,7 +21,14 @@ $nativeTestTemp = $null
 if ($Task -in @('sqliteTest', 'nativeEnvironmentCheck', 'legacyOwnerTest', 'nativeUiTest', 'moduleTest', 'preview3NativeTest', 'nativeRegression', 'test')) {
     # Native Windows SQLite cannot open the long class/method paths under this workspace.
     # Keep the original tests and NATIVE SQLite, using a short, task-owned test-only root.
-    $nativeTestTemp = [IO.Path]::GetFullPath('C:\Users\Thinkpad\AppData\Local\Temp\h4t2')
+    $digest = [Security.Cryptography.SHA256]::Create()
+    try {
+        $workspaceBytes = [Text.Encoding]::UTF8.GetBytes($workspace.ToUpperInvariant())
+        $suffix = [BitConverter]::ToString($digest.ComputeHash($workspaceBytes), 0, 5).Replace('-', '')
+    } finally {
+        $digest.Dispose()
+    }
+    $nativeTestTemp = Join-Path ([IO.Path]::GetTempPath()) "h4-$suffix"
     $ownerMarker = Join-Path $nativeTestTemp '.haoduoyu-verification-owner'
     $ownerText = "haoduoyu-native-jvm-verification`n$workspace"
     if (Test-Path -LiteralPath $nativeTestTemp) {

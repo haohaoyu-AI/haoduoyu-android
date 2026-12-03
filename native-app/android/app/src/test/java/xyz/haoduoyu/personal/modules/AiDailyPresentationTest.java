@@ -13,6 +13,17 @@ import static org.junit.Assert.*;
 public final class AiDailyPresentationTest {
     static JSONObject row(String id,String author,String content,String created)throws Exception{return new JSONObject().put("id",id).put("author",author).put("content",content).put("created_at",created).put("content_hash","opaque-server-hash").put("unknown_field","保留");}
     static ModuleData collection(JSONObject...rows)throws Exception{JSONArray items=new JSONArray();for(JSONObject row:rows)items.put(row);return ModuleData.complete(new JSONObject().put("items",items).put("loaded_pages",1).put("next_offset",JSONObject.NULL));}
+    @Test public void newestOnePageIsDateIndependentAndSeparateFromOrdinaryDailyReports() throws Exception {
+        ModuleData reports=collection(row("new","一页纸·合成作者","新摘要","2026-11-30T01:00:00Z"),
+                row("old","一页纸","旧摘要","2026-11-27T01:00:00Z"),
+                row("daily","一页纸项目","日常汇报","2026-11-30T02:00:00Z"));
+        assertEquals("new", AiDailyPresentation.newestOnePager(reports).id);
+        assertEquals("daily", AiDailyPresentation.groups(reports,"2026-12-01").get("其他作者").get(0).id);
+        assertEquals(1, AiDailyPresentation.groups(reports,"2026-12-01").get("其他作者").size());
+        assertNull(AiDailyPresentation.newestOnePager(collection()));
+        for (String name : new String[]{"一页纸", "一页纸（合成）", "一页纸｜合成", "一页纸-合成"})
+            assertTrue(AiDailyPresentation.isOnePager(name));
+    }
     @Test public void exactLiveAliasesUseGrokGeminiGptOrderAndPreserveOtherAuthors(){
         for(String name:new String[]{"Grok bot"," grok bot-小小鱼 "})assertEquals("Grok bot",AiDailyPresentation.group(name));
         assertEquals("Gemini",AiDailyPresentation.group("GEMINI"));

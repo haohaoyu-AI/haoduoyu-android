@@ -35,29 +35,74 @@ public final class ReviewMetrics {
             "ctr", "avg_read_seconds", "completion_rate"};
     private ReviewMetrics() {}
 
-    /** Exact visible browser overview; range is 24h, this or last, and now is an explicit instant. */
+    /** Counts publication cohorts by Shanghai date and drafts by their recorded save time. */
     public static JSONObject overview(JSONObject data, String account, String range, String nowIso)
+            throws JSONException {
+        return overview(enrichArticles(data, account), range, nowIso, false);
+    }
+
+    static JSONObject overview(JSONArray enriched, String range, String nowIso, boolean compare)
             throws JSONException {
         Long now = instant(nowIso);
         if (now == null) throw new IllegalArgumentException("now must be an explicit ISO timestamp");
         if (range == null) range = "24h";
-        if (!"24h".equals(range) && !"this".equals(range) && !"last".equals(range))
-            throw new IllegalArgumentException("range must be 24h, this or last");
-        String today = day(nowIso);
-        LocalDate monday = LocalDate.parse(today).minusDays(LocalDate.parse(today).getDayOfWeek().getValue() - 1);
-        String start = ("last".equals(range) ? monday.minusDays(7) : monday).toString();
-        String end = "last".equals(range) ? monday.minusDays(1).toString() : today;
+        LocalDate today = LocalDate.parse(day(nowIso));
+        LocalDate monday = today.minusDays(today.getDayOfWeek().getValue() - 1);
+        String start, end = today.toString();
+        switch (range) {
+            case "24h": case "this": start = monday.toString(); break;
+            case "last": start = monday.minusDays(7).toString(); end = monday.minusDays(1).toString(); break;
+            case "30d": start = today.minusDays(29).toString(); break;
+            default: throw new IllegalArgumentException("Unknown review time range");
+        }
         List<JSONObject> rows = new ArrayList<>();
-        for (JSONObject row : objects(enrichArticles(data, account))) {
-            String publishedDay = day(string(row.opt("published_at")));
-            Long published = instant(string(row.opt("published_at")));
+        int pendingCount = 0, unmatchedCount = 0;
+        List<JSONObject> previous = new ArrayList<>();
+        LocalDate from = LocalDate.parse(start);
+        String priorStart = from.minusDays("30d".equals(range) ? 30 : 7).toString();
+        for (JSONObject row : objects(enriched)) {
+            if ("unmatched".equals(row.optString("publish_status"))) {
+                unmatchedCount++;
+                continue;
+            }
+            boolean pending = "pending".equals(row.optString("publish_status"));
+            String when = string(row.opt("published_at"));
+            if (pending) {
+                when = string(row.opt("draft_saved_at"));
+                if (when.isEmpty()) when = string(row.opt("created_at"));
+            }
+            String publishedDay = day(when);
+            if (compare && !pending && publishedDay.compareTo(priorStart) >= 0 && publishedDay.compareTo(start) < 0)
+                previous.add(row);
+            Long published = instant(when);
             boolean include = "24h".equals(range)
                     ? published != null && published >= now - 86400000L && published <= now
                     : !publishedDay.isEmpty() && publishedDay.compareTo(start) >= 0
                         && publishedDay.compareTo(end) <= 0
                         && ("last".equals(range) || published == null || published <= now);
-            if (include) rows.add(row);
+            if (include) {
+                if (pending) pendingCount++;
+                else rows.add(row);
+            }
         }
+        JSONObject current = summarize(rows).put("pendingCount", pendingCount).put("unmatchedCount", unmatchedCount);
+        if (compare) current.put("previous", summarize(previous)).put("start", start).put("end", end)
+                .put("comparisonLabel", "30d".equals(range) ? "较前30天" : "last".equals(range) ? "较上上周" : "较上周");
+        return current;
+    }
+
+    static String change(Object current, Object previous) {
+        Double value = finiteNumber(current), before = finiteNumber(previous);
+        if (value == null || before == null) return "—";
+        if (value.doubleValue() == before.doubleValue()) return "持平";
+        if (before == 0) return "—";
+        double pct = (value - before) / Math.abs(before) * 100;
+        if (!Double.isFinite(pct)) return "—";
+        long rounded = Math.round(pct);
+        return rounded == 0 ? "持平" : (rounded > 0 ? "+" : "") + rounded + "%";
+    }
+
+    private static JSONObject summarize(List<JSONObject> rows) throws JSONException {
         int hits = 0, middle = 0, flops = 0, observed = 0;
         for (JSONObject row : rows) {
             if ("爆".equals(row.optString("verdict"))) hits++;
@@ -101,7 +146,8 @@ public final class ReviewMetrics {
             if (!cohorts.containsKey(key)) {
                 List<JSONObject> members = new ArrayList<>();
                 for (JSONObject other : rows)
-                    if (key.equals(string(other.opt("account"))) && finiteNumber(other.opt("reads_24h")) != null)
+                    if (key.equals(string(other.opt("account"))) && finiteNumber(other.opt("reads_24h")) != null
+                            && !"pending".equals(other.optString("publish_status")) && !"unmatched".equals(other.optString("publish_status")))
                         members.add(other);
                 Collections.sort(members, RECENT);
                 cohorts.put(key, new ArrayList<>(members.subList(0, Math.min(30, members.size()))));
@@ -239,7 +285,7 @@ public final class ReviewMetrics {
         } catch (NumberFormatException error) { return null; }
     }
 
-    private static Long instant(String value) {
+    static Long instant(String value) {
         if (value == null) return null;
         Matcher match = INSTANT.matcher(value);
         if (!match.matches()) return null;
@@ -317,7 +363,7 @@ public final class ReviewMetrics {
         // JS toFixed operates on the actual binary value: (2.55).toFixed(1) is "2.5".
         return new java.math.BigDecimal(number).setScale(digits, java.math.RoundingMode.HALF_UP).toPlainString();
     }
-    private static Double median(List<Double> values) {
+    static Double median(List<Double> values) {
         if (values.isEmpty()) return null;
         List<Double> sorted = new ArrayList<>(values); Collections.sort(sorted);
         int middle = sorted.size() / 2;

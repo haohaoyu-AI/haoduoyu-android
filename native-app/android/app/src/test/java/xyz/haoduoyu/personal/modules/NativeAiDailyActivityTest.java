@@ -120,6 +120,28 @@ public final class NativeAiDailyActivityTest {
         invoke(activity,"moveMonth",new Class<?>[]{int.class},-1);select(activity,"2024-02-29");ready(activity);assertTrue(text(root()).contains("本机暂无汇报"));
         assertEquals(0,identityOpens);assertTrue(paths.isEmpty());assertFalse(hasType(root(),WebView.class));assertFalse(new ReminderNotifications(activity).state().requested);assertNoChannel(activity);
     }
+    @Test public void onePageReadsLatestLocalCopyWithoutCalendarOrNetwork() throws Exception {
+        ModuleData sample = AiDailyPresentationTest.collection(
+                AiDailyPresentationTest.row("old", "一页纸", "较早合成摘要", "2026-11-27T08:00:00Z"),
+                AiDailyPresentationTest.row("new", "一页纸·测试", "最新合成摘要", "2026-11-30T08:00:00Z"));
+        new LocalAiReportsStore(RuntimeEnvironment.getApplication()).importComplete(sample, 100,
+                LocalRemindersStore.Origin.VERIFIED_ONLINE, "synthetic-scope");
+        NativeAiDailyActivity activity = launch(null);
+        ready(activity);
+        button(root(), "一页纸").performClick();
+        assertTrue(text(root()).contains("最新合成摘要"));
+        assertFalse(text(root()).contains("较早合成摘要"));
+        assertEquals(View.GONE, field(activity,"calendar",View.class).getVisibility());
+        Bundle saved = new Bundle();
+        controller.saveInstanceState(saved);
+        close();
+        activity = launch(saved);
+        ready(activity);
+        assertTrue(text(root()).contains("最新合成摘要"));
+        assertEquals(0, identityOpens);
+        assertTrue(paths.isEmpty());
+    }
+
     @Test public void todayUsesTodaysReminderAndYesterdaysReportsInExactAuthorGroups()throws Exception{
         NativeAiDailyActivity activity=withLocal();String today=AIReportsReader.today();
         assertTrue(text(root()).contains("本机提醒 · "+today));assertFalse(text(root()).contains("今日工作不能混入"));button(root(),"AI汇报").performClick();
