@@ -232,17 +232,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Start the website's Worker on synthetic records
+      - name: Build the isolated website for cold starts
         working-directory: web
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
           npm ci --no-audit --no-fund
           node scripts/build.mjs
-          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
-            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
-            > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
-          curl -sf http://127.0.0.1:8797/__fixture
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

@@ -605,20 +605,7 @@ def fit_viewport():
     fail("viewport fitting did not reach 360x800")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--apk", required=True)
-    parser.add_argument("--baseline", help="independent PWA baseline 1x directory (docs/pwa-baseline/209/1x)")
-    args = parser.parse_args()
-    report["apk_sha256"] = hashlib.sha256(Path(args.apk).read_bytes()).hexdigest()
-    OUT.mkdir(parents=True, exist_ok=True)
-    report["fixture"] = json.loads(subprocess.run(["curl", "-sf", HOST + "/__fixture"], capture_output=True,
-                                                  text=True, timeout=30).stdout or "{}")
-    report["device"] = {"model": sh("getprop ro.product.model").strip(), "sdk": sh("getprop ro.build.version.sdk").strip(),
-                        "density": sh("wm density").strip(), "size": sh("wm size").strip(),
-                        "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
-    save_report()
-
+def prepare_phone():
     # WebView uses Chromium's process locale for native date widgets. Configure the test
     # phone itself, including the zygote inherited by the WebView renderer.
     adb("root")
@@ -635,6 +622,23 @@ def main():
     sh("input keyevent KEYCODE_WAKEUP")
     sh("wm dismiss-keyguard")
     sh("cmd alarm set-timezone Asia/Shanghai")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", required=True)
+    parser.add_argument("--baseline", help="independent PWA baseline 1x directory (docs/pwa-baseline/209/1x)")
+    args = parser.parse_args()
+    report["apk_sha256"] = hashlib.sha256(Path(args.apk).read_bytes()).hexdigest()
+    OUT.mkdir(parents=True, exist_ok=True)
+    report["fixture"] = json.loads(subprocess.run(["curl", "-sf", HOST + "/__fixture"], capture_output=True,
+                                                  text=True, timeout=30).stdout or "{}")
+    report["device"] = {"model": sh("getprop ro.product.model").strip(), "sdk": sh("getprop ro.build.version.sdk").strip(),
+                        "density": sh("wm density").strip(), "size": sh("wm size").strip(),
+                        "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
+    save_report()
+
+    prepare_phone()
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()

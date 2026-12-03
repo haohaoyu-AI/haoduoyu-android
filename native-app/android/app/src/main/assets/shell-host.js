@@ -31,6 +31,29 @@
       sheet.insertRule("html[data-apk-touch] .todo-page-tabs .todo-page-tab[aria-current=page]:hover{color:var(--site-accent)!important}");
       sheet.insertRule("@media (max-width:767px){#todo-future .daily-todo-main>.todo-future-due{margin-left:4px}}");
     }
+    // Return to the website's full-height editor placement after the keyboard closes.
+    // A manual scroll or a new gesture supersedes the original opening position.
+    let placement;
+    document.addEventListener("pointerdown", event => {
+      placement = event.target.closest("[data-notes-action=new]")
+        ? {height:innerHeight, top:scrollY, shrank:false} : null;
+    }, true);
+    document.addEventListener("touchmove", () => { placement = null; }, {passive:true});
+    window.addEventListener("resize", () => {
+      const p = placement;
+      if (!p) return;
+      if (innerHeight < p.height - 80) p.shrank = true;
+      if (!p.shrank || innerHeight < p.height - 1) return;
+      placement = null;
+      requestAnimationFrame(() => {
+        const card = document.querySelector("#notes-composer");
+        if (!card?.contains(document.activeElement)) return;
+        const rect = card.getBoundingClientRect();
+        const bottom = innerHeight - (parseFloat(getComputedStyle(root).scrollPaddingBottom) || 0);
+        if (rect.height < bottom) scrollTo(0, Math.max(0, Math.min(p.top, rect.top + scrollY), rect.bottom + scrollY - bottom));
+      });
+    });
+
     colors();
     new MutationObserver(colors).observe(root, {attributes:true, attributeFilter:["data-skin"]});
 
