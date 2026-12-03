@@ -177,7 +177,7 @@ def wait_for_labels(labels, seconds=25):
     return False
 
 
-def launch(scenario, extra=None, fallback=False, first_frame=False):
+def launch(scenario, extra=None, fallback=False, first_frame=False, observe_today=False):
     adb("logcat", "-c", check=False)
     command = f"am start-activity -W -n {ACT} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
@@ -187,20 +187,28 @@ def launch(scenario, extra=None, fallback=False, first_frame=False):
         (OUT / (scenario + "-first.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
     total = re.search(r"TotalTime:\s*(\d+)", started)
     ready = None
+    observed = False
     deadline = time.time() + 40
     while time.time() < deadline:
         lines = adb("logcat", "-d", "-s", "HaoduoyuPwa:I", check=False)
         ready = re.search(r"page ready (\d+)ms viewport (.+)", lines)
         if ready:
             break
+        # Older base builds report Fully drawn only for a subset of workspace states.
+        # For the baseline also accept the actual rendered controls, checking data separately.
+        if observe_today and wait_for_labels(["今天想完成什么？", "添加", "每日待办"], 2):
+            observed = True
+            break
         time.sleep(0.5)
     entry = {"scenario": scenario, "total_time_ms": int(total.group(1)) if total else None,
              "page_ready_ms": int(ready.group(1)) if ready else None,
              "viewport": ready.group(2).strip() if ready else None}
+    if observe_today:
+        entry["observed_today_controls"] = observed or bool(ready)
     report["launches"].append(entry)
     save_report()
     log(f"launch {scenario}: {entry}")
-    if not ready or ("fallback" if fallback else " today ") not in ready.group(2):
+    if not observed and (not ready or ("fallback" if fallback else " today ") not in ready.group(2)):
         (OUT / (scenario + "-failed-launch.txt")).write_text(started + "\n" + adb("logcat","-d","-t","1000"))
         ui_nodes(save_as="last-failed-launch")
         fail(f"{scenario}: the page never reported ready")

@@ -22,9 +22,19 @@ def capture(label, online, fallback=False, expected=()):
     # adb tunnel configuration. The live candidate must also lose the website socket.
     if not online and label.startswith("base-"):
         phone.adb("reverse", "tcp:8797", "tcp:8797")
-    result = phone.launch(label, phone.HOST, fallback=fallback, first_frame=True)
+    result = phone.launch(label, phone.HOST, fallback=fallback, first_frame=True, observe_today=label.startswith("base-"))
     if phone.report["failures"]:
         raise RuntimeError(phone.report["failures"])
+    if label.endswith("-first-online"):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with urlopen(phone.HOST + "/__calls", timeout=3) as response:
+                calls = json.load(response)
+            if any(c["method"] == "GET" and c["path"].startswith("/api/v1/todos?") and c["status"] == 200 for c in calls):
+                break
+            time.sleep(0.3)
+        else:
+            raise RuntimeError(f"{label}: website did not read today's empty list: {calls}")
     if expected:
         wait_for_records(expected)
     events = phone.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
@@ -76,6 +86,9 @@ def empty_workspace(label):
                 raise RuntimeError("fixture did not start")
             yield
         finally:
+            if worker.poll() is None:
+                with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+                    (OUT / (label + "-requests.json")).write_bytes(response.read())
             worker.terminate()
             worker.wait(timeout=15)
 
