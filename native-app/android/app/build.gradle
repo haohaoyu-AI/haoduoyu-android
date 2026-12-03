@@ -46,8 +46,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("cloudPreview")) { variant ->
         variant.outputs.each { output ->
-            output.versionName.set("5.0.0-preview")
-            output.versionCode.set(50000)
+            output.versionName.set("5.0.1-preview")
+            output.versionCode.set(50001)
         }
     }
 }

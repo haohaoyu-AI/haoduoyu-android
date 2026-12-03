@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The native app's own launcher tile; the website PWA keeps its warm gradient icon. -->
+    <color name="launcher_background">#F7EFE7</color>
+</resources>

@@ -307,6 +307,22 @@ public final class NativeWorkbenchActivityTest {
         drain(runtime);assertEquals("Synthetic unsubmitted text survives settings",runtime.repository.draft(slot));assertEquals(0,runtime.repository.snapshot().getJSONArray("operations").length());assertTrue(attemptedMethods.isEmpty());assertEquals(0,webViews(workbenchRoot(activity)));
     }
 
+    @Test public void freshInstallExplainsTheLocalStartAndReadsTheWebsiteOnlyWhenAsked() throws Exception {
+        NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);
+        Button read=field(activity,"firstRunRead",Button.class);TextView empty=field(activity,"empty",TextView.class);
+        await("Fresh install state not shown",()->read.getVisibility()==View.VISIBLE&&empty.getVisibility()==View.VISIBLE);
+        assertTrue(empty.getText().toString().startsWith("这台手机还没有好多鱼记录"));assertTrue(empty.getText().toString().contains("允许同步后"));
+        assertTrue(attemptedMethods.isEmpty());assertTrue(escapedNetwork.isEmpty());assertEquals(0,webViews(workbenchRoot(activity)));
+        read.performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(dialog.isShowing());assertTrue(viewText(dialog.getWindow().getDecorView()).contains("不会上传本机内容"));
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("Opening the explanation must not read the website",attemptedMethods.isEmpty());
+        assertFalse(runtime.repository.workspace().optBoolean("upload_consented"));
+        runtime.repository.create("todo",null,beijingToday(),new JSONObject().put("text","整理今天的采访提纲"));runtime.changed();
+        await("Fresh install state must leave once a local record exists",()->read.getVisibility()==View.GONE);
+        assertFalse(empty.getText().toString().contains("这台手机还没有好多鱼记录"));
+    }
+
     @Test public void groupedWebsiteReadEntryOpensRealReviewWithoutReadingOrGrantingUpload() throws Exception {
         NativeWorkbenchActivity activity=launch(null);OfflineRuntime runtime=ready(activity);EditText input=field(activity,"composer",EditText.class);input.setText("Synthetic draft before website connection review");
         button(activity,"设置").performClick();assertTrue(clickSettingsAction(activity,NativeSettingsSheet.READ_WEBSITE));AlertDialog read=ShadowAlertDialog.getLatestAlertDialog();
