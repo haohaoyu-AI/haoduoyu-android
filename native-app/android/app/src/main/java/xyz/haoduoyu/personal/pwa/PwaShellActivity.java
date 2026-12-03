@@ -35,23 +35,17 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceError;
+import org.json.JSONObject;
+import org.json.JSONException;
 
-/**
- * Launcher entry: the phone website's own interface, loaded from the APK.
- *
- * <p>The page, navigation, layout and wording are the PWA's, unchanged. The APK keeps its own icon,
- * window, WebView profile and local records (the website front end's IndexedDB store and outbox);
- * records sync with the website once the owner signs in inside the app. Starting never waits for
- * the network and never opens a browser.
- */
+/** Independent launcher for the live website and its service worker. */
 public final class PwaShellActivity extends Activity {
     static final String TAG = "HaoduoyuPwa";
     /** Launcher shortcut: the site's sign-in page, which the PWA reaches only by its address. */
@@ -61,10 +55,21 @@ public final class PwaShellActivity extends Activity {
     private String readyProbe;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Map<String, byte[]> adapted = new ConcurrentHashMap<>();
+    private FirstOfflinePage fallback;
+    private FirstOfflinePage.DraftStore drafts;
+    private String keyboardScript, hostScript;
+    private WebMessagePort hostPort;
+    private int generation;
+    private boolean imeVisible;
+    private WebView web;
+    private final Runnable retry = () -> {
+        if (fallback.showing() && online() && web != null) {
+            fallback.connecting();
+            web.loadUrl(pageUrl("todos"));
+        }
+    };
     private FrameLayout root;
     private View navStrip;
-    private WebView web;
     private SyntheticBackend synthetic;
     private PermissionRequest pendingAudio;
     private ValueCallback<Uri[]> fileCallback;
@@ -80,11 +85,15 @@ public final class PwaShellActivity extends Activity {
         synthetic = SyntheticBackend.from(this, getIntent());
         if (synthetic != null) Log.i(TAG, "synthetic backend " + synthetic.base());
         try {
-            readyProbe = new String(read("pwa-ready.js"), StandardCharsets.UTF_8);
+            readyProbe = new String(read("shell-ready.js"), StandardCharsets.UTF_8);
+            keyboardScript = new String(read("shell-keyboard.js"), StandardCharsets.UTF_8);
+            hostScript = new String(read("shell-host.js"), StandardCharsets.UTF_8);
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
         buildLayout();
+        drafts = new FirstOfflinePage.DraftStore(this);
+        fallback = new FirstOfflinePage(this, drafts, FirstOfflinePage.Palette.fallback(), retry::run);
         createWebView();
         registerNetwork();
         Bundle state = savedState == null ? null : savedState.getBundle("web");
@@ -107,9 +116,9 @@ public final class PwaShellActivity extends Activity {
 
     private void buildLayout() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(LocalShell.PAGE_COLOR);
+        root.setBackgroundColor(LiveSite.PAGE_COLOR);
         navStrip = new View(this);
-        navStrip.setBackgroundColor(LocalShell.NAV_COLOR);
+        navStrip.setBackgroundColor(LiveSite.NAV_COLOR);
         root.addView(navStrip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM));
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -122,12 +131,28 @@ public final class PwaShellActivity extends Activity {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                setKeyboard(insets.isVisible(WindowInsets.Type.ime()));
                 placeWeb(system.left, system.top, system.right, Math.max(system.bottom, ime.bottom), system.bottom);
                 return WindowInsets.CONSUMED;
             });
         } else {
             root.setFitsSystemWindows(true);
+            root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                android.graphics.Rect visible = new android.graphics.Rect();
+                root.getWindowVisibleDisplayFrame(visible);
+                setKeyboard(root.getRootView().getHeight() - visible.bottom > 120 * getResources().getDisplayMetrics().density);
+            });
         }
+    }
+
+    private void setKeyboard(boolean open) {
+        if (open == imeVisible) return;
+        imeVisible = open;
+        if (trustedPage()) web.evaluateJavascript(keyboardScript + "(" + open + ")", null);
+    }
+
+    private boolean trustedPage() {
+        return web != null && web.getUrl() != null && shellOrigin(Uri.parse(web.getUrl()));
     }
 
     private void placeWeb(int left, int top, int right, int bottom, int navigation) {
@@ -136,6 +161,7 @@ public final class PwaShellActivity extends Activity {
             params.setMargins(left, top, right, bottom);
             web.setLayoutParams(params);
         }
+        if (fallback != null) fallback.view().setPadding(left, top, right, bottom);
         FrameLayout.LayoutParams strip = (FrameLayout.LayoutParams) navStrip.getLayoutParams();
         strip.height = navigation;
         navStrip.setLayoutParams(strip);
@@ -144,7 +170,7 @@ public final class PwaShellActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     private void createWebView() {
         web = new WebView(this);
-        web.setBackgroundColor(LocalShell.PAGE_COLOR);
+        web.setBackgroundColor(LiveSite.PAGE_COLOR);
         root.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true); // The site is an ES module application.
@@ -176,57 +202,20 @@ public final class PwaShellActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) root.requestApplyInsets();
     }
 
-    private boolean loopbackTest() { return synthetic != null && synthetic.usesLoopback(); }
+    private boolean loopbackTest() { return synthetic != null; }
 
     private String pageUrl(String page) {
-        return (loopbackTest() ? SyntheticBackend.LOOPBACK : LocalShell.ORIGIN) + "/?page=" + page;
+        return (loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN) + "/?page=" + page;
     }
 
     private boolean shellOrigin(Uri url) {
         if (loopbackTest())
             return "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost()) && url.getPort() == 8797;
-        return LocalShell.isFirstParty(url.getScheme(), url.getHost(), url.getPort());
+        return LiveSite.isFirstParty(url.getScheme(), url.getHost(), url.getPort());
     }
 
     WebResourceResponse respond(WebResourceRequest request) {
-        Uri url = request.getUrl();
-        String scheme = url.getScheme();
-        if (!shellOrigin(url)) {
-            if (synthetic == null || "data".equals(scheme) || "blob".equals(scheme)) return null;
-            return SyntheticBackend.blocked();
-        }
-        String path = url.getPath(), method = request.getMethod();
-        String file = LocalShell.assetFor(path);
-        if (file != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) return asset(file);
-        if (LocalShell.isServiceWorker(path)) return status(404, "Not Found");
-        if (loopbackTest() && LocalShell.isApi(path)) return online() ? null : SyntheticBackend.unreachable();
-        if (LocalShell.isApi(path)) return synthetic == null ? null : synthetic.proxy(request, path, url.getEncodedQuery(), online());
-        return synthetic == null ? null : status(404, "Not Found");
-    }
-
-    private WebResourceResponse asset(String file) {
-        try {
-            InputStream body;
-            if (LocalShell.adapted(file) || "app.js".equals(file)) {
-                byte[] bytes = adapted.get(file);
-                if (bytes == null) {
-                    byte[] original = read(LocalShell.ASSET_DIR + file);
-                    bytes = "app.js".equals(file) ? LocalShell.hostModule(read("pwa-host.js"), original)
-                            : LocalShell.adapt(file, original);
-                    adapted.put(file, bytes);
-                }
-                body = new ByteArrayInputStream(bytes);
-            } else {
-                body = getAssets().open(LocalShell.ASSET_DIR + file);
-            }
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-cache");
-            headers.put("X-Content-Type-Options", "nosniff");
-            return new WebResourceResponse(LocalShell.mimeFor(file), LocalShell.charsetFor(file), 200, "OK", headers, body);
-        } catch (IOException missing) {
-            Log.e(TAG, "packaged file unavailable: " + file, missing);
-            return status(500, "Packaged file unavailable");
-        }
+        return synthetic != null && !synthetic.owns(request.getUrl()) ? SyntheticBackend.blocked() : null;
     }
 
     private byte[] read(String name) throws IOException {
@@ -238,13 +227,6 @@ public final class PwaShellActivity extends Activity {
         }
     }
 
-    private static WebResourceResponse status(int code, String reason) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Cache-Control", "no-store");
-        return new WebResourceResponse("text/plain", "utf-8", code, reason, headers,
-                new ByteArrayInputStream(reason.getBytes(StandardCharsets.UTF_8)));
-    }
-
     private void openExternal(Uri url) {
         String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(java.util.Locale.ROOT);
         if (!scheme.equals("https") && !scheme.equals("http") && !scheme.equals("mailto") && !scheme.equals("tel")) return;
@@ -254,18 +236,66 @@ public final class PwaShellActivity extends Activity {
         catch (ActivityNotFoundException | SecurityException none) { Toast.makeText(this, "没有可打开此链接的应用。", Toast.LENGTH_LONG).show(); }
     }
 
-    private void probeReady(int attempt) {
-        if (reportedDrawn || web == null || isDestroyed()) return;
+    private void probeReady(int attempt, int load) {
+        if (generation != load || !trustedPage() || isDestroyed()) return;
         web.evaluateJavascript(readyProbe, value -> {
+            if (load != generation || !trustedPage()) return;
             String text = value == null ? "" : value.replace("\"", "");
             if (!text.isEmpty() && !"null".equals(text)) {
+                handler.removeCallbacks(retry);
+                fallback.hide();
+                connectPage();
                 markDrawn(text);
             } else if (attempt < 150) {
-                handler.postDelayed(() -> probeReady(attempt + 1), 100);
+                handler.postDelayed(() -> probeReady(attempt + 1, load), 100);
             } else {
                 Log.i(TAG, "today not ready");
             }
         });
+    }
+
+    private void connectPage() {
+        if (hostPort != null) return;
+        WebMessagePort[] ports = web.createWebMessageChannel();
+        hostPort = ports[0];
+        hostPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort port, WebMessage message) {
+                if (port != hostPort || !trustedPage()) return;
+                try {
+                    JSONObject data = new JSONObject(message.getData());
+                    if (data.has("draft") && drafts.pending()) drafts.save(data.getString("draft"));
+                    if (data.has("status")) {
+                        Integer status = LiveSite.parseColor(data.optString("status"));
+                        Integer nav = LiveSite.parseColor(data.optString("nav"));
+                        if (status == null || nav == null) return;
+                        getWindow().setStatusBarColor(status);
+                        getWindow().setNavigationBarColor(nav);
+                        navStrip.setBackgroundColor(nav);
+                        View decor = getWindow().getDecorView();
+                        int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        int flags = (LiveSite.isLight(status) ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0)
+                                | (LiveSite.isLight(nav) ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                        decor.setSystemUiVisibility((decor.getSystemUiVisibility() & ~mask) | flags);
+                        root.setBackgroundColor(status);
+                    }
+                } catch (JSONException ignored) { }
+            }
+        });
+        int load = generation;
+        web.evaluateJavascript(hostScript, ignored -> {
+            if (generation != load || !trustedPage()) return;
+            web.postWebMessage(new WebMessage(drafts.text(), new WebMessagePort[]{ports[1]}),
+                    Uri.parse(loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN));
+        });
+        web.evaluateJavascript(keyboardScript + "(" + imeVisible + ")", null);
+    }
+
+    private void showFallback() {
+        generation++;
+        fallback.show(root, online());
+        handler.removeCallbacks(retry);
+        if (online()) handler.postDelayed(retry, 5000);
+        markDrawn("fallback");
     }
 
     private void markDrawn(String detail) {
@@ -286,6 +316,11 @@ public final class PwaShellActivity extends Activity {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
                 handler.post(() -> {
+                    if (web != null && fallback.showing()) {
+                        handler.removeCallbacks(retry);
+                        retry.run();
+                        return;
+                    }
                     if (!networkLost || web == null || isDestroyed()) return;
                     networkLost = false;
                     // The page's own listener: sync now that the network is back.
@@ -360,8 +395,22 @@ public final class PwaShellActivity extends Activity {
             return true;
         }
 
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            generation++;
+            if (hostPort != null) { hostPort.close(); hostPort = null; }
+        }
+
+        @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (view == web && request.isForMainFrame() && shellOrigin(request.getUrl())) showFallback();
+        }
+
+        @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+            if (view == web && request.isForMainFrame() && shellOrigin(request.getUrl()) && response.getStatusCode() >= 500)
+                showFallback();
+        }
+
         @Override public void onPageFinished(WebView view, String url) {
-            if (!reportedDrawn) probeReady(0);
+            if (trustedPage()) probeReady(0, generation);
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -382,7 +431,7 @@ public final class PwaShellActivity extends Activity {
             Uri origin = request.getOrigin();
             String[] resources = request.getResources();
             boolean audioOnly = resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
-            if (!audioOnly || origin == null || !LocalShell.isFirstParty(origin.getScheme(), origin.getHost(), origin.getPort())) {
+            if (!audioOnly || origin == null || !LiveSite.isFirstParty(origin.getScheme(), origin.getHost(), origin.getPort())) {
                 request.deny();
                 return;
             }

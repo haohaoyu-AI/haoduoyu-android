@@ -2,11 +2,11 @@
 // (haoduoyu-web at the production commit) on an ephemeral Miniflare D1 with synthetic records,
 // in the site's public-workspace mode like production. Records come from .github/pwa-parity/dataset.json,
 // the dataset the independent PWA baseline (branch claude/pwa-visual-baseline, 90c63fa) also uses,
-// written at the same Beijing clock times. Static files come from the APK's packaged copy
+// written at the same Beijing clock times. Static files come from the website checkout
 // (byte-identical to production, checked by CI), so the browser and the APK show the same front end
 // and the same data. Nothing here contacts the production website.
 //
-// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <packaged pwa dir> <dataset.json> [port]
+// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <web public dir> <dataset.json> [port]
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -34,7 +34,7 @@ const dataset = JSON.parse(await readFile(datasetPath, 'utf8'));
 const types = {html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
   svg: 'image/svg+xml', webmanifest: 'application/manifest+json', png: 'image/png'};
 const files = new Set(['index.html', 'app.js', 'tokens.css', 'style.css', 'memos.css', 'glass.css', 'workbench.css', 'mobile.css',
-  'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
+  'sw.js', 'skin-init.js', 'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
 const app = await fixture(null, {persist: false, origin});
 const session = await app.login();
 const owner = (await app.request('/api/v1/auth/me', {session})).data.id;

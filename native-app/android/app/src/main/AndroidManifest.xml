@@ -24,7 +24,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize"
             android:enableOnBackInvokedCallback="true" />
-        <!-- Launcher entry: the phone website's interface, served from the APK (assets/pwa). -->
+        <!-- Launcher entry: the phone website's interface, loaded from the website with its service worker. -->
         <activity android:name=".pwa.PwaShellActivity" android:exported="true"
             android:theme="@style/PwaShellTheme" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"

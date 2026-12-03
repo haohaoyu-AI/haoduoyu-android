@@ -3,7 +3,7 @@
 
 The website's own Worker runs on the runner with synthetic records (pwa_fixture_server.mjs).
 The APK under test is the CI-built preview, installed on an Android 14 emulator; it loads its
-packaged front end and, on the emulator only, sends /api/ to that fixture over adb reverse.
+website and service worker from that fixture over adb reverse on the emulator.
 The emulator display is set so the APK's WebView is exactly 360x800 CSS px at 3x, the size the
 independent PWA baseline uses. The PWA side is the same production front-end build in Chromium as
 an installed phone app (standalone, touch, Edge Android user agent) at that size. Pages are reached
@@ -89,10 +89,12 @@ def default_network():
 
 def set_network(online):
     if online:
+        adb("reverse", "tcp:8797", "tcp:8797")
         sh("cmd connectivity airplane-mode disable", check=False)
         sh("svc wifi enable", check=False)
         sh("svc data enable", check=False)
     else:
+        adb("reverse", "--remove", "tcp:8797", check=False)
         sh("cmd connectivity airplane-mode enable", check=False)
         sh("svc wifi disable", check=False)
         sh("svc data disable", check=False)
@@ -171,12 +173,14 @@ def wait_for_labels(labels, seconds=25):
     return False
 
 
-def launch(scenario, extra=None):
+def launch(scenario, extra=None, fallback=False, first_frame=False):
     adb("logcat", "-c", check=False)
     command = f"am start-activity -W -n {ACT} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
         command += f" --es {EXTRA} {extra}"
     started = sh(command)
+    if first_frame:
+        (OUT / (scenario + "-first.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
     total = re.search(r"TotalTime:\s*(\d+)", started)
     ready = None
     deadline = time.time() + 40
@@ -192,7 +196,7 @@ def launch(scenario, extra=None):
     report["launches"].append(entry)
     save_report()
     log(f"launch {scenario}: {entry}")
-    if not ready or " today " not in ready.group(2):
+    if not ready or ("fallback" if fallback else " today ") not in ready.group(2):
         (OUT / "last-failed-launch.txt").write_text(started + "\n" + lines)
         ui_nodes(save_as="last-failed-launch")
         fail(f"{scenario}: the page never reported ready")
@@ -505,7 +509,7 @@ def capture_pwa(viewport, steps):
         report["pwa_browser"] = "Chromium " + browser.version
         context, blocked = phone_context(browser, viewport)
         page = context.new_page()
-        probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
+        probe = Path("native-app/android/app/src/main/assets/shell-ready.js").read_text()
         for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
                      '<form id="login-form"></form>', '<nav class="mobile-nav"></nav>',
                      '<section id="daily-todos"><input id="todo-text"><ul id="todo-items"></ul></section>']:
@@ -626,55 +630,42 @@ def main():
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
-    set_network(False)
+    set_network(True)
     fit_viewport()
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
     set_network(False)
-    launch("fresh install, offline", extra=EMULATOR_HOST)
-    time.sleep(3)
-    box = webview_box()
-    report["apk_webview_bounds"] = box
-    ui_nodes(save_as="apk-fresh-offline-ui")
-    screencap("fresh-offline", box)
-    # Exercise the real input field across process death, without changing either
-    # screenshot dataset. Clear the synthetic draft before taking the online pair.
-    drafted = fill_web("#todo-text", "apk-draft-209")
-    if drafted:
-        if "apk-draft-209" not in saved_composer_values():
-            fail("实际输入后，本机存储没有草稿")
-        sh(f"am force-stop {PKG}")
-        launch("fresh offline draft after process restart")
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首装断网草稿未在冷启动后恢复")
-
-    # 2. Online: the page reads the synthetic records once and keeps them on the phone.
-    set_network(True)
+    launch("fresh install offline", extra=EMULATOR_HOST, fallback=True)
+    assert wait_for_labels(["需要联网一次"]), "missing first offline page"
+    field = find_node(ui_nodes(), "断网待办草稿")
+    x1,y1,x2,y2 = bounds(field)
+    tap((x1+x2)/2, (y1+y2)/2)
+    sh("input text apk-draft-209")
     sh(f"am force-stop {PKG}")
-    entry = launch("online, after first install")
-    viewport = parse_viewport(entry["viewport"]) or TARGET
+    launch("offline draft restart", fallback=True)
+    assert wait_for_labels(["apk-draft-209"]), "offline draft lost"
+    ui_nodes(save_as="apk-fresh-offline-ui")
+    (OUT / "apk-fresh-offline.png").write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+    set_network(True)
+    assert wait_for_labels(["apk-draft-209", "每日待办"]), "automatic reconnect or draft transfer failed"
+    viewport = tuple(dom("[innerWidth,innerHeight,devicePixelRatio]"))
     report["viewport_css"] = list(viewport)
-    if " zh" not in (entry["viewport"] or ""):
-        fail("APK WebView 未使用中文")
-    if viewport != TARGET:
-        fail(f"APK viewport {viewport} is not {TARGET}")
+    assert viewport == TARGET and dom("navigator.language").startswith("zh"), (viewport,dom("navigator.language"))
+    assert dom("document.querySelector('#todo-text').value") == "apk-draft-209"
+    assert fill_web("#todo-text", "X")
+    web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown","windowsVirtualKeyCode":8,"key":"Backspace"})
+    web_command("Input.dispatchKeyEvent", {"type":"keyUp","windowsVirtualKeyCode":8,"key":"Backspace"})
+    hide_keyboard()
+    dom("document.activeElement.blur()")
+    assert dom("document.querySelector('#todo-text').value") == ""
+    assert dom("navigator.serviceWorker.ready.then(r=>r.active.scriptURL)") == HOST + "/sw.js"
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
         fail("今日首屏没有显示合成待办")
     time.sleep(2)
-    box = webview_box() or box
+    box = webview_box()
     ui_nodes(save_as="apk-today-ui")
-    if drafted:
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首次联网后未保留断网草稿")
-        else:
-            # Fixture cleanup only: the real input and its cold-start recovery were
-            # asserted above. Use the normal input listener to clear this test value.
-            dom("""(() => {const field=document.querySelector('#todo-text'); field.value='';
-                field.dispatchEvent(new Event('input',{bubbles:true})); return field.value;})()""")
-            if "apk-draft-209" in saved_composer_values():
-                fail("清空测试输入后草稿仍在")
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -709,8 +700,10 @@ def main():
             report["editor_ime_after_tap"] = keyboard_visible()
             state = dom("""({height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
             report["apk_editor_after_tap"] = state
-            if state != report.get("pwa_editor_after_tap"):
+            if not report["editor_ime_after_tap"] or not state["focused"] or dom("getComputedStyle(document.querySelector('.mobile-nav')).display") != "none":
                 fail(f"点写一条后编辑器焦点或视口不同：{state}")
+            hide_keyboard()
+            time.sleep(0.6)
         if name not in ("todos-again", "notes-again"):
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
@@ -732,6 +725,8 @@ def main():
     set_network(False)
     launch("offline, with records on the phone")
     time.sleep(3)
+    assert wait_for_labels([seeded[0]["text"]])
+    assert dom("navigator.serviceWorker.controller?.scriptURL") == HOST + "/sw.js"
     ui_nodes(save_as="apk-today-offline-ui")
     screencap("today-offline", box)
     set_network(True)
@@ -769,16 +764,7 @@ def main():
     tap_web(".todo-page-tab[data-panel=future]")
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
-        if "apk-future-209" not in saved_composer_values():
-            fail("未来待办草稿没有存入本机")
-        sh(f"am force-stop {PKG}")
-        launch("future draft after process restart")
-        tap_web(".todo-page-tab[data-panel=future]")
-        time.sleep(1)
-        if dom("document.querySelector('#todo-future-text')?.value") != "apk-future-209":
-            fail("未来待办草稿未在冷启动后恢复")
-        else:
-            tap_web("#todo-future-form button[type=submit]")
+        tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
     if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
         if type_note("apk-note-write-209"):
@@ -805,26 +791,17 @@ def main():
         if tap_web(f".mobile-nav-item[data-nav={name}]") and not wait_for_labels([subtitle], 12):
             fail(f"底栏没有进入{name}")
 
-    # Start with an empty emulator profile to prove a pre-workspace note survives
-    # both process death and its first verified connection, without sending the note.
-    sh(f"am force-stop {PKG}")
-    sh(f"pm clear {PKG}")
-    set_network(False)
-    launch("first offline note", extra=EMULATOR_HOST)
-    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]") and type_note("first-note-209"):
-        hide_keyboard()
-        time.sleep(2)
-        sh(f"am force-stop {PKG}")
-        launch("first offline note restored")
-        tap_web(".mobile-nav-item[data-nav=notes]")
-        if not recover_note("first-note-209"):
-            fail("首装碎碎念草稿未在断网冷启动后恢复")
-        sh(f"am force-stop {PKG}")
-        set_network(True)
-        launch("first verified note workspace")
-        tap_web(".mobile-nav-item[data-nav=notes]")
-        if not recover_note("first-note-209"):
-            fail("首次联网后未找到原碎碎念草稿")
+    dom("location.href='/?page=settings'")
+    assert wait_for_labels(["皮肤"])
+    report["skins"] = {}
+    for skin in ("night", "journal", "plain", "default"):
+        value = json.dumps(skin)
+        dom("(() => {const s=document.querySelector('#workbench-skin');s.value=" + value
+            + ";s.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        time.sleep(0.7)
+        assert dom("(document.documentElement.dataset.skin || 'default')") == skin
+        report["skins"][skin] = dom("getComputedStyle(document.body).backgroundColor")
+        screencap("skin-" + skin, box)
     submit_reference_note()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")

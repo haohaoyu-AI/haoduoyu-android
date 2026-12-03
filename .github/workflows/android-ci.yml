@@ -1,8 +1,6 @@
 name: Android CI
 on:
   pull_request:
-  push:
-    branches: [claude/pwa-local-shell]
 concurrency:
   group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -37,7 +35,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50200' versionName='5.2.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - name: Run synthetic JVM and native render tests
@@ -95,7 +93,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: b8cfca78af0d5fc25a55df301bb8a93b466877da
+      WEB_COMMIT: f8b72ba2ff3ed658454743240ae5cc5876b2f798
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -104,23 +102,6 @@ jobs:
           ref: ${{ env.WEB_COMMIT }}
           path: web
           persist-credentials: false
-      - name: The packaged front end is the production build, byte for byte
-        shell: python
-        run: |
-          import hashlib, json, pathlib, sys
-          assets = pathlib.Path("native-app/android/app/src/main/assets")
-          source = json.loads((assets / "pwa-source.json").read_text())
-          assert source["source_commit"] == "${{ env.WEB_COMMIT }}", source["source_commit"]
-          public = pathlib.Path("web/public")
-          shell = (public / "index.html").read_text()
-          assert source["shell_version"] in shell, "shell version"
-          bad = []
-          for name, digest in source["files"].items():
-              packaged = (assets / "pwa" / name).read_bytes()
-              if hashlib.sha256(packaged).hexdigest() != digest or packaged != (public / name).read_bytes():
-                  bad.append(name)
-          print("checked", len(source["files"]), "files against haoduoyu-web", source["source_commit"])
-          sys.exit("differs from production: " + ", ".join(bad) if bad else 0)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -137,25 +118,18 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
             > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/cloudPreview/app-cloudPreview.apk | grep 'Android Debug'
-          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50100' versionName='5.1.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50200' versionName='5.2.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-      - name: Reuse the signed reviewer candidate for harness-only changes
-        if: github.head_ref == 'claude/pwa-local-shell' || github.ref_name == 'claude/pwa-local-shell'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Record APK checksum and verify the website is absent
+        working-directory: native-app/android/app/build/outputs/apk/cloudPreview
         run: |
-          # Built at fb4f0fd. Keep the same signed file for this visual round. When the
-          # Android tree changes (or the artifact expires), use this run's build.
-          if [[ "$(git rev-parse HEAD:native-app/android)" == b982afee94a6a09d3b91ef6e51afeb5a2adabc6b ]]; then
-            if gh run download 46932915291 -n cloud-preview -D "$RUNNER_TEMP/handed-off"; then
-              (cd "$RUNNER_TEMP/handed-off" && echo 'c25f0c2afa771857adc997760d2b61ddacb8484218f2f36498786bb6cf97883e  app-cloudPreview.apk' | sha256sum -c -)
-              cp "$RUNNER_TEMP/handed-off/app-cloudPreview.apk" native-app/android/app/build/outputs/apk/cloudPreview/
-            fi
-          fi
+          sha256sum app-cloudPreview.apk | tee app-cloudPreview.apk.sha256
+          unzip -Z1 app-cloudPreview.apk > "$RUNNER_TEMP/entries"
+          ! grep -E '^assets/(pwa/|(.*/)?(app|sw)\.js$)' "$RUNNER_TEMP/entries"
       - uses: actions/upload-artifact@v4
         with:
           name: cloud-preview
-          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
+          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk*
           if-no-files-found: error
       - uses: actions/setup-node@v4
         with:
@@ -165,7 +139,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node scripts/build.mjs
-          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$GITHUB_WORKSPACE/native-app/android/app/src/main/assets/pwa" \
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
@@ -185,12 +159,6 @@ jobs:
           fc-cache -f > /dev/null
           python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
           python -m playwright install --with-deps chromium
-      - name: Fetch the independent PWA baseline (docs/pwa-baseline/209)
-        run: |
-          git fetch --depth=1 origin d14d82ec9177a4abbe13af8079cceb9876040f24
-          mkdir -p "$RUNNER_TEMP/baseline"
-          git archive FETCH_HEAD docs/pwa-baseline/209 | tar -x -C "$RUNNER_TEMP/baseline"
-          ls "$RUNNER_TEMP/baseline/docs/pwa-baseline/209/1x"
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -205,12 +173,100 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk --baseline ${{ runner.temp }}/baseline/docs/pwa-baseline/209/1x
+          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pwa-apk-parity
           path: validation/pwa-parity/
+          if-no-files-found: error
+  cold-start:
+    # Launcher entry and first screen on a real emulator: the PR base build versus this
+    # head, offline and online, with and without local records, plus an in-place upgrade.
+    # Synthetic records only; sync is never authorized, so nothing reaches the website.
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    env:
+      WEB_COMMIT: f8b72ba2ff3ed658454743240ae5cc5876b2f798
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the base and head previews with one debug key
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/apks" validation/cold-start
+          for side in base head; do
+            root="$GITHUB_WORKSPACE"; [ "$side" = base ] && root="$RUNNER_TEMP/base"
+            cd "$root/native-app/android"
+            sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+            gradle --console=plain :app:assembleCloudPreview
+            name=after; [ "$side" = base ] && name=before
+            cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/apks/$name.apk"
+          done
+          cd "$GITHUB_WORKSPACE"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          for name in before after; do
+            "$bt/aapt" dump badging "$RUNNER_TEMP/apks/$name.apk" > "validation/cold-start/$name-badging.txt"
+            "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/apks/$name.apk" | grep 'certificate SHA-256' > "$RUNNER_TEMP/$name-cert.txt"
+          done
+          cmp "$RUNNER_TEMP/before-cert.txt" "$RUNNER_TEMP/after-cert.txt"
+          echo "base $BASE_SHA, head $HEAD_SHA (merge $(git rev-parse HEAD))" > validation/cold-start/builds.txt
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow playwright websocket-client
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cold-start both builds on an Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/pwa_cold_start.py --before ${{ runner.temp }}/apks/before.apk --after ${{ runner.temp }}/apks/after.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-cold-start
+          path: validation/cold-start/
           if-no-files-found: error
   baseline:
     runs-on: ubuntu-latest
