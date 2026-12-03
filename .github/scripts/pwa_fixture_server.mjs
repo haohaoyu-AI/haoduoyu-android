@@ -155,7 +155,10 @@ const server = createServer(async (incoming, outgoing) => {
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
-      const result = draftResponse(incoming.method, url.pathname, payload)
+      const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
+      const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
+        ? Response.json({data:{text:'合成语音'}}) : null;
+      const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
@@ -163,6 +166,7 @@ const server = createServer(async (incoming, outgoing) => {
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
+        ...(speech ? {audioBytes:body.length, mime:headers.get('content-type')} : {}),
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
       if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {

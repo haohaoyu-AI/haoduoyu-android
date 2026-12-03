@@ -869,6 +869,56 @@ def verify_routed_draft(raw, title, future=False, interrupt=None):
     return saved["id"]
 
 
+def verify_microphone():
+    sh(f"pm clear {PKG}")
+    adb("emu", "avd", "hostmicon")
+    launch("microphone permission and recording", extra=EMULATOR_HOST)
+    button = '#todo-form [data-action="voice-toggle"]'
+    dom("""(() => {
+        const devices = navigator.mediaDevices, open = devices.getUserMedia.bind(devices);
+        window.audioProbe = {opens:0, streams:[], errors:[]};
+        devices.getUserMedia = async (...args) => {
+            audioProbe.opens++;
+            try { const stream = await open(...args); audioProbe.streams.push(stream); return stream; }
+            catch (e) { audioProbe.errors.push(e.name + ": " + e.message); throw e; }
+        };
+    })()""")
+    recording = "Boolean(document.querySelector('#todo-form .is-recording'))"
+    tracks = "audioProbe.streams.flatMap(s => s.getAudioTracks().map(t => t.readyState))"
+    def replies():
+        return [c for c in fixture_calls() if c["path"] == "/api/v1/speech/transcribe"]
+    # Two starts in the very same JS turn, before the Android permission prompt resolves.
+    dom("(() => { const b=document.querySelector(" + json.dumps(button) + "); b.click(); b.click(); })()")
+    grant = next((node for node in ui_nodes(save_as="audio-system-permission")
+                  if node.get("resource-id", "").endswith("permission_allow_foreground_only_button")), None)
+    assert grant is not None, "expected the Android microphone permission dialog"
+    l, t, r, b = bounds(grant)
+    tap((l+r)/2, (t+b)/2)
+    for index in (1, 2, 3):
+        if index > 1:
+            assert tap_web(button)
+        wait_value(lambda: dom(recording), True, "WebView recording " + str(index))
+        assert dom(tracks) == ["ended"] * (index - 1) + ["live"], dom("audioProbe.errors")
+        time.sleep(1)
+        if index == 2:
+            sh("input keyevent KEYCODE_HOME")
+            time.sleep(1)
+            sh(f"am start -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        else:
+            assert tap_web(button)
+        wait_value(lambda: dom(tracks), ["ended"] * index, "released every microphone track")
+        wait_value(lambda: len(replies()), index, "one transcription per capture")
+        wait_value(lambda: dom("!document.querySelector('#todo-form .is-transcribing, #todo-form .is-recording')"),
+                   True, "website ready for another recording")
+    evidence = replies()
+    assert dom("audioProbe.opens") == 3 and dom("audioProbe.errors") == []
+    assert "合成语音" in dom(DRAFT_INPUT)
+    assert all(c["status"] == 200 and c["audioBytes"] > 32 and c["publicWrite"] for c in evidence)
+    report["microphone"] = {"opens":3, "tracks_after_stop":dom(tracks), "errors":dom("audioProbe.errors"),
+                            "transcriptions":evidence, "background_during_capture":2, "source":"CI virtual microphone, 440 Hz"}
+    save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -1051,13 +1101,14 @@ def main():
                   verify_routed_draft(" 下周取干洗 ", "取干洗", future=True, interrupt="rejected"),
                   verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held"),
                   verify_routed_draft(" 下周修雨伞 ", "修雨伞", future=True, interrupt="committed")]
+    verify_microphone()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
     allowed = {
         *(("PATCH", "/api/v1/unscheduled-todos/" + row + "/period") for row in future_ids),
-        ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
+        ("POST", "/api/v1/speech/transcribe"), ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
         ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
     }
     for call in writes:

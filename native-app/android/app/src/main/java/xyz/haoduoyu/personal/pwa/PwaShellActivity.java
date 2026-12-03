@@ -72,6 +72,7 @@ public final class PwaShellActivity extends Activity {
     private View navStrip;
     private SyntheticBackend synthetic;
     private PermissionRequest pendingAudio;
+    private boolean audioPromptOpen, started;
     private ValueCallback<Uri[]> fileCallback;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -87,7 +88,8 @@ public final class PwaShellActivity extends Activity {
         try {
             readyProbe = new String(read("shell-ready.js"), StandardCharsets.UTF_8);
             keyboardScript = new String(read("shell-keyboard.js"), StandardCharsets.UTF_8);
-            hostScript = new String(read("shell-host.js"), StandardCharsets.UTF_8);
+            hostScript = new String(read("shell-audio.js"), StandardCharsets.UTF_8) + "\n"
+                    + new String(read("shell-host.js"), StandardCharsets.UTF_8);
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
@@ -344,6 +346,21 @@ public final class PwaShellActivity extends Activity {
         super.onBackPressed();
     }
 
+    @Override protected void onStart() { super.onStart(); started = true; }
+
+    @Override protected void onStop() {
+        started = false;
+        denyPendingAudio();
+        if (trustedPage()) web.evaluateJavascript("window.dispatchEvent(new Event('haoduoyu:audio-background'))", null);
+        super.onStop();
+    }
+
+    private void denyPendingAudio() {
+        PermissionRequest request = pendingAudio;
+        pendingAudio = null;
+        if (request != null) request.deny();
+    }
+
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onPause() {
@@ -366,7 +383,7 @@ public final class PwaShellActivity extends Activity {
         if (connectivity != null && networkCallback != null) {
             try { connectivity.unregisterNetworkCallback(networkCallback); } catch (RuntimeException ignored) { }
         }
-        if (pendingAudio != null) { pendingAudio.deny(); pendingAudio = null; }
+        denyPendingAudio();
         if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
         if (web != null) { root.removeView(web); web.destroy(); web = null; }
         super.onDestroy();
@@ -374,10 +391,14 @@ public final class PwaShellActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != AUDIO_REQUEST || pendingAudio == null) return;
+        if (code != AUDIO_REQUEST) return;
+        audioPromptOpen = false;
+        if (pendingAudio == null) return;
         PermissionRequest request = pendingAudio;
         pendingAudio = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) request.grant(request.getResources());
+        if (started && trustedPage() && shellOrigin(request.getOrigin()) && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED)
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
         else request.deny();
     }
 
@@ -402,6 +423,7 @@ public final class PwaShellActivity extends Activity {
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             generation++;
+            denyPendingAudio();
             if (hostPort != null) { hostPort.close(); hostPort = null; }
         }
 
@@ -436,7 +458,7 @@ public final class PwaShellActivity extends Activity {
             Uri origin = request.getOrigin();
             String[] resources = request.getResources();
             boolean audioOnly = resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
-            if (!audioOnly || origin == null || !LiveSite.isFirstParty(origin.getScheme(), origin.getHost(), origin.getPort())) {
+            if (!audioOnly || !started || !trustedPage() || origin == null || !shellOrigin(origin)) {
                 request.deny();
                 return;
             }
@@ -444,9 +466,15 @@ public final class PwaShellActivity extends Activity {
                 request.grant(resources);
                 return;
             }
-            if (pendingAudio != null) pendingAudio.deny();
+            if (pendingAudio != null) {
+                if (pendingAudio != request) request.deny();
+                return;
+            }
             pendingAudio = request;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_REQUEST);
+            if (!audioPromptOpen) {
+                audioPromptOpen = true;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_REQUEST);
+            }
         }
 
         @Override public void onPermissionRequestCanceled(PermissionRequest request) {

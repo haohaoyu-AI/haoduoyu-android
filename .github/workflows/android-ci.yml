@@ -143,7 +143,11 @@ jobs:
       - name: Phone fonts and Chromium for the PWA side
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_voice
+          pactl set-default-source ci_voice.monitor
+          pactl load-module module-sine sink=ci_voice frequency=440
           mkdir -p ~/.config/fontconfig
           cat > ~/.config/fontconfig/fonts.conf <<'XML'
           <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
@@ -165,7 +169,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
           script: python .github/scripts/pwa_parity.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()

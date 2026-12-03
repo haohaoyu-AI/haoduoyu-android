@@ -1,10 +1,14 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.InputType;
 import android.view.View;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -75,6 +79,49 @@ public final class PwaShellActivityTest {
         assertNull(client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/privacy", "GET", true)));
         assertFalse(client.shouldOverrideUrlLoading(web, get("https://haoduoyu.xyz/?page=notes", "GET", true)));
         assertTrue("Other sites never open inside the app", client.shouldOverrideUrlLoading(web, get("https://example.invalid/", "GET", true)));
+    }
+
+    private static final class AudioRequest extends PermissionRequest {
+        final String origin;
+        int grants, denials;
+        AudioRequest(String origin) { this.origin = origin; }
+        @Override public Uri getOrigin() { return Uri.parse(origin); }
+        @Override public String[] getResources() { return new String[]{RESOURCE_AUDIO_CAPTURE}; }
+        @Override public void grant(String[] resources) {
+            assertArrayEquals(getResources(), resources);
+            grants++;
+        }
+        @Override public void deny() { denials++; }
+    }
+
+    @Test public void onePermissionDialogGrantsOnlyTheLiveWebsiteRequest() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        PwaShellActivity activity = controller.get();
+        WebChromeClient chrome = web().getWebChromeClient();
+        Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
+        AudioRequest first = new AudioRequest(LiveSite.ORIGIN), second = new AudioRequest(LiveSite.ORIGIN);
+        chrome.onPermissionRequest(first);
+        int code = Shadows.shadowOf(activity).getLastRequestedPermission().requestCode;
+        chrome.onPermissionRequest(second);
+        assertEquals(1, second.denials);
+        assertEquals(0, first.denials);
+        String[] microphone = {Manifest.permission.RECORD_AUDIO};
+        int[] granted = {PackageManager.PERMISSION_GRANTED};
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        assertEquals(1, first.grants);
+        assertEquals(0, second.grants);
+
+        AudioRequest foreign = new AudioRequest("https://example.invalid");
+        chrome.onPermissionRequest(foreign);
+        assertEquals(1, foreign.denials);
+        AudioRequest background = new AudioRequest(LiveSite.ORIGIN);
+        chrome.onPermissionRequest(background);
+        controller.pause().stop();
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        assertEquals(1, background.denials);
+        assertEquals(0, background.grants);
+        controller.restart().start().resume();
     }
 
     @Test public void syntheticBackendIsIgnoredOutsideTheEmulator() {
