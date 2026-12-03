@@ -1,5 +1,6 @@
 """Tap the actual launcher RemoteViews and check the fixture and notification shade."""
 import json
+import re
 import subprocess
 import sys
 import time
@@ -34,6 +35,8 @@ def click(node):
 
 def main(apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
+    badging = (OUT / "apk-badging.txt").read_text()
+    phone.PKG = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
     phone.prepare_phone()
     phone.sh("wm size 1080x1920")
     phone.sh("wm density 360")

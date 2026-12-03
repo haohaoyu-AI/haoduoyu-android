@@ -204,9 +204,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # The launcher page next to the production PWA: the same front-end files, the same viewport
-    # and the same synthetic records from the website's own Worker, captured on an Android 14
-    # emulator and in Chromium. Nothing is sent to the production website.
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
@@ -227,8 +224,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/candidate"
           sha256sum -c app-cloudPreview.apk.sha256
-          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+          mkdir -p "$GITHUB_WORKSPACE/validation/live-widget"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/live-widget/apk-badging.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -239,7 +236,7 @@ jobs:
           node scripts/build.mjs
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
-            > "$GITHUB_WORKSPACE/validation/pwa-parity/fixture.log" 2>&1 &
+            > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:8797/__fixture
       - uses: actions/setup-python@v5
