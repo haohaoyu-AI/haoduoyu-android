@@ -639,11 +639,22 @@ def fit_viewport():
     fail("viewport fitting did not reach 360x800")
 
 
+def root_adb():
+    # adbd can disconnect while switching users even after the emulator reports boot complete.
+    for _ in range(3):
+        adb("wait-for-device")
+        adb("root", check=False)
+        adb("wait-for-device")
+        if sh("id -u", check=False).strip() == "0":
+            return
+        time.sleep(1)
+    raise RuntimeError("emulator adbd did not become root")
+
+
 def prepare_phone():
     # WebView uses Chromium's process locale for native date widgets. Configure the test
     # phone itself, including the zygote inherited by the WebView renderer.
-    adb("root")
-    adb("wait-for-device")
+    root_adb()
     sh("setprop persist.sys.locale zh-CN")
     adb("reboot")
     adb("wait-for-device", timeout=120)

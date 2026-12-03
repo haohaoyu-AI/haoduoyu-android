@@ -95,6 +95,54 @@ def empty_workspace(label):
             worker.wait(timeout=15)
 
 
+def exercise_cold_starts(label):
+    capture(label + "-first-offline", False, fallback=label == "head")
+    capture(label + "-first-online", True)
+    if label == "head":
+        phone.wait_for_worker()
+    seed(label)
+    records = [f"cold-{label}-{i}" for i in range(3)]
+    capture(label + "-cached-offline", False, expected=records)
+    capture(label + "-cached-online", True, expected=records)
+    return records
+
+
+def verify_coexistence(candidate, records):
+    old_drafts = {"#todo-text": "cold-old-today-draft", "#todo-future-text": "cold-old-future-draft"}
+    assert phone.fill_web("#todo-text", old_drafts["#todo-text"])
+    phone.hide_keyboard()
+    assert phone.tap_web(".todo-page-tab[data-panel=future]")
+    assert phone.fill_web("#todo-future-text", old_drafts["#todo-future-text"])
+    phone.hide_keyboard()
+    phone.sh(f"am force-stop {BASE_PACKAGE}")
+
+    # Keep the original website and its workspace identity alive across both launches.
+    # Saved records are shared via the website. Each icon has its own local drafts.
+    phone.adb("install", candidate, timeout=240)
+    for installed in (BASE_PACKAGE, HEAD_PACKAGE):
+        component = phone.sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                             f"-c android.intent.category.LAUNCHER {installed}").strip().splitlines()[-1]
+        assert component == f"{installed}/{phone.LAUNCHER}", component
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    capture("coinstalled-head-online", True, expected=records)
+    assert phone.dom("document.querySelector('#todo-text').value") == ""
+    assert phone.tap_web(".todo-page-tab[data-panel=future]")
+    assert phone.dom("document.querySelector('#todo-future-text').value") == ""
+    phone.sh(f"am force-stop {HEAD_PACKAGE}")
+    phone.PKG = metrics.PKG = BASE_PACKAGE
+    capture("base-coinstalled-online", True, expected=records)
+    assert phone.dom("document.querySelector('#todo-text').value") == old_drafts["#todo-text"]
+    assert phone.tap_web(".todo-page-tab[data-panel=future]")
+    assert phone.dom("document.querySelector('#todo-future-text').value") == old_drafts["#todo-future-text"]
+    phone.ui_nodes(save_as="base-coinstalled-future")
+    with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+        assert all(c.get("text") not in old_drafts.values() for c in json.load(response))
+    phone.sh(f"am force-stop {BASE_PACKAGE}")
+    phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, HEAD_PACKAGE],
+                                   "old_unsent_drafts": old_drafts, "head_drafts_empty": True}
+    phone.save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--before", required=True)
@@ -104,50 +152,18 @@ def main():
     phone.OUT = OUT
     phone.prepare_phone()
     # Reading process mappings and sockets needs root again after the locale reboot.
-    phone.adb("root")
-    phone.adb("wait-for-device")
+    phone.root_adb()
     phone.sh("wm size 720x1600")
     phone.sh("wm density 320")
-    old_drafts = {"#todo-text": "cold-old-today-draft", "#todo-future-text": "cold-old-future-draft"}
-    for label, apk, package in (("base", args.before, BASE_PACKAGE), ("head", args.after, HEAD_PACKAGE)):
-        phone.PKG = metrics.PKG = package
-        with empty_workspace(label):
-            phone.adb("install", apk, timeout=240)
-            capture(label+"-first-offline", False, fallback=label=="head")
-            capture(label+"-first-online", True)
-            if label == "head":
-                phone.wait_for_worker()
-            seed(label)
-            records = [f"cold-{label}-{i}" for i in range(3)]
-            capture(label+"-cached-offline", False, expected=records)
-            capture(label+"-cached-online", True, expected=records)
-            if label == "base":
-                assert phone.fill_web("#todo-text", old_drafts["#todo-text"])
-                phone.hide_keyboard()
-                assert phone.tap_web(".todo-page-tab[data-panel=future]")
-                assert phone.fill_web("#todo-future-text", old_drafts["#todo-future-text"])
-                phone.hide_keyboard()
-                phone.sh(f"am force-stop {BASE_PACKAGE}")
-            else:
-                for installed in (BASE_PACKAGE, HEAD_PACKAGE):
-                    component = phone.sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
-                                         f"-c android.intent.category.LAUNCHER {installed}").strip().splitlines()[-1]
-                    assert component == f"{installed}/{phone.LAUNCHER}", component
-                assert phone.dom("document.querySelector('#todo-text').value") == ""
-                assert phone.tap_web(".todo-page-tab[data-panel=future]")
-                assert phone.dom("document.querySelector('#todo-future-text').value") == ""
-                phone.sh(f"am force-stop {HEAD_PACKAGE}")
-                phone.PKG = metrics.PKG = BASE_PACKAGE
-                capture("base-coinstalled-offline", False, expected=[f"cold-base-{i}" for i in range(3)])
-                assert phone.dom("document.querySelector('#todo-text').value") == old_drafts["#todo-text"]
-                assert phone.tap_web(".todo-page-tab[data-panel=future]")
-                assert phone.dom("document.querySelector('#todo-future-text').value") == old_drafts["#todo-future-text"]
-                phone.ui_nodes(save_as="base-coinstalled-future")
-                phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, HEAD_PACKAGE],
-                                               "old_unsent_drafts": old_drafts, "head_drafts_empty": True}
-                phone.save_report()
-            with urlopen(phone.HOST + "/__calls", timeout=5) as response:
-                assert all(c.get("text") not in old_drafts.values() for c in json.load(response))
+    phone.PKG = metrics.PKG = BASE_PACKAGE
+    with empty_workspace("base"):
+        phone.adb("install", args.before, timeout=240)
+        records = exercise_cold_starts("base")
+        verify_coexistence(args.after, records)
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    with empty_workspace("head"):
+        assert phone.sh(f"pm clear {HEAD_PACKAGE}").strip() == "Success"
+        exercise_cold_starts("head")
 
 
 if __name__ == "__main__":
