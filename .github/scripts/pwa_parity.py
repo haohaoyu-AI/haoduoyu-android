@@ -741,8 +741,13 @@ def fixture_calls():
         return json.load(response)
 
 
-def verify_routed_draft(raw, title, future=False):
-    scenario = "future" if future else "tomorrow"
+def native_draft():
+    pref = adb("exec-out", "cat", f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml")
+    return ET.fromstring(pref).findtext("./string[@name='text']", default="")
+
+
+def verify_routed_draft(raw, title, future=False, interrupt=None):
+    scenario = interrupt or ("future" if future else "tomorrow")
     first_offline_input(raw, scenario)
     today = date.fromisoformat(dom("document.querySelector('#todo-form').dataset.date"))
     tomorrow = (today + timedelta(days=1)).isoformat()
@@ -793,7 +798,8 @@ def verify_routed_draft(raw, title, future=False):
         assert creates() == [], "failed local transaction created a record"
         propose()
     assert tap_web(confirm)
-    wait_value(lambda: dom(DRAFT_INPUT), "", "website consumed the submitted draft")
+    if not interrupt:
+        wait_value(lambda: dom(DRAFT_INPUT), "", "website consumed the submitted draft")
     wait_value(lambda: [c["status"] for c in creates()], [201], "successful create on the fixture")
     receipts = creates()
     saved = receipts[-1]
@@ -803,16 +809,38 @@ def verify_routed_draft(raw, title, future=False):
         def periods():
             return [c.get("period") for c in fixture_calls() if c["method"] == "PATCH" and c["status"] == 200
                     and c["path"] == target_route + "/" + saved["id"] + "/period"]
+        if interrupt:
+            path = target_route + "/" + saved["id"] + "/period"
+            def fault():
+                with urlopen(HOST + "/__period", timeout=5) as response:
+                    return json.load(response).get(title)
+            wait_value(fault, {"path":path, "period":expected_period, "state":interrupt}, "partial save")
+            if interrupt == "rejected":
+                wait_value(lambda: [c["status"] for c in fixture_calls() if c["path"] == path], [400], "rejection")
+            assert native_draft() == raw
+            sh(f"am force-stop {PKG}")
+            if interrupt == "held":
+                with urlopen(HOST + "/__period", data=b"", timeout=5) as response:
+                    response.read()
+            launch(scenario + " after partial save")
+            wait_value(lambda: dom(DRAFT_INPUT), raw, "original text after partial save")
+            hint = "document.getElementById('apk-future-retry')?.textContent"
+            wait_value(lambda: expected_period in (dom(hint) or ""), True, "recovered absolute target week")
+            with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
+                before_retry = json.load(response)["data"]
+            assert before_retry["text"] == title and not before_retry.get("period"), before_retry
+            recovered.update(raw=dom(DRAFT_INPUT), target=dom(hint), before_retry=before_retry)
+            assert native_draft() == raw and creates() == receipts and not periods()
+            # Both the recovery control and pressing 添加 again must target the same UUID.
+            retry = "#apk-future-retry button" if interrupt == "held" else "#todo-form button[type=submit]"
+            assert tap_web(retry)
         wait_value(periods, [expected_period], "persisted future period")
     else:
         assert saved["date"] == tomorrow, saved
 
     # Read the real preference before killing the process so a blank initial web
     # field cannot pass while the native port is still about to restore an old draft.
-    def native_text():
-        pref = adb("exec-out", "cat", f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml")
-        return ET.fromstring(pref).findtext("./string[@name='text']", default="")
-    wait_value(native_text, "", "cleared native draft")
+    wait_value(native_draft, "", "cleared native draft")
     restart("after successful confirmation", "")
     navigate = ".todo-page-tab[data-panel=future]" if future else "#todo-date-bar [data-action=todo-next]"
     assert tap_web(navigate)
@@ -826,7 +854,7 @@ def verify_routed_draft(raw, title, future=False):
     assert creates() == receipts, "restart created another record"
     report.setdefault("routed_drafts", {})[scenario] = {"raw": raw, "title": title, "restored_after_restart": recovered,
         "destination": expected_period if future else tomorrow,
-        "create_statuses": [c["status"] for c in receipts], "row_ids_after_restart": dom(row_ids), "native_after_save": native_text()}
+        "create_statuses": [c["status"] for c in receipts], "row_ids_after_restart": dom(row_ids), "native_after_save": native_draft()}
     save_report()
     return saved["id"]
 
@@ -1009,13 +1037,15 @@ def main():
     submit_reference_note()
     verify_first_offline_draft()
     verify_routed_draft(" 明天买牛奶 ", "买牛奶")
-    future_draft_id = verify_routed_draft(" 下周取快递 ", "取快递", future=True)
+    future_ids = [verify_routed_draft(" 下周取快递 ", "取快递", future=True),
+                  verify_routed_draft(" 下周取干洗 ", "取干洗", future=True, interrupt="rejected"),
+                  verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held")]
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
     allowed = {
-        ("PATCH", "/api/v1/unscheduled-todos/" + future_draft_id + "/period"),
+        *(("PATCH", "/api/v1/unscheduled-todos/" + row + "/period") for row in future_ids),
         ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
         ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
     }

@@ -18,6 +18,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.UUID;
+
 /**
  * The page the package carries for a launch when the website cannot be opened and the website's
  * service worker has nothing cached yet, typically the very first launch without a network.
@@ -37,11 +39,20 @@ final class FirstOfflinePage {
 
         String text() { return prefs.getString("text", ""); }
 
+        String id() {
+            // Drafts left by an earlier build have only their original text.
+            if (!text().isEmpty() && !prefs.contains("id")) save(text());
+            return prefs.getString("id", "");
+        }
+
         boolean pending() { return !text().trim().isEmpty(); }
 
         /** Synchronous: the value is on disk when this returns. Returns false if storage failed. */
         boolean save(String text) {
-            return prefs.edit().putString("text", text == null ? "" : text).commit();
+            SharedPreferences.Editor edit = prefs.edit().putString("text", text == null ? "" : text);
+            if (text == null || text.isEmpty()) edit.remove("id");
+            else if (!prefs.contains("id")) edit.putString("id", UUID.randomUUID().toString());
+            return edit.commit();
         }
     }
 

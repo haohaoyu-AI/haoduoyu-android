@@ -265,7 +265,10 @@ public final class PwaShellActivity extends Activity {
                 if (load != generation || !trustedPage()) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
-                    if (data.has("draft") && !drafts.text().isEmpty()) drafts.save(data.getString("draft"));
+                    if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {
+                        if (drafts.save(data.getString("draft")) && data.getString("draft").isEmpty())
+                            port.postMessage(new WebMessage("cleared"));
+                    }
                     if (data.has("status")) {
                         Integer status = LiveSite.parseColor(data.optString("status"));
                         Integer nav = LiveSite.parseColor(data.optString("nav"));
@@ -285,7 +288,7 @@ public final class PwaShellActivity extends Activity {
         });
         web.evaluateJavascript(hostScript, ignored -> {
             if (generation != load || !trustedPage()) return;
-            web.postWebMessage(new WebMessage(drafts.text(), new WebMessagePort[]{ports[1]}),
+            web.postWebMessage(new WebMessage("[" + JSONObject.quote(drafts.id()) + "," + JSONObject.quote(drafts.text()) + "]", new WebMessagePort[]{ports[1]}),
                     Uri.parse(loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN));
         });
         web.evaluateJavascript(keyboardScript + "(" + imeVisible + ")", null);

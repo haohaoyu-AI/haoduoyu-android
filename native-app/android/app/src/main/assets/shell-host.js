@@ -57,41 +57,206 @@
     colors();
     new MutationObserver(colors).observe(root, {attributes:true, attributeFilter:["data-skin"]});
 
-    let draft = event.data;
-    if (!draft) return;
-    let field;
-    const restore = () => {
+    const [draftId, original] = JSON.parse(event.data);
+    let draft = original;
+    if (!draft || !draftId) return;
+    const key = "android-first-offline-future:" + draftId;
+    let field, submitted, proposal, capture, receipt, verifying;
+    let ready = false, consumed = false, retryRequested = false;
+    const confirmedIds = new Set();
+    const fetchSite = window.fetch.bind(window);
+    const put = IDBObjectStore.prototype.put;
+    const requestValue = request => new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    async function receiptStore(action) {
+      // Only the website creates/upgrades its database. Its writable routes already
+      // require this database before they can acknowledge a local save.
+      const open = indexedDB.open("haoduoyu-offline");
+      open.onupgradeneeded = () => open.transaction.abort();
+      const db = await requestValue(open);
+      try {
+        const tx = db.transaction("meta", action === "read" ? "readonly" : "readwrite");
+        const meta = tx.objectStore("meta");
+        return await requestValue(action === "read" ? meta.get(key) : meta.delete(key));
+      } finally { db.close(); }
+    }
+    function stopCapture() {
+      capture = null;
+      if (IDBObjectStore.prototype.put === captureCreate) IDBObjectStore.prototype.put = put;
+    }
+    function captureCreate(record, ...args) {
+      const request = put.call(this, record, ...args);
+      const tx = this.transaction, target = capture;
+      if (!target || tx.db.name !== "haoduoyu-offline" || this.name !== "outbox" ||
+          record.path !== "/unscheduled-todos" || record.method !== "POST" || record.status !== "queued" ||
+          !tx.objectStoreNames.contains("entities") || !tx.objectStoreNames.contains("meta") ||
+          !(record.body.text === target.title || target.change.recurrence && target.title.includes(record.body.text))) return request;
+      // Commit the website's chosen UUID and absolute period in the *same* durable
+      // transaction as its create. An abort or process death cannot split the two.
+      const meta = tx.objectStore("meta");
+      const read = meta.get(key);
+      read.onsuccess = () => {
+        const entry = read.result || {...target, scope:record.scope, key, items:[]};
+        if (entry.scope !== record.scope) { tx.abort(); return; }
+        if (!entry.items.some(row => row.id === record.body.id))
+          entry.items.push({id:record.body.id, text:record.body.text});
+        put.call(meta, entry);
+        tx.addEventListener("complete", () => { receipt = entry; renderRecovery(); });
+      };
+      return request;
+    }
+    // Read the site's actual interpretation (including the ISO week). Relative
+    // words such as “下周” must never be reinterpreted on a later retry.
+    window.fetch = async function(input, options) {
+      const response = await fetchSite(input, options);
+      if (input === "/api/v1/todo-parse" && options?.method === "POST" && response.ok) {
+        const raw = JSON.parse(options.body).text;
+        if (raw === draft.trim()) proposal = {raw, data:(await response.clone().json()).data};
+      } else if (receipt && response.ok && typeof input === "string" && input.startsWith("/api/v1/unscheduled-todos/")) {
+        const match = receipt.items.find(row => input === rowPath(row) || input === rowPath(row) + "/period");
+        if (match) markConfirmed(match, (await response.clone().json()).data);
+      }
+      return response;
+    };
+    const rowPath = row => "/api/v1/unscheduled-todos/" + encodeURIComponent(row.id);
+    function markConfirmed(item, saved) {
+      if (!receipt || saved?.id !== item.id || saved.text !== item.text || saved.deleted_at ||
+          !Object.entries(receipt.change).every(([name, value]) => (saved[name] ?? null) === value)) return;
+      confirmedIds.add(item.id);
+      if (consumed && receipt.items.every(row => confirmedIds.has(row.id))) finish();
+    }
+    async function api(path, options) {
+      const response = await fetchSite("/api/v1/" + path, {cache:"no-store", ...options});
+      if (!response.ok) throw new Error("暂时无法核实网站记录");
+      return (await response.json()).data;
+    }
+    async function verify(retry) {
+      if (!receipt || !draft) return;
+      if (verifying) { retryRequested ||= retry; return; }
+      verifying = true;
+      try {
+        const scope = await api("workbench-snapshot/scope");
+        if (scope.scope_id !== receipt.scope) throw new Error("请切回原来的工作区");
+        for (const item of receipt.items) {
+          const path = "unscheduled-todos/" + encodeURIComponent(item.id);
+          let saved = await api(path);
+          if (saved.id !== item.id || saved.deleted_at || saved.text !== item.text) throw new Error("请核对原事项");
+          if (retry && Object.entries(receipt.change).some(([name,value]) => (saved[name] ?? null) !== value)) {
+            const me = await api("auth/me");
+            const headers = {"Content-Type":"application/json"};
+            if (me.publicBusiness) headers["X-Public-Business"] = "1";
+            else if (me.csrfToken) headers["X-CSRF-Token"] = me.csrfToken;
+            saved = await api(path + "/period", {method:"PATCH", headers,
+              body:JSON.stringify({...receipt.change, version:saved.version})});
+          }
+          markConfirmed(item, saved);
+        }
+      } catch (error) { if (receipt) renderRecovery(error.message); }
+      finally {
+        verifying = false;
+        if (retryRequested) { retryRequested = false; void verify(true); }
+      }
+    }
+
+    function renderRecovery(message) {
+      const form = document.querySelector("#todo-form");
+      if (!receipt || !consumed || !form || !draft) return;
+      let hint = document.getElementById("apk-future-retry");
+      if (!hint) {
+        hint = document.createElement("div");
+        hint.id = "apk-future-retry";
+        hint.setAttribute("role", "status");
+        hint.className = "todo-smart";
+        const button = document.createElement("button");
+        button.type = "button"; button.className = "btn small"; button.textContent = "重试保存时间";
+        button.onclick = () => verify(true);
+        hint.append(document.createElement("span"), button);
+        form.after(hint);
+      }
+      const target = [receipt.label, receipt.change.period, receipt.change.due_date].filter(Boolean).join(" ");
+      const label = (message || "原稿已保留，等待核实时间") + " · " + target + " ";
+      if (message || !hint.firstChild.textContent) hint.firstChild.textContent = label;
+    }
+    function restore() {
       const input = document.querySelector("#todo-text");
-      if (!draft || !input?.getClientRects().length || input === field || (input.value && input.value !== draft)) return;
+      if (!ready || !draft || !input?.getClientRects().length || (input.value && input.value !== draft)) return;
+      if (receipt && consumed) {
+        input.readOnly = true;
+        renderRecovery();
+      } else if (input === field) return;
       field = input;
-      input.value = draft;
-      input.dispatchEvent(new Event("input", {bubbles:true}));
+      if (input.value !== draft) {
+        input.value = draft;
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+      }
+    }
+    function finish() {
+      if (!draft) return;
+      const raw = draft;
+      draft = "";
+      stopCapture();
+      window.fetch = fetchSite;
+      changes.disconnect();
+      document.getElementById("apk-future-retry")?.remove();
+      if (field) {
+        field.readOnly = false;
+        if (field.value.trim() === raw.trim()) {
+          field.value = "";
+          field.dispatchEvent(new Event("input", {bubbles:true}));
+        }
+      }
+      send({draft, draftId});
+    }
+    port.onmessage = event => {
+      if (event.data === "cleared" && receipt) receiptStore("delete").catch(() => {});
     };
-    restore();
     const rows = () => document.querySelectorAll("#todo-items li[data-id]");
-    let submitted;
-    // The site chooses the date and title. Remember the proposal the owner confirms,
-    // including confirmation via Enter, without parsing dates or opening another list.
-    const rememberProposal = () => {
+    function rememberProposal(e) {
       if (!submitted || submitted.raw !== field.value.trim()) return;
-      const proposal = document.querySelector("#todo-smart .todo-smart-line");
-      if (!proposal) return;
-      const place = proposal.querySelector(".todo-smart-day")?.textContent.trim();
+      const line = document.querySelector("#todo-smart .todo-smart-line");
+      if (!line) return;
+      const place = line.querySelector(".todo-smart-day")?.textContent.trim();
       submitted.destination = place?.startsWith("加到 ") ? place.slice(3).trim() : "";
-      submitted.title = proposal.querySelector(".todo-smart-text")?.textContent.trim() || submitted.raw;
-    };
+      submitted.title = line.querySelector(".todo-smart-text")?.textContent.trim() || submitted.raw;
+      if (!submitted.destination.startsWith("未来 · ") || submitted.raw !== draft.trim()) return;
+      const data = proposal?.data;
+      if (proposal?.raw !== submitted.raw || data?.text !== submitted.title || !(data.period || data.due_date)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const warning = document.querySelector("#todo-status");
+        if (warning) warning.textContent = "未取得目标时间，请取消后重新点添加。原稿已保留。";
+        return;
+      }
+      const change = {period:data.period || null};
+      if (data.recurrence) change.recurrence = data.recurrence;
+      if (data.due_date) change.due_date = data.due_date;
+      capture = {raw:draft, title:submitted.title, label:submitted.destination, change};
+      IDBObjectStore.prototype.put = captureCreate;
+    }
+    function interceptRetry(e) {
+      if (!ready || receipt && field?.value.trim() === receipt.raw.trim()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (receipt && consumed) void verify(true);
+        return true;
+      }
+      return false;
+    }
     document.addEventListener("submit", e => {
-      if (e.target.id !== "todo-form" || field?.form !== e.target) return;
+      if (e.target.id !== "todo-form" || !draft || interceptRetry(e) || field?.form !== e.target) return;
       const raw = field.value.trim();
       submitted = {raw, title:raw, date:e.target.dataset.date, ids:new Set(Array.from(rows(), row => row.dataset.id))};
-      if (document.querySelector("#todo-smart button.primary")) rememberProposal();
+      if (document.querySelector("#todo-smart button.primary")) rememberProposal(e);
     }, true);
     document.addEventListener("click", e => {
       const button = e.target.closest("#todo-smart button");
-      if (!button || !submitted) return;
-      if (button.matches(".primary")) rememberProposal();
-      else {
-        // "按原文添加" submits the original title to the displayed date.
+      if (!button || !submitted || !draft) return;
+      if (button.matches(".primary")) {
+        if (!interceptRetry(e)) rememberProposal(e);
+      } else {
+        stopCapture();
         submitted.destination = "";
         submitted.title = submitted.raw;
       }
@@ -99,28 +264,41 @@
     const changes = new MutationObserver(() => {
       const input = document.querySelector("#todo-text");
       if (submitted?.raw && submitted.raw === draft.trim() && input?.value === "" && input.form?.dataset.date === submitted.date) {
-        // A different day's row is absent from this list. The website acknowledges
-        // its actual destination here only after its own save has succeeded.
         const status = document.querySelector("#todo-status")?.textContent.trim();
         const destination = submitted.destination;
-        const savedElsewhere = destination && (status === "已添加到 " + destination || status === "已加到未来待办 · " + destination);
-        const savedHere = Array.from(rows()).some(row => !submitted.ids.has(row.dataset.id) &&
-          row.querySelector(".daily-todo-text")?.textContent.trim() === submitted.title);
-        if (savedElsewhere || savedHere) {
-          draft = "";
-          send({draft});
-          changes.disconnect();
-          return;
+        if (destination?.startsWith("未来 · ")) {
+          if (status === "已加到未来待办 · " + destination) {
+            consumed = true;
+            stopCapture();
+            if (receipt?.items.every(row => confirmedIds.has(row.id))) { finish(); return; }
+          }
+        } else {
+          const savedElsewhere = destination && status === "已添加到 " + destination;
+          const savedHere = Array.from(rows()).some(row => !submitted.ids.has(row.dataset.id) &&
+            row.querySelector(".daily-todo-text")?.textContent.trim() === submitted.title);
+          if (savedElsewhere || savedHere) { finish(); return; }
         }
       }
       restore();
     });
     changes.observe(document.body, {childList:true, subtree:true});
     document.addEventListener("input", e => {
-      if (!e.isTrusted || !draft || e.target !== field) return;
+      if (!e.isTrusted || !draft || receipt || e.target !== field) return;
       submitted = null;
+      stopCapture();
       draft = field.value;
-      send({draft});
+      send({draft, draftId});
+    });
+    receiptStore("read").then(stored => {
+      if (stored && stored.raw.trim() === draft.trim()) receipt = stored;
+      ready = true;
+      consumed = Boolean(receipt);
+      restore();
+      if (receipt) void verify(false);
+    }).catch(() => {
+      // Without the website's local database its own create fails without a write.
+      ready = true;
+      restore();
     });
   };
   window.addEventListener("message", receive);

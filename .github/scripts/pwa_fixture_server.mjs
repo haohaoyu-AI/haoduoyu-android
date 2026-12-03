@@ -101,6 +101,8 @@ const calls = [];
 const tomorrow = shift(day, 1);
 const readings = new Map([
   ['明天买牛奶', {when:'day', date:tomorrow, text:'买牛奶'}],
+  ['下周还图书', {when:'next_week', period:periodFor('next_week'), text:'还图书'}],
+  ['下周取干洗', {when:'next_week', period:periodFor('next_week'), text:'取干洗'}],
   ['下周取快递', {when:'next_week', period:periodFor('next_week'), text:'取快递'}],
 ]);
 function draftResponse(method, path, payload) {
@@ -109,12 +111,32 @@ function draftResponse(method, path, payload) {
   }
   return null;
 }
+// Fault only the first period PATCH for these two synthetic rows. A held
+// request never commits, even when its client process dies before the reply.
+const firstPatch = new Map(), interrupted = {};
+let release;
+async function periodFault(method, path, payload) {
+  if (method === 'POST' && path === '/api/v1/unscheduled-todos' && ['还图书', '取干洗'].includes(payload.text))
+    firstPatch.set(path + '/' + payload.id + '/period', payload.text);
+  if (method !== 'PATCH' || !firstPatch.has(path)) return null;
+  const title = firstPatch.get(path);
+  firstPatch.delete(path);
+  interrupted[title] = {path, period:payload.period, state:title === '还图书' ? 'held' : 'rejected'};
+  if (title === '还图书') await new Promise(resolve => { release = resolve; });
+  return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
+}
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
     if (url.pathname === '/__fixture') {
       outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify({synthetic: true, origin, ...seeded}));
+      return;
+    }
+    if (url.pathname === '/__period') {
+      if (incoming.method === 'POST') release?.();
+      outgoing.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
+      outgoing.end(JSON.stringify(interrupted));
       return;
     }
     if (url.pathname === '/__calls') {
@@ -131,7 +153,8 @@ const server = createServer(async (incoming, outgoing) => {
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
-      const result = draftResponse(incoming.method, url.pathname, payload) ?? await worker.fetch(
+      const result = draftResponse(incoming.method, url.pathname, payload)
+        ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
