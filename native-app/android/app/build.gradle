@@ -1,10 +1,12 @@
 plugins { id 'com.android.application' }
 
 android {
+    testBuildType "cloudPreview"
     namespace 'xyz.haoduoyu.personal'
     compileSdk 35
     buildToolsVersion '35.0.0'
     defaultConfig {
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         applicationId 'xyz.haoduoyu.personal'
         minSdk 26
         targetSdk 35
@@ -56,6 +58,8 @@ androidComponents {
     }
 }
 dependencies {
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
+    androidTestImplementation "androidx.test:runner:1.6.2"
     implementation 'androidx.work:work-runtime:2.9.1'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.webkit:webkit:1.12.1'
