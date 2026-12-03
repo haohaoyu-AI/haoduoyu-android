@@ -27,8 +27,8 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
-PKG = "xyz.haoduoyu.personal.pwashell"
-ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
+PKG = "xyz.haoduoyu.personal.livepwa"
+LAUNCHER = "xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"
 EMULATOR_HOST = HOST  # adb reverse, same request body and headers as the production WebView
@@ -179,7 +179,7 @@ def wait_for_labels(labels, seconds=25):
 
 def launch(scenario, extra=None, fallback=False, first_frame=False, observe_today=False):
     adb("logcat", "-c", check=False)
-    command = f"am start-activity -W -n {ACT} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    command = f"am start-activity -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
         command += f" --es {EXTRA} {extra}"
     started = sh(command)
@@ -658,6 +658,45 @@ def prepare_phone():
     sh("cmd alarm set-timezone Asia/Shanghai")
 
 
+def verify_first_offline_draft():
+    sh(f"pm clear {PKG}")
+    set_network(False)
+    launch("fresh install offline", extra=EMULATOR_HOST, fallback=True)
+    assert wait_for_labels(["需要联网一次"])
+    field = find_node(ui_nodes(), "断网待办草稿")
+    x1, y1, x2, y2 = bounds(field)
+    tap((x1+x2)/2, (y1+y2)/2)
+    raw = " 761209 "
+    for char in raw:
+        sh("input keyevent KEYCODE_" + ("SPACE" if char == " " else char))
+    assert find_node(ui_nodes(), "断网待办草稿").get("text") == raw, "IME changed the offline draft"
+    sh(f"am force-stop {PKG}")
+    launch("offline draft restart", fallback=True)
+    assert find_node(ui_nodes(save_as="apk-fresh-offline-ui"), "断网待办草稿").get("text") == raw
+    (OUT / "apk-fresh-offline.png").write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+    set_network(True)
+    assert wait_for_labels([raw.strip(), "每日待办"], 45), "automatic reconnect or draft transfer failed"
+    input_value = "document.querySelector('#todo-text').value"
+    assert dom(input_value) == raw, "raw draft changed during handoff"
+    with urlopen(HOST + "/__calls", timeout=5) as response:
+        assert not any(c.get("text") == raw.strip() for c in json.load(response)), "draft submitted automatically"
+    assert tap_web("#todo-form button[type=submit]")
+    matches = "Array.from(document.querySelectorAll('#todo-items .daily-todo-text')).filter(n=>n.textContent === '761209').length"
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if dom(matches) == 1 and dom(input_value) == "":
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError("the website did not add the trimmed draft and clear its input")
+    sh(f"am force-stop {PKG}")
+    launch("submitted first offline draft after restart")
+    assert wait_for_labels([raw.strip()]) and dom(matches) == 1 and dom(input_value) == "", "submitted draft refilled"
+    report["first_offline_draft"] = {"entered": raw, "submitted": raw.strip(), "rows_after_restart": 1,
+                                     "field_after_restart": dom(input_value)}
+    save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -681,33 +720,10 @@ def main():
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
-    set_network(False)
-    launch("fresh install offline", extra=EMULATOR_HOST, fallback=True)
-    assert wait_for_labels(["需要联网一次"]), "missing first offline page"
-    field = find_node(ui_nodes(), "断网待办草稿")
-    x1,y1,x2,y2 = bounds(field)
-    tap((x1+x2)/2, (y1+y2)/2)
-    # Digit key events avoid Pinyin composing, and we verify the text before killing the process.
-    for digit in "761209":
-        sh("input keyevent KEYCODE_" + digit)
-    assert wait_for_labels(["761209"]), "IME did not enter the fixture draft"
-    sh(f"am force-stop {PKG}")
-    launch("offline draft restart", fallback=True)
-    assert wait_for_labels(["761209"]), "offline draft lost"
-    ui_nodes(save_as="apk-fresh-offline-ui")
-    (OUT / "apk-fresh-offline.png").write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
-    set_network(True)
-    assert wait_for_labels(["761209", "每日待办"], 45), "automatic reconnect or draft transfer failed"
+    launch("fresh install online", extra=EMULATOR_HOST)
     viewport = tuple(dom("[innerWidth,innerHeight,devicePixelRatio]"))
     report["viewport_css"] = list(viewport)
     assert viewport == TARGET and dom("navigator.language").startswith("zh"), (viewport,dom("navigator.language"))
-    assert dom("document.querySelector('#todo-text').value") == "761209"
-    assert fill_web("#todo-text", "X")
-    web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown","windowsVirtualKeyCode":8,"key":"Backspace"})
-    web_command("Input.dispatchKeyEvent", {"type":"keyUp","windowsVirtualKeyCode":8,"key":"Backspace"})
-    hide_keyboard()
-    dom("document.activeElement.blur()")
-    assert dom("document.querySelector('#todo-text').value") == ""
     wait_for_worker()
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
@@ -856,6 +872,7 @@ def main():
         screencap("skin-" + skin, box)
         compare("skin-" + skin, "网站皮肤 · " + skin)
     submit_reference_note()
+    verify_first_offline_draft()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
@@ -871,7 +888,7 @@ def main():
         suggest = method == "POST" and path == "/api/v1/note-suggest" and call.get("text") == "apk-note-write-209"
         if not ((method,path) in allowed or note or check or suggest) or not call["publicWrite"] or call["origin"] != HOST:
             fail(f"隔离夹具收到意外写入 {method} {path}")
-    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209"):
+    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209", "761209"):
         receipts = [c for c in writes if c.get("text") == value and c["path"] != "/api/v1/note-suggest"
                     and c["status"] in (200, 201)]
         if len(receipts) != 1:
@@ -879,7 +896,7 @@ def main():
     if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
                              and c.get("completed") is True and c["status"] == 200 for c in writes):
         fail("夹具未收到新增待办的勾选")
-    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "761209") for c in writes):
+    if any(c.get("text") in ("apk-note-draft-209", "first-note-209") for c in writes):
         fail("未提交的草稿被写入夹具")
     def note_contract(agent):
         return [(c["method"], re.sub(r"/[0-9a-f-]{36}$", "/{id}", c["path"]), c["status"],

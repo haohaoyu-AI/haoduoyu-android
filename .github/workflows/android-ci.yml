@@ -35,7 +35,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50200' versionName='5.2.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa' versionCode='50200' versionName='5.2.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - name: Run synthetic JVM and native render tests
@@ -118,7 +118,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
             > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/cloudPreview/app-cloudPreview.apk | grep 'Android Debug'
-          grep -F "package: name='xyz.haoduoyu.personal.pwashell' versionCode='50200' versionName='5.2.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa' versionCode='50200' versionName='5.2.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
       - name: Record APK checksum and verify the website is absent
         working-directory: native-app/android/app/build/outputs/apk/cloudPreview
@@ -182,8 +182,9 @@ jobs:
           if-no-files-found: error
   cold-start:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
-    # head, offline and online, with and without local records, plus an in-place upgrade.
+    # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
+    needs: pwa-parity
     timeout-minutes: 50
     runs-on: ubuntu-latest
     env:
@@ -199,30 +200,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build the base and head previews with one debug key
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Build the PR base and verify both installable packages
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
-          mkdir -p "$RUNNER_TEMP/apks" validation/cold-start
-          for side in base head; do
-            root="$GITHUB_WORKSPACE"; [ "$side" = base ] && root="$RUNNER_TEMP/base"
-            cd "$root/native-app/android"
-            sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-            gradle --console=plain :app:assembleCloudPreview
-            name=after; [ "$side" = base ] && name=before
-            cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/apks/$name.apk"
-          done
+          mkdir -p validation/cold-start
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          cd "$RUNNER_TEMP/base/native-app/android"
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleCloudPreview
+          cp app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/base.apk"
           cd "$GITHUB_WORKSPACE"
           bt="$ANDROID_HOME/build-tools/35.0.0"
-          for name in before after; do
-            "$bt/aapt" dump badging "$RUNNER_TEMP/apks/$name.apk" > "validation/cold-start/$name-badging.txt"
-            "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/apks/$name.apk" | grep 'certificate SHA-256' > "$RUNNER_TEMP/$name-cert.txt"
+          for side in base head; do
+            apk="$RUNNER_TEMP/base.apk"
+            if [ "$side" = head ]; then apk="$RUNNER_TEMP/candidate/app-cloudPreview.apk"; fi
+            "$bt/aapt" dump badging "$apk" > "validation/cold-start/$side-badging.txt"
+            "$bt/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "validation/cold-start/$side-cert.txt"
           done
-          cmp "$RUNNER_TEMP/before-cert.txt" "$RUNNER_TEMP/after-cert.txt"
-          echo "base $BASE_SHA, head $HEAD_SHA (merge $(git rev-parse HEAD))" > validation/cold-start/builds.txt
+          if cmp -s validation/cold-start/{base,head}-cert.txt; then
+            echo "Expected independently signed packages for the coexistence test" >&2
+            exit 1
+          fi
+          echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
@@ -257,7 +265,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/pwa_cold_start.py --before ${{ runner.temp }}/apks/before.apk --after ${{ runner.temp }}/apks/after.apk
+          script: python3 .github/scripts/pwa_cold_start.py --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

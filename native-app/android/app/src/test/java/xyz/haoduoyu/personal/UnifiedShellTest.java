@@ -85,7 +85,7 @@ public final class UnifiedShellTest {
         assertNull(jobs.getPendingJob(27260));assertNull(jobs.getPendingJob(27261));
         if ("cloudPreview".equals(BuildConfig.BUILD_TYPE)) {
             assertEquals("5.2.0-preview",BuildConfig.VERSION_NAME); assertEquals(50200,BuildConfig.VERSION_CODE);
-            assertEquals("xyz.haoduoyu.personal.pwashell",BuildConfig.APPLICATION_ID);
+            assertEquals("xyz.haoduoyu.personal.livepwa",BuildConfig.APPLICATION_ID);
         } else assertTrue(BuildConfig.VERSION_NAME.startsWith("4.0.0-native-preview.1"));assertTrue("Native releases must upgrade the old code 7", BuildConfig.VERSION_CODE > 7);
     }
     @Test public void fixedNativeEventsAreNotEvaluatedWhenTheCurrentTopLevelDocumentIsForeign() throws Exception {

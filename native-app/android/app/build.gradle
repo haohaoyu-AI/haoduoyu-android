@@ -24,10 +24,10 @@ android {
         }
         cloudPreview {
             initWith release
-            // A new package: installs next to the Edge PWA, the 3.0.2 app and 5.0.x previews without removing them.
-            applicationIdSuffix '.pwashell'
+            // A new package: installs next to the Edge PWA, the native apps and the bundled 5.1 preview without removing them.
+            applicationIdSuffix '.livepwa'
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', '好多鱼·体验版'
+            resValue 'string', 'app_name', '好多鱼'
         }
     }
     compileOptions {

@@ -1,11 +1,15 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.text.InputType;
+import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 
 import org.junit.After;
 import org.junit.Test;
@@ -18,6 +22,7 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Map;
 
@@ -88,5 +93,18 @@ public final class PwaShellActivityTest {
         assertEquals("首装断网的合成待办", new FirstOfflinePage.DraftStore(RuntimeEnvironment.getApplication()).text());
         assertTrue(drafts.save(""));
         assertFalse(drafts.pending());
+    }
+
+    @Test public void pastedOfflineDraftFitsTheWebsiteInputAndPreservesOuterSpaces() {
+        Context context = RuntimeEnvironment.getApplication();
+        FirstOfflinePage.DraftStore drafts = new FirstOfflinePage.DraftStore(context);
+        FirstOfflinePage page = new FirstOfflinePage(context, drafts, FirstOfflinePage.Palette.fallback(), () -> {});
+        ArrayList<View> matches = new ArrayList<>();
+        page.view().findViewsWithText(matches, "断网待办草稿", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        EditText input = (EditText) matches.get(0);
+        assertEquals(0, input.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setText(" 买\r\n牛奶 ");
+        assertEquals(" 买 牛奶 ", input.getText().toString());
+        assertEquals(" 买 牛奶 ", drafts.text());
     }
 }

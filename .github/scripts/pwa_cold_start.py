@@ -1,4 +1,4 @@
-"""Compare PR base and head with the same emulator, signing key and isolated website."""
+"""Compare PR base and head with separate app identities on the same emulator and isolated website."""
 from contextlib import contextmanager
 import argparse
 import json
@@ -13,6 +13,8 @@ import cold_start as metrics
 import pwa_parity as phone
 
 OUT = Path("validation/cold-start")
+BASE_PACKAGE = "xyz.haoduoyu.personal.pwashell"
+HEAD_PACKAGE = phone.PKG
 
 
 def capture(label, online, fallback=False, expected=()):
@@ -100,16 +102,16 @@ def main():
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     phone.OUT = OUT
-    metrics.PKG = phone.PKG
     phone.prepare_phone()
     # Reading process mappings and sockets needs root again after the locale reboot.
     phone.adb("root")
     phone.adb("wait-for-device")
     phone.sh("wm size 720x1600")
     phone.sh("wm density 320")
-    for label, apk in (("base", args.before), ("head", args.after)):
+    old_drafts = {"#todo-text": "cold-old-today-draft", "#todo-future-text": "cold-old-future-draft"}
+    for label, apk, package in (("base", args.before, BASE_PACKAGE), ("head", args.after, HEAD_PACKAGE)):
+        phone.PKG = metrics.PKG = package
         with empty_workspace(label):
-            phone.adb("uninstall", phone.PKG, check=False)
             phone.adb("install", apk, timeout=240)
             capture(label+"-first-offline", False, fallback=label=="head")
             capture(label+"-first-online", True)
@@ -120,34 +122,32 @@ def main():
             capture(label+"-cached-offline", False, expected=records)
             capture(label+"-cached-online", True, expected=records)
             if label == "base":
-                # A real unsent note proves the local website profile survives the update.
-                draft = "cold-upgrade-local-draft"
-                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
-                assert phone.tap_web("[data-notes-action=new]")
-                assert phone.type_note(draft)
+                assert phone.fill_web("#todo-text", old_drafts["#todo-text"])
                 phone.hide_keyboard()
-                assert phone.tap_web(".mobile-nav-item[data-nav=todos]")
-                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
-                assert phone.recover_note(draft)
-                # Wait for the website's normal durable draft flush before replacing the process.
-                phone.dom("""(async () => {
-                    const writes = [];
-                    window.dispatchEvent(new CustomEvent('haoduoyu:before-refresh', {detail:{
-                        waitUntil:p=>writes.push(p), onFailure:()=>{}
-                    }}));
-                    await Promise.all(writes);
-                    return true;
-                })()""")
-                phone.adb("install", "-r", args.after)
-                capture("upgrade-online", True, expected=records)
-                phone.wait_for_worker()
-                capture("upgrade-cached-offline", False, expected=records)
-                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
-                assert phone.recover_note(draft), "local note draft missing after same-signature upgrade"
-                with urlopen(phone.HOST + "/__calls", timeout=3) as response:
-                    assert all(call.get("text") != draft for call in json.load(response)), "unsubmitted note reached fixture"
-                phone.report["upgrade_local_draft"] = "recovered offline; no server write"
+                assert phone.tap_web(".todo-page-tab[data-panel=future]")
+                assert phone.fill_web("#todo-future-text", old_drafts["#todo-future-text"])
+                phone.hide_keyboard()
+                phone.sh(f"am force-stop {BASE_PACKAGE}")
+            else:
+                for installed in (BASE_PACKAGE, HEAD_PACKAGE):
+                    component = phone.sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                                         f"-c android.intent.category.LAUNCHER {installed}").strip().splitlines()[-1]
+                    assert component == f"{installed}/{phone.LAUNCHER}", component
+                assert phone.dom("document.querySelector('#todo-text').value") == ""
+                assert phone.tap_web(".todo-page-tab[data-panel=future]")
+                assert phone.dom("document.querySelector('#todo-future-text').value") == ""
+                phone.sh(f"am force-stop {HEAD_PACKAGE}")
+                phone.PKG = metrics.PKG = BASE_PACKAGE
+                capture("base-coinstalled-offline", False, expected=[f"cold-base-{i}" for i in range(3)])
+                assert phone.dom("document.querySelector('#todo-text').value") == old_drafts["#todo-text"]
+                assert phone.tap_web(".todo-page-tab[data-panel=future]")
+                assert phone.dom("document.querySelector('#todo-future-text').value") == old_drafts["#todo-future-text"]
+                phone.ui_nodes(save_as="base-coinstalled-future")
+                phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, HEAD_PACKAGE],
+                                               "old_unsent_drafts": old_drafts, "head_drafts_empty": True}
                 phone.save_report()
+            with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+                assert all(c.get("text") not in old_drafts.values() for c in json.load(response))
 
 
 if __name__ == "__main__":

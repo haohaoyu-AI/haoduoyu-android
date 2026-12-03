@@ -9,7 +9,6 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -123,10 +122,13 @@ final class FirstOfflinePage {
         draft.setContentDescription("断网待办草稿");
         draft.setHint("今天想完成什么？");
         draft.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        draft.setMinLines(3);
-        draft.setGravity(Gravity.TOP | Gravity.START);
-        draft.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        draft.setFilters(new InputFilter[]{new InputFilter.LengthFilter(500)}); // The website's to-do limit.
+        draft.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        draft.setSingleLine(true);
+        // Pasted lines also have to fit the website's single-line to-do field.
+        draft.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
+            String input = source.subSequence(start, end).toString();
+            return input.contains("\n") || input.contains("\r") ? input.replaceAll("\\r\\n|[\\r\\n]", " ") : null;
+        }, new InputFilter.LengthFilter(500)});
         draft.setPadding(dp(14), dp(12), dp(14), dp(12));
         draft.setText(drafts.text());
         column.addView(draft, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

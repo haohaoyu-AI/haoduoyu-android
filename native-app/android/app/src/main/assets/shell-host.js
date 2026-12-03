@@ -68,9 +68,17 @@
       input.dispatchEvent(new Event("input", {bubbles:true}));
     };
     restore();
+    const rows = () => document.querySelectorAll("#todo-items li[data-id]");
+    let submitted;
+    document.addEventListener("submit", e => {
+      if (e.target.id !== "todo-form" || field?.form !== e.target) return;
+      submitted = {text:field.value.trim(), date:e.target.dataset.date, ids:new Set(Array.from(rows(), row => row.dataset.id))};
+    }, true);
     const changes = new MutationObserver(() => {
-      if (field?.isConnected && !field.value && Array.from(document.querySelectorAll("#todo-items .daily-todo-text"))
-          .some(item => item.textContent === draft)) {
+      const input = document.querySelector("#todo-text");
+      if (submitted?.text && submitted.text === draft.trim() && input?.value === "" &&
+          input.form?.dataset.date === submitted.date && Array.from(rows()).some(row =>
+            !submitted.ids.has(row.dataset.id) && row.querySelector(".daily-todo-text")?.textContent.trim() === submitted.text)) {
         draft = "";
         send({draft});
         changes.disconnect();

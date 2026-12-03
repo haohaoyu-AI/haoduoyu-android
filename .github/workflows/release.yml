@@ -61,7 +61,7 @@ jobs:
           env = os.environ
           badging = (Path(env["RUNNER_TEMP"]) / "badging.txt").read_text()
           package = re.search(
-              r"^package: name='xyz\.haoduoyu\.personal\.pwashell' versionCode='\d+' versionName='([^']+)'",
+              r"^package: name='xyz\.haoduoyu\.personal\.livepwa' versionCode='\d+' versionName='([^']+)'",
               badging, re.MULTILINE)
           if not package:
               sys.exit("Expected an installable haoduoyu PWA-shell preview APK")

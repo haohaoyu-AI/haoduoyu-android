@@ -265,7 +265,7 @@ public final class PwaShellActivity extends Activity {
                 if (load != generation || !trustedPage()) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
-                    if (data.has("draft") && drafts.pending()) drafts.save(data.getString("draft"));
+                    if (data.has("draft") && !drafts.text().isEmpty()) drafts.save(data.getString("draft"));
                     if (data.has("status")) {
                         Integer status = LiveSite.parseColor(data.optString("status"));
                         Integer nav = LiveSite.parseColor(data.optString("nav"));
