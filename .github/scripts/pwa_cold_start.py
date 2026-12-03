@@ -92,6 +92,9 @@ def main():
     # On the API 34 CI image, Play Services restarts after the network transition.
     # Android kills every client of its downloadable-font provider (exit reason 12).
     # Measure both builds with the image's installed fonts.
+    # The locale reboot restores adbd to the shell UID on this userdebug image.
+    phone.adb("root")
+    phone.adb("wait-for-device")
     provider = "com.google.android.gms/.fonts.provider.FontsProvider"
     disabled = phone.sh("pm disable --user 0 " + provider)
     if "disabled" not in disabled:
