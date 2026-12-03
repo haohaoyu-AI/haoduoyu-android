@@ -120,13 +120,34 @@ def main():
             capture(label+"-cached-offline", False, expected=records)
             capture(label+"-cached-online", True, expected=records)
             if label == "base":
-                # A browser-profile marker can never come back from the fixture server.
-                phone.dom("localStorage.setItem('synthetic-upgrade','base-profile')")
+                # A real unsent note proves the local website profile survives the update.
+                draft = "cold-upgrade-local-draft"
+                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
+                assert phone.tap_web("[data-notes-action=new]")
+                assert phone.type_note(draft)
+                phone.hide_keyboard()
+                assert phone.tap_web(".mobile-nav-item[data-nav=todos]")
+                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
+                assert phone.recover_note(draft)
+                # Wait for the website's normal durable draft flush before replacing the process.
+                phone.dom("""(async () => {
+                    const writes = [];
+                    window.dispatchEvent(new CustomEvent('haoduoyu:before-refresh', {detail:{
+                        waitUntil:p=>writes.push(p), onFailure:()=>{}
+                    }}));
+                    await Promise.all(writes);
+                    return true;
+                })()""")
                 phone.adb("install", "-r", args.after)
                 capture("upgrade-online", True, expected=records)
-                assert phone.dom("localStorage.getItem('synthetic-upgrade')") == "base-profile"
                 phone.wait_for_worker()
                 capture("upgrade-cached-offline", False, expected=records)
+                assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
+                assert phone.recover_note(draft), "local note draft missing after same-signature upgrade"
+                with urlopen(phone.HOST + "/__calls", timeout=3) as response:
+                    assert all(call.get("text") != draft for call in json.load(response)), "unsubmitted note reached fixture"
+                phone.report["upgrade_local_draft"] = "recovered offline; no server write"
+                phone.save_report()
 
 
 if __name__ == "__main__":
