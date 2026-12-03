@@ -180,6 +180,8 @@ def wait_for_labels(labels, seconds=25):
 
 def launch(scenario, extra=None, fallback=False, first_frame=False, observe_today=False):
     adb("logcat", "-c", check=False)
+    if PKG == "xyz.haoduoyu.personal.livepwa":
+        sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     command = f"am start-activity -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
         command += f" --es {EXTRA} {extra}"

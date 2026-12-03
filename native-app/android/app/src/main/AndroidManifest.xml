@@ -71,6 +71,11 @@
         <activity android:name=".modules.AuditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
         <activity android:name=".modules.TodoMonthActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
         <activity android:name=".modules.TodoFeaturesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
+        <receiver android:name=".live.TodayWidget" android:exported="false" android:label="今日待办">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/live_today_widget"/>
+        </receiver>
+        <service android:name=".live.TodayList" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false"/>
         <receiver android:name=".TodayWidget" android:exported="false" android:label="@string/widget_today">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/><action android:name="android.intent.action.DATE_CHANGED"/><action android:name="android.intent.action.TIMEZONE_CHANGED"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/today_widget_info"/>
