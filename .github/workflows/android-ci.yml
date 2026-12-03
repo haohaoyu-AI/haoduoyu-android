@@ -27,9 +27,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build debug-signed preview
+      - name: Build the unsigned preview
         working-directory: native-app/android
         run: gradle --console=plain :app:assembleCloudPreview
+      - name: Sign and verify the installable preview
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash .github/scripts/sign_cloud_preview.sh
       - name: Check the installable APK identity
         working-directory: native-app/android
         run: |
@@ -40,7 +47,6 @@ jobs:
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
       - name: Record APK checksum and verify the website is absent
         working-directory: native-app/android/app/build/outputs/apk/cloudPreview
         run: |
@@ -50,7 +56,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cloud-preview
-          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk*
+          path: |
+            native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
+            native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk.sha256
           if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android

@@ -35,11 +35,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build the debug-signed cloud preview
+      - name: Build the unsigned cloud preview
         working-directory: native-app/android
         run: |
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleCloudPreview
+      - name: Sign and verify the installable preview
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash .github/scripts/sign_cloud_preview.sh
       - name: Check APK identity and prepare the assets and release notes
         id: package
         shell: bash
@@ -47,8 +54,6 @@ jobs:
           set -euo pipefail
           apk=native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           build_tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt"
-          grep -F 'CN=Android Debug' "$RUNNER_TEMP/signer.txt"
           "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           mkdir bundle
           python3 - "$apk" <<'PY'

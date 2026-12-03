@@ -24,15 +24,15 @@
 ## 构建和验证
 
 - **只在 GitHub Actions 构建和运行测试。** 本机可读改源码、检查差异、提交、推分支、用 `gh` 看日志或下载成品。本机不装 JDK、Android SDK，不运行 Gradle、模拟器、单测或截图测试。
-- **Android CI**（`.github/workflows/android-ci.yml`）随 PR 运行。在 `native-app/android/` 执行 `gradle :app:assembleCloudPreview` 和 `gradle :app:testCloudPreviewUnitTest`，校验 APK 的包名、版本与调试签名，生成合成截图。用 `gh pr checks` 看检查项，失败时用 `gh run view <run-id> --log-failed` 查原因。APK 在 `cloud-preview`，新截图在 `android-visual-after`。
+- **Android CI**（`.github/workflows/android-ci.yml`）随 PR 运行。在 `native-app/android/` 执行 `gradle :app:assembleCloudPreview` 和 `gradle :app:testCloudPreviewUnitTest`，校验 APK 的包名、版本与固定签名，生成合成截图。用 `gh pr checks` 看检查项，失败时用 `gh run view <run-id> --log-failed` 查原因。APK 在 `cloud-preview`，新截图在 `android-visual-after`。
 - **冷启动实测**（同一工作流的 `cold-start` 作业）在 Android 14 模拟器上，实测 PR base 和本分支。每个包依次全新安装，断网、联网各冷启动一次；再经快记写入三条合成待办，断网、联网各冷启动一次；同包名时用同一调试签名验证原地升级；轻量版与旧包并存时，使用不同签名，并验证安装新包后仍可从旧图标找回两类待办草稿。产物 `android-cold-start` 含首帧和稳定后的截图、界面树、TotalTime 与 Fully drawn 耗时、应用套接字数和 WebView 映射数。轻量版脚本在 `.github/scripts/pwa_cold_start.py`，写入仅走隔离测试网站。
-- **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签；含 `-preview` 的标签创建预发布。Release 附件包含调试签名的体验 APK 和 SHA-256 文件。
+- **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签；含 `-preview` 的标签创建预发布。Release 附件包含固定签名的体验 APK 和 SHA-256 文件。
 
 ## 分支、签名和数据
 
 - 从最新工作分支拉 `codex/<主题>` 或 `claude/<主题>`。PR 的 base 填上一层工作分支；这次体验版是 `codex/app-v5-parity-ux` → `codex/native-web-parity-1130`。不直接推 main。合并、打发布标签及发布只由主人决定。
 - 提交信息用 `类型: 简述`，类型从 `feat`、`fix`、`docs`、`ci`、`refactor`、`test`、`chore` 中选，例如 `ci: 校验体验 APK 的签名与版本`。PR 按仓库模板填写。
-- 签名证书、keystore、口令、令牌一律不进 Git 或 Actions 日志。体验包使用 Actions 构建机的调试签名，无需提交签名文件。
+- 签名证书、keystore、口令、令牌一律不进 Git 或 Actions 日志。从 5.2.1-preview 起，体验包由 CI 在 Gradle 构建后单独签名，并核对固定证书指纹。后续体验包保持包名与签名，可原地升级。
 - 客户端会连接正式网站。测试只用合成数据和模拟接口，禁止拿生产数据测试或向生产写入。保留本机草稿、待同步记录和冲突双方内容。未核准的写入契约先按只读处理。
 
 ## 每个阶段结束

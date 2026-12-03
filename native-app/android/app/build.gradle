@@ -26,7 +26,8 @@ android {
             initWith release
             // Independent of the signed 5.2.0 trial already in use, as well as the bundled 5.1 app.
             applicationIdSuffix '.livepwa.preview2'
-            signingConfig signingConfigs.debug
+            // CI signs the aligned artifact in a separate step after Gradle exits.
+            signingConfig null
             resValue 'string', 'app_name', '好多鱼·新版'
         }
     }
