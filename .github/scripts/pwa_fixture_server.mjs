@@ -103,15 +103,9 @@ const readings = new Map([
   ['明天买牛奶', {when:'day', date:tomorrow, text:'买牛奶'}],
   ['下周取快递', {when:'next_week', period:periodFor('next_week'), text:'取快递'}],
 ]);
-let rejectMilkOnce = true;
 function draftResponse(method, path, payload) {
-  if (method !== 'POST') return null;
-  if (path === '/api/v1/todo-parse' && readings.has(payload.text)) {
+  if (method === 'POST' && path === '/api/v1/todo-parse' && readings.has(payload.text)) {
     return Response.json({data:{needs_model:true, kind:'once', ...readings.get(payload.text)}});
-  }
-  if (rejectMilkOnce && path === '/api/v1/todos' && payload.date === tomorrow && payload.text === '买牛奶') {
-    rejectMilkOnce = false;
-    return Response.json({error:{code:'VALIDATION_ERROR', message:'合成保存失败'}}, {status:422});
   }
   return null;
 }

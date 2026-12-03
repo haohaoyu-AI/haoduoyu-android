@@ -766,21 +766,36 @@ def verify_routed_draft(raw, title, future=False):
 
     propose()
     assert creates() == [], "reading a sentence created a record"
+    recovered = {}
     if not future:
         assert tap_web("#todo-smart .todo-smart-actions button:last-child")
         restart("after cancelling", raw)
+        recovered["cancelled"] = dom(DRAFT_INPUT)
         assert creates() == [], "cancelling created a record"
         propose()
+        # The site accepts a save when its local transaction commits, then syncs
+        # that operation in the background. Fail the actual save before it commits.
+        dom("""(() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function(record, ...args) {
+                if (this.name === "outbox" && record.body?.text === "买牛奶") {
+                    IDBObjectStore.prototype.put = put;
+                    throw new DOMException("合成保存失败", "QuotaExceededError");
+                }
+                return put.call(this, record, ...args);
+            };
+        })()""")
         assert tap_web(confirm)
         wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-error')?.textContent"),
                    "合成保存失败", "injected rejection")
         restart("after rejected save", raw)
-        assert [c["status"] for c in creates()] == [422]
+        recovered["save_failed"] = dom(DRAFT_INPUT)
+        assert creates() == [], "failed local transaction created a record"
         propose()
     assert tap_web(confirm)
     wait_value(lambda: dom(DRAFT_INPUT), "", "website consumed the submitted draft")
+    wait_value(lambda: [c["status"] for c in creates()], [201], "successful create on the fixture")
     receipts = creates()
-    assert [c["status"] for c in receipts] == ([201] if future else [422, 201]), receipts
     saved = receipts[-1]
     if future:
         week = (today + timedelta(weeks=1)).isocalendar()
@@ -803,11 +818,14 @@ def verify_routed_draft(raw, title, future=False):
     assert tap_web(navigate)
     if not future:
         wait_value(lambda: dom("document.querySelector('#todo-form').dataset.date"), tomorrow, "selected date")
-    row_ids = "Array.from(document.querySelectorAll(" + json.dumps(target_list + " .daily-todo-text") + ")).filter(" + (
-        "n=>n.textContent.trim()===" + json.dumps(title) + ").map(n=>n.control.dataset." + ("futureTodoId" if future else "todoId") + ")")
+    labels = json.dumps(target_list + " .daily-todo-text")
+    id_key = "futureTodoId" if future else "todoId"
+    row_ids = (f"Array.from(document.querySelectorAll({labels})).filter(label => label.textContent.trim() === {json.dumps(title)})"
+               f".map(label => label.control.dataset.{id_key})")
     wait_value(lambda: dom(row_ids), [saved["id"]], "single persisted row on its destination")
     assert creates() == receipts, "restart created another record"
-    report.setdefault("routed_drafts", {})[scenario] = {"raw": raw, "title": title, "destination": expected_period if future else tomorrow,
+    report.setdefault("routed_drafts", {})[scenario] = {"raw": raw, "title": title, "restored_after_restart": recovered,
+        "destination": expected_period if future else tomorrow,
         "create_statuses": [c["status"] for c in receipts], "row_ids_after_restart": dom(row_ids), "native_after_save": native_text()}
     save_report()
     return saved["id"]
