@@ -150,7 +150,7 @@ jobs:
           <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
           XML
           fc-cache -f > /dev/null
-          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0 uiautomator2==3.2.10
           python -m playwright install --with-deps chromium
       - name: Enable KVM for the emulator
         run: |

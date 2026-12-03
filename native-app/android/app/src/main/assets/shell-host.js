@@ -70,23 +70,55 @@
     restore();
     const rows = () => document.querySelectorAll("#todo-items li[data-id]");
     let submitted;
+    // The site chooses the date and title. Remember the proposal the owner confirms,
+    // including confirmation via Enter, without parsing dates or opening another list.
+    const rememberProposal = () => {
+      if (!submitted || submitted.raw !== field.value.trim()) return;
+      const proposal = document.querySelector("#todo-smart .todo-smart-line");
+      if (!proposal) return;
+      const place = proposal.querySelector(".todo-smart-day")?.textContent.trim();
+      submitted.destination = place?.startsWith("加到 ") ? place.slice(3).trim() : "";
+      submitted.title = proposal.querySelector(".todo-smart-text")?.textContent.trim() || submitted.raw;
+    };
     document.addEventListener("submit", e => {
       if (e.target.id !== "todo-form" || field?.form !== e.target) return;
-      submitted = {text:field.value.trim(), date:e.target.dataset.date, ids:new Set(Array.from(rows(), row => row.dataset.id))};
+      const raw = field.value.trim();
+      submitted = {raw, title:raw, date:e.target.dataset.date, ids:new Set(Array.from(rows(), row => row.dataset.id))};
+      if (document.querySelector("#todo-smart button.primary")) rememberProposal();
+    }, true);
+    document.addEventListener("click", e => {
+      const button = e.target.closest("#todo-smart button");
+      if (!button || !submitted) return;
+      if (button.matches(".primary")) rememberProposal();
+      else {
+        // "按原文添加" submits the original title to the displayed date.
+        submitted.destination = "";
+        submitted.title = submitted.raw;
+      }
     }, true);
     const changes = new MutationObserver(() => {
       const input = document.querySelector("#todo-text");
-      if (submitted?.text && submitted.text === draft.trim() && input?.value === "" &&
-          input.form?.dataset.date === submitted.date && Array.from(rows()).some(row =>
-            !submitted.ids.has(row.dataset.id) && row.querySelector(".daily-todo-text")?.textContent.trim() === submitted.text)) {
-        draft = "";
-        send({draft});
-        changes.disconnect();
-      } else restore();
+      if (submitted?.raw && submitted.raw === draft.trim() && input?.value === "" && input.form?.dataset.date === submitted.date) {
+        // A different day's row is absent from this list. The website acknowledges
+        // its actual destination here only after its own save has succeeded.
+        const status = document.querySelector("#todo-status")?.textContent.trim();
+        const destination = submitted.destination;
+        const savedElsewhere = destination && (status === "已添加到 " + destination || status === "已加到未来待办 · " + destination);
+        const savedHere = Array.from(rows()).some(row => !submitted.ids.has(row.dataset.id) &&
+          row.querySelector(".daily-todo-text")?.textContent.trim() === submitted.title);
+        if (savedElsewhere || savedHere) {
+          draft = "";
+          send({draft});
+          changes.disconnect();
+          return;
+        }
+      }
+      restore();
     });
     changes.observe(document.body, {childList:true, subtree:true});
     document.addEventListener("input", e => {
       if (!e.isTrusted || !draft || e.target !== field) return;
+      submitted = null;
       draft = field.value;
       send({draft});
     });

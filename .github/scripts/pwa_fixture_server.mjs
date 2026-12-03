@@ -96,6 +96,25 @@ for (const note of dataset.notes_today) {
 offset = 0;
 
 const calls = [];
+// Deterministic readings for the two device-entered sentences. Successful writes
+// still go through the website Worker and its real isolated database.
+const tomorrow = shift(day, 1);
+const readings = new Map([
+  ['明天买牛奶', {when:'day', date:tomorrow, text:'买牛奶'}],
+  ['下周取快递', {when:'next_week', period:periodFor('next_week'), text:'取快递'}],
+]);
+let rejectMilkOnce = true;
+function draftResponse(method, path, payload) {
+  if (method !== 'POST') return null;
+  if (path === '/api/v1/todo-parse' && readings.has(payload.text)) {
+    return Response.json({data:{needs_model:true, kind:'once', ...readings.get(payload.text)}});
+  }
+  if (rejectMilkOnce && path === '/api/v1/todos' && payload.date === tomorrow && payload.text === '买牛奶') {
+    rejectMilkOnce = false;
+    return Response.json({error:{code:'VALIDATION_ERROR', message:'合成保存失败'}}, {status:422});
+  }
+  return null;
+}
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
@@ -117,13 +136,15 @@ const server = createServer(async (incoming, outgoing) => {
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
-      const result = await worker.fetch(new Request(origin + url.pathname + url.search, {method: incoming.method, headers,
-        ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
+      const result = draftResponse(incoming.method, url.pathname, payload) ?? await worker.fetch(
+        new Request(url, {method: incoming.method, headers,
+          ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
-        text: payload.text, completed: payload.completed, fields: Object.keys(payload).sort(),
+        text: payload.text, id:payload.id, date:payload.date, period:payload.period,
+        completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;

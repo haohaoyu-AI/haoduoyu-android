@@ -13,6 +13,7 @@ Output (validation/pwa-parity): pwa-*.png, apk-*.png (WebView area), apk-*-full.
 phone screen), compare-*.png (PWA | APK | difference), report.json and summary.md.
 """
 import argparse
+from datetime import date, timedelta
 import hashlib
 import json
 import math
@@ -669,26 +670,53 @@ def prepare_phone():
     sh("cmd alarm set-timezone Asia/Shanghai")
 
 
-def verify_first_offline_draft():
+DRAFT_INPUT = "document.querySelector('#todo-text')?.value"
+
+
+def wait_value(read, expected, label):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        actual = read()
+        if actual == expected:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{label}: expected {expected!r}, saw {actual!r}")
+
+
+def first_offline_input(raw, scenario):
     sh(f"pm clear {PKG}")
     set_network(False)
-    launch("fresh install offline", extra=EMULATOR_HOST, fallback=True)
+    launch(scenario + " fresh install offline", extra=EMULATOR_HOST, fallback=True)
     assert wait_for_labels(["需要联网一次"])
-    field = find_node(ui_nodes(), "断网待办草稿")
-    x1, y1, x2, y2 = bounds(field)
-    tap((x1+x2)/2, (y1+y2)/2)
-    raw = " 761209 "
-    for char in raw:
-        sh("input keyevent KEYCODE_" + ("SPACE" if char == " " else char))
-    assert find_node(ui_nodes(), "断网待办草稿").get("text") == raw, "IME changed the offline draft"
+    if raw.isascii():
+        field = find_node(ui_nodes(), "断网待办草稿")
+        x1, y1, x2, y2 = bounds(field)
+        tap((x1+x2)/2, (y1+y2)/2)
+        for char in raw:
+            sh("input keyevent KEYCODE_" + ("SPACE" if char == " " else char))
+    else:
+        # adb input keyevent cannot compose Chinese. Use the native EditText's
+        # accessibility action, exercising the same TextWatcher and private store.
+        import uiautomator2
+        device = uiautomator2.connect()
+        try:
+            device(description="断网待办草稿").set_text(raw)
+        finally:
+            device.stop_uiautomator()
+    assert find_node(ui_nodes(), "断网待办草稿").get("text") == raw
     sh(f"am force-stop {PKG}")
-    launch("offline draft restart", fallback=True)
-    assert find_node(ui_nodes(save_as="apk-fresh-offline-ui"), "断网待办草稿").get("text") == raw
-    (OUT / "apk-fresh-offline.png").write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+    launch(scenario + " offline draft restart", fallback=True)
+    assert find_node(ui_nodes(save_as=scenario + "-offline-ui"), "断网待办草稿").get("text") == raw
+    (OUT / (scenario + "-offline.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
     set_network(True)
     assert wait_for_labels([raw.strip(), "每日待办"], 45), "automatic reconnect or draft transfer failed"
-    input_value = "document.querySelector('#todo-text').value"
-    assert dom(input_value) == raw, "raw draft changed during handoff"
+    assert dom(DRAFT_INPUT) == raw, "raw draft changed during handoff"
+
+
+def verify_first_offline_draft():
+    raw = " 761209 "
+    first_offline_input(raw, "apk-fresh")
+    input_value = DRAFT_INPUT
     with urlopen(HOST + "/__calls", timeout=5) as response:
         assert not any(c.get("text") == raw.strip() for c in json.load(response)), "draft submitted automatically"
     assert tap_web("#todo-form button[type=submit]")
@@ -708,6 +736,83 @@ def verify_first_offline_draft():
     save_report()
 
 
+def fixture_calls():
+    with urlopen(HOST + "/__calls", timeout=5) as response:
+        return json.load(response)
+
+
+def verify_routed_draft(raw, title, future=False):
+    scenario = "future" if future else "tomorrow"
+    first_offline_input(raw, scenario)
+    today = date.fromisoformat(dom("document.querySelector('#todo-form').dataset.date"))
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    target_list = "#todo-future-items" if future else "#todo-items"
+    target_route = "/api/v1/unscheduled-todos" if future else "/api/v1/todos"
+    confirm = "#todo-smart .todo-smart-actions button.primary"
+
+    def restart(reason, expected):
+        sh(f"am force-stop {PKG}")
+        launch(scenario + " " + reason)
+        wait_value(lambda: dom(DRAFT_INPUT), expected, reason)
+
+    def propose():
+        assert tap_web("#todo-form button[type=submit]")
+        wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-text')?.textContent"), title, "proposal title")
+        assert dom("document.querySelector('#todo-smart .todo-smart-day').textContent") == (
+            "加到 未来 · 下周" if future else "加到 明天")
+
+    def creates():
+        return [c for c in fixture_calls() if c["path"] == target_route and c["method"] == "POST" and c.get("text") == title]
+
+    propose()
+    assert creates() == [], "reading a sentence created a record"
+    if not future:
+        assert tap_web("#todo-smart .todo-smart-actions button:last-child")
+        restart("after cancelling", raw)
+        assert creates() == [], "cancelling created a record"
+        propose()
+        assert tap_web(confirm)
+        wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-error')?.textContent"),
+                   "合成保存失败", "injected rejection")
+        restart("after rejected save", raw)
+        assert [c["status"] for c in creates()] == [422]
+        propose()
+    assert tap_web(confirm)
+    wait_value(lambda: dom(DRAFT_INPUT), "", "website consumed the submitted draft")
+    receipts = creates()
+    assert [c["status"] for c in receipts] == ([201] if future else [422, 201]), receipts
+    saved = receipts[-1]
+    if future:
+        week = (today + timedelta(weeks=1)).isocalendar()
+        expected_period = f"{week.year}-W{week.week:02d}"
+        def periods():
+            return [c.get("period") for c in fixture_calls() if c["method"] == "PATCH" and c["status"] == 200
+                    and c["path"] == target_route + "/" + saved["id"] + "/period"]
+        wait_value(periods, [expected_period], "persisted future period")
+    else:
+        assert saved["date"] == tomorrow, saved
+
+    # Read the real preference before killing the process so a blank initial web
+    # field cannot pass while the native port is still about to restore an old draft.
+    def native_text():
+        pref = adb("exec-out", "cat", f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml")
+        return ET.fromstring(pref).findtext("./string[@name='text']", default="")
+    wait_value(native_text, "", "cleared native draft")
+    restart("after successful confirmation", "")
+    navigate = ".todo-page-tab[data-panel=future]" if future else "#todo-date-bar [data-action=todo-next]"
+    assert tap_web(navigate)
+    if not future:
+        wait_value(lambda: dom("document.querySelector('#todo-form').dataset.date"), tomorrow, "selected date")
+    row_ids = "Array.from(document.querySelectorAll(" + json.dumps(target_list + " .daily-todo-text") + ")).filter(" + (
+        "n=>n.textContent.trim()===" + json.dumps(title) + ").map(n=>n.control.dataset." + ("futureTodoId" if future else "todoId") + ")")
+    wait_value(lambda: dom(row_ids), [saved["id"]], "single persisted row on its destination")
+    assert creates() == receipts, "restart created another record"
+    report.setdefault("routed_drafts", {})[scenario] = {"raw": raw, "title": title, "destination": expected_period if future else tomorrow,
+        "create_statuses": [c["status"] for c in receipts], "row_ids_after_restart": dom(row_ids), "native_after_save": native_text()}
+    save_report()
+    return saved["id"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -723,6 +828,7 @@ def main():
     save_report()
 
     prepare_phone()
+    root_adb()
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
@@ -884,11 +990,14 @@ def main():
         compare("skin-" + skin, "网站皮肤 · " + skin)
     submit_reference_note()
     verify_first_offline_draft()
+    verify_routed_draft(" 明天买牛奶 ", "买牛奶")
+    future_draft_id = verify_routed_draft(" 下周取快递 ", "取快递", future=True)
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
     allowed = {
+        ("PATCH", "/api/v1/unscheduled-todos/" + future_draft_id + "/period"),
         ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
         ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
     }
