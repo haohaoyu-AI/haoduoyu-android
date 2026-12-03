@@ -1,0 +1,139 @@
+name: Android Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - CHANGELOG.md
+      - docs/install-preview.md
+      - native-app/android/app/build.gradle
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      apk: ${{ steps.package.outputs.apk }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the debug-signed cloud preview
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleCloudPreview
+      - name: Check APK identity and prepare the assets and release notes
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt"
+          grep -F 'CN=Android Debug' "$RUNNER_TEMP/signer.txt"
+          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          mkdir bundle
+          python3 - "$apk" <<'PY'
+          import os
+          import re
+          import shutil
+          import sys
+          from pathlib import Path
+
+          env = os.environ
+          badging = (Path(env["RUNNER_TEMP"]) / "badging.txt").read_text()
+          package = re.search(
+              r"^package: name='xyz\.haoduoyu\.personal\.paritypreview' versionCode='\d+' versionName='([^']+)'",
+              badging, re.MULTILINE)
+          if not package:
+              sys.exit("Expected an installable haoduoyu parity preview APK")
+          version = package[1]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
+              sys.exit(f"Unexpected APK version: {version}")
+          if env["GITHUB_REF_TYPE"] == "tag" and env["GITHUB_REF_NAME"] != f"v{version}":
+              sys.exit(f"Tag {env['GITHUB_REF_NAME']} does not match APK version {version}")
+
+          changelog = Path("CHANGELOG.md").read_text()
+          heading = rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}[ \t]*$"
+          headings = list(re.finditer(heading, changelog, re.MULTILINE))
+          if len(headings) != 1:
+              sys.exit(f"Expected one dated CHANGELOG section for {version}")
+          notes = re.split(r"^## ", changelog[headings[0].end():], maxsplit=1, flags=re.MULTILINE)[0].strip()
+          if not notes or not Path("docs/install-preview.md").is_file():
+              sys.exit("Missing release notes or installation guide")
+          guide = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/blob/{env['GITHUB_SHA']}/docs/install-preview.md"
+          bundle = Path("bundle")
+          (bundle / "notes.md").write_text(f"{notes}\n\n[OPPO 下载、安装和回退说明]({guide})\n")
+          asset = f"haoduoyu-android-{version}.apk"
+          shutil.copyfile(sys.argv[1], bundle / asset)
+          with open(env["GITHUB_OUTPUT"], "a") as output:
+              print(f"apk={asset}", file=output)
+          PY
+          cd bundle
+          sha256sum -- *.apk > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-bundle
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-bundle
+          path: bundle
+      - name: Publish the checked APK and its checksum
+        working-directory: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          APK: ${{ needs.package.outputs.apk }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          prerelease=false
+          flags=()
+          if [[ "$TAG" == *-preview* ]]; then
+            prerelease=true
+            flags+=(--latest=false)
+          fi
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == false ]]; then
+              # A retry must keep the published debug-signed binary and its original checksum.
+              gh release download "$TAG" -p "$APK" -p SHA256SUMS.txt -D published
+              (cd published && sha256sum --check SHA256SUMS.txt)
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft \
+              --prerelease="$prerelease" --title "好多鱼 Android ${TAG#v}" --notes-file notes.md
+          fi
+          gh release upload "$TAG" "$APK" SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease" "${flags[@]}" --notes-file notes.md

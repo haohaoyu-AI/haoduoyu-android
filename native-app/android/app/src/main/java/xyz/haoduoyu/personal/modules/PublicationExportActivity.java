@@ -185,6 +185,8 @@ public final class PublicationExportActivity extends Activity {
     private static void discard(Context app,File directory,String token) {DraftExportFile.discard(directory,token);app.getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove("state:"+token).commit();}
     private void discardCurrent() {if(!token.isEmpty())discard(getApplicationContext(),directory(),token);token="";metadata=null;scope="";if(preview!=null)preview.setText("");}
     private void displayResults() {
+        // A completed writer may post after rotation. The active page owns receipt delivery.
+        if (!alive || !resumed) return;
         List<String> messages=new ArrayList<>();
         synchronized(ACTIVE_WRITES){SharedPreferences prefs=prefs();SharedPreferences.Editor edit=prefs.edit();
             for(Map.Entry<String,?> entry:prefs.getAll().entrySet()){if(!(entry.getValue() instanceof String))continue;String key=entry.getKey(),value=(String)entry.getValue();

@@ -16,11 +16,46 @@ public final class FutureTodoSchedule {
 
     private FutureTodoSchedule() { }
 
+    public static final String[] GROUP_NAMES = {"本周","下周","本月","下个月","不定"};
+
+    public static int group(JSONObject detail, LocalDate today) {
+        if (detail == null) return 4;
+        String due = detail.optString("due_date"), period = detail.optString("period");
+        String thisWeek = FutureTodoTimes.period("week",today);
+        String nextWeek = FutureTodoTimes.period("week",today.plusWeeks(1));
+        if (!due.isEmpty()) {
+            LocalDate day=LocalDate.parse(due);
+            String week=FutureTodoTimes.period("week",day);
+            if (week.compareTo(thisWeek)<=0) return 0;
+            if (week.equals(nextWeek)) return 1;
+            return java.time.YearMonth.from(day).compareTo(java.time.YearMonth.from(today))<=0 ? 2 : 3;
+        }
+        if (period.isEmpty()) return 4;
+        if (period.contains("W")) return period.compareTo(thisWeek)<=0 ? 0 : period.equals(nextWeek) ? 1 : 2;
+        return period.compareTo(FutureTodoTimes.period("month",today))<=0 ? 2 : 3;
+    }
+
     public static JSONObject cached(JSONObject state, String key) {
         JSONObject entities = state.optJSONObject("entities");
         JSONObject entry = entities == null ? null : entities.optJSONObject(key);
         if (entry != null && entry.has("pending_transition")) return null;
         return confirmed(state, key, entry);
+    }
+
+    public static JSONObject forDisplay(JSONObject state, String key) {
+        JSONObject entry = state.optJSONObject("entities").optJSONObject(key);
+        if (entry == null || entry.has("pending_transition")) return null;
+        JSONObject baseline = cached(state, key);
+        JSONObject pending = entry.optJSONObject("future_schedule_pending");
+        if (pending == null) return baseline;
+        JSONObject display = baseline == null ? new JSONObject() : JsonUtil.copy(baseline);
+        try {
+            for (String field : new String[]{"period", "recurrence", "due_date"})
+                if (pending.has(field)) display.put(field, pending.getString(field));
+        } catch (org.json.JSONException invalid) {
+            return baseline;
+        }
+        return display;
     }
 
     static JSONObject effective(JSONObject state, String key) {

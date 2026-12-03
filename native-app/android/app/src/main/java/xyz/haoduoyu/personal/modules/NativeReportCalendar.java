@@ -87,7 +87,7 @@ final class NativeReportCalendar extends LinearLayout {
         LinearLayout weekdays = new LinearLayout(getContext());
         for (String name : new String[]{"日", "一", "二", "三", "四", "五", "六"}) {
             TextView day = label(name);
-            day.setTextColor(WorkbenchTheme.MUTED);
+            day.setTextColor(WorkbenchTheme.color(day.getContext(),WorkbenchTheme.MUTED));
             weekdays.addView(day, new LayoutParams(0, dp(32), 1));
         }
         grid.addView(weekdays);
@@ -137,7 +137,7 @@ final class NativeReportCalendar extends LinearLayout {
         Button button = new Button(getContext());
         button.setText(label);
         button.setTextSize(13);
-        button.setTextColor(WorkbenchTheme.INK);
+        button.setTextColor(WorkbenchTheme.color(button.getContext(),WorkbenchTheme.INK));
         button.setAllCaps(false);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
@@ -152,7 +152,7 @@ final class NativeReportCalendar extends LinearLayout {
     private TextView label(String value) {
         TextView label = new TextView(getContext());
         label.setText(value);
-        label.setTextColor(WorkbenchTheme.INK);
+        label.setTextColor(WorkbenchTheme.color(label.getContext(),WorkbenchTheme.INK));
         label.setTextSize(12);
         label.setGravity(Gravity.CENTER);
         return label;

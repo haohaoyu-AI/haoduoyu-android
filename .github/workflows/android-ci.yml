@@ -1,0 +1,118 @@
+name: Android CI
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  preview:
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-4.14.1-api28-api35-i7
+      - name: Use the Maven Central mirror on CI runners
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug-signed preview
+        working-directory: native-app/android
+        run: gradle --console=plain :app:assembleCloudPreview
+      - name: Check the installable APK identity
+        working-directory: native-app/android
+        run: |
+          apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.paritypreview' versionCode='50000' versionName='5.0.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-preview
+          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk
+          if-no-files-found: error
+      - name: Run synthetic JVM and native render tests
+        working-directory: native-app/android
+        run: gradle --console=plain :app:testCloudPreviewUnitTest
+      - name: Summarize test results
+        if: always()
+        shell: python
+        run: |
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(f).getroot() for f in glob.glob("native-app/android/app/build/test-results/testCloudPreviewUnitTest/TEST-*.xml")]
+          if suites:
+              totals = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print("JVM test results", totals, file=summary)
+              print(totals)
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: unit-test-reports
+          path: native-app/android/app/build/reports/tests/
+      - name: Verify requested screenshots
+        shell: bash
+        run: |
+          for mode in light dark; do
+            for page in today today-swipe today-delete today-200 empty capture notes conflict multiselect notes-multiselect; do
+              test -s "validation/p0/$mode-$page.png"
+            done
+            for page in ideas daily widget-2x2 widget-4x2; do
+              test -s "validation/polish/$mode-$page.png"
+            done
+            test -s "validation/native-current-review/$mode-review-360.png"
+          done
+          test -s validation/p0/native-ideas-360x800.png
+          test -s validation/native-ai-daily-renders/ai-daily-reminders-360.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-visual-after
+          path: |
+            validation/polish/*.png
+            validation/p0/*.png
+            validation/native-ai-daily-renders/ai-daily-reminders-360.png
+            validation/native-current-review/*-review-360.png
+          if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Original stage-two artifact 15470283742, from run 46616556139 (95729b4).
+      # Keep these images even after Actions expires the source artifact.
+      - name: Verify approved comparison images
+        working-directory: .github/screenshots/stage2
+        run: |
+          for mode in light dark; do
+            for page in today today-swipe capture notes conflict; do
+              test -s "p0/$mode-$page.png"
+            done
+            test -s "native-current-review/$mode-review-360.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-stage2-before
+          path: .github/screenshots/stage2/
+          if-no-files-found: error
+
+      # Six original renders from run 46630354687; the two missing night views were
+      # rendered from the same unchanged phase-four APK source in run 46632552759.
+      - name: Verify phase-four references
+        working-directory: .github/screenshots/stage4
+        run: |
+          for mode in light dark; do
+            for page in ideas daily widget review; do test -s "$mode-$page.png"; done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-stage4-before
+          path: .github/screenshots/stage4/*.png
+          if-no-files-found: error

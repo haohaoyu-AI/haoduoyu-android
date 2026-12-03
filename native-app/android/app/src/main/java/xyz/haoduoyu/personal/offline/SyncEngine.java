@@ -156,6 +156,7 @@ public final class SyncEngine {
             }
             if (repository.nextOperation() != null) throw new MoreWork();
             if (hasConflict()) { reportConflict(); return; }
+            syncIdeaLinks();
             try {
                 cachePublishedArticles();
                 repository.setUiState("sync_failures", "0");
@@ -239,7 +240,13 @@ public final class SyncEngine {
         }
         repository.setUiState("sync_failures", "0");
         repository.setUiState("server_retry_until", "0");
+        syncIdeaLinks();
         reportSynced("synced", "近期工作台已核对，本机历史可继续离线使用");
+    }
+
+    private void syncIdeaLinks() throws Exception {
+        new IdeaPool(repository).flushLinks((noteId, todoId) ->
+            request("POST", ApiClient.PREFIX + "/ideas/" + noteId + "/todos", new JSONObject().put("todo_id", todoId)));
     }
 
     private long retryAt(long requestedDelay) throws Exception {
@@ -558,6 +565,7 @@ public final class SyncEngine {
         } catch (java.io.IOException changed) {
             return false;
         }
+        if (payload.has("due_date") && !payload.getString("due_date").equals(schedule.optString("due_date"))) return false;
         if (!payload.optString("period").equals(schedule.optString("period"))
                 || !payload.optString("recurrence").equals(schedule.optString("recurrence"))) return false;
         repository.acknowledge(operationId, baseline, schedule);
@@ -790,10 +798,15 @@ public final class SyncEngine {
                 body.put("version", version);
             } else if ("schedule".equals(action)) {
                 String period = payload.getString("period"), repeat = payload.getString("recurrence");
-                require(version > 0 && FutureTodoTimes.validPeriod(period)
+                require(version > 0 && (FutureTodoTimes.validPeriod(period) || payload.has("due_date") && period.isEmpty())
                         && (repeat.isEmpty() || FutureTodoTimes.fits(period, repeat)), "未来待办排期无效");
                 method = "PATCH"; path = "/unscheduled-todos/" + id + "/period";
-                body.put("period", period).put("recurrence", repeat.isEmpty() ? JSONObject.NULL : repeat).put("version", version);
+                if (payload.has("due_date")) {
+                    String due = payload.getString("due_date");
+                    require(due.isEmpty() || validDay(due), "截止日无效");
+                    body.put("due_date", due.isEmpty() ? JSONObject.NULL : due);
+                }
+                body.put("period", period.isEmpty() ? JSONObject.NULL : period).put("recurrence", repeat.isEmpty() ? JSONObject.NULL : repeat).put("version", version);
             } else if ("complete".equals(action)) {
                 require(version > 0, "未来事项尚未建立线上基线");
                 method = "PATCH"; path = "/unscheduled-todos/" + id;

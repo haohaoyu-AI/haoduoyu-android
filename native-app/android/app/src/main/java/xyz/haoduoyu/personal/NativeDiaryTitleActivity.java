@@ -61,26 +61,27 @@ public final class NativeDiaryTitleActivity extends Activity {
         } catch (RuntimeException invalid) { finish(); return; }
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
-        scroll.setBackground(WorkbenchTheme.backdrop());
+        scroll.setBackground(WorkbenchTheme.backdrop(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        int pad = WorkbenchTheme.dp(this, 18);
+        int pad = WorkbenchTheme.dp(this, 16);
         body.setPadding(pad, pad, pad, pad);
         scroll.addView(body);
         Button back = button(body, "返回碎碎念");
         back.setOnClickListener(v -> finish());
         TextView heading = new TextView(this);
-        heading.setText("日记小标题"); heading.setTextSize(26); heading.setTextColor(WorkbenchTheme.INK);
+        heading.setText("日记小标题"); heading.setTextSize(22);heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);heading.setMinimumHeight(WorkbenchTheme.dp(this,48));heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true); heading.setTextColor(WorkbenchTheme.color(heading.getContext(),WorkbenchTheme.INK));
         body.addView(heading);
         TextView day = new TextView(this);
-        day.setText(date); day.setTextColor(WorkbenchTheme.MUTED); body.addView(day);
+        day.setText(date); day.setTextColor(WorkbenchTheme.color(day.getContext(),WorkbenchTheme.MUTED)); body.addView(day);
         field = new EditText(this);
         field.setContentDescription("日记小标题"); field.setHint("写四五个字，可留空");
         field.setSingleLine(true); field.setSaveEnabled(false); field.setTextSize(18); body.addView(field);
         field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
         message = new TextView(this);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        message.setTextColor(WorkbenchTheme.MUTED); body.addView(message);
+        message.setTextColor(WorkbenchTheme.color(message.getContext(),WorkbenchTheme.MUTED)); body.addView(message);
         save = button(body, "保存到网站"); save.setOnClickListener(v -> begin(true));
         reload = button(body, "重新读取"); reload.setOnClickListener(v -> begin(false));
         field.addTextChangedListener(new TextWatcher() {

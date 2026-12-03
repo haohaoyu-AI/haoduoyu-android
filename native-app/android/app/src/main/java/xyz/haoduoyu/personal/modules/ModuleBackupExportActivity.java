@@ -23,7 +23,7 @@ public final class ModuleBackupExportActivity extends Activity {
     private final Runnable poll=()->{if(alive&&resumed){renderReceipt();if(listing==null)load();updateControls();}};
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);alive=true;if(state!=null)selectedKey=state.getString("selected_unit_key","");
-        LinearLayout root=column();root.setTag("module_export_host");root.setBackground(WorkbenchTheme.backdrop());
+        LinearLayout root=column();root.setTag("module_export_host");root.setBackground(WorkbenchTheme.backdrop(this));
         if(Build.VERSION.SDK_INT>=30){getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return WindowInsets.CONSUMED;});}else root.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(8),dp(8),dp(8),dp(8));header.addView(button("返回",this::finish),new LinearLayout.LayoutParams(dp(64),dp(48)));TextView title=text("按范围导出",23);title.setTypeface(null,android.graphics.Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));root.addView(header);
         ScrollView scroll=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(16),dp(8),dp(16),dp(20));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -73,7 +73,7 @@ public final class ModuleBackupExportActivity extends Activity {
     private static String key(ModuleBackupSelection.Choice c){try{StringBuilder out=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest((c.module+"\n"+c.identity).getBytes(java.nio.charset.StandardCharsets.UTF_8)))out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}catch(Exception unavailable){throw new IllegalStateException(unavailable);}}
     private ArrayAdapter<String> adapter(List<String> rows){return new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,rows);}
     private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);v.setSaveEnabled(false);return v;}
-    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(WorkbenchTheme.INK);v.setPadding(0,dp(8),0,dp(8));v.setSaveEnabled(false);return v;}
+    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(WorkbenchTheme.color(v.getContext(),WorkbenchTheme.INK));v.setPadding(0,dp(8),0,dp(8));v.setSaveEnabled(false);return v;}
     private Button button(String s,Runnable action){Button v=new Button(this);v.setText(s);WorkbenchTheme.button(v);v.setSaveEnabled(false);v.setOnClickListener(view->action.run());return v;}
     private int dp(int n){return WorkbenchTheme.dp(this,n);}
 }

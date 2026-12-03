@@ -1,0 +1,8 @@
+<resources>
+    <dimen name="space_page">16dp</dimen>
+    <dimen name="space_section">24dp</dimen>
+    <dimen name="radius_panel">16dp</dimen>
+    <dimen name="type_heading">22sp</dimen>
+    <dimen name="type_body">16sp</dimen>
+    <dimen name="type_label">14sp</dimen>
+</resources>

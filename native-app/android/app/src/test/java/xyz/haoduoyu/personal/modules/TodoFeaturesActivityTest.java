@@ -221,7 +221,7 @@ public final class TodoFeaturesActivityTest {
         // Recreate after applying fontScale so every programmatic TextView receives the larger sp size.
         Bundle saved=new Bundle();controller.saveInstanceState(saved).pause().stop().destroy();controller=null;
         controller=Robolectric.buildActivity(TodoFeaturesActivity.class,new Intent().putExtra(TodoFeaturesActivity.EXTRA_DATE,DATE)).create(saved).start().resume().visible();idle();page=controller.get();
-        ListView list=field(page,"list",ListView.class);View root=page.getWindow().getDecorView();layoutPage(root,width,height);assertEquals(13f*scale,field(page,"state",TextView.class).getTextSize(),0.2f);
+        ListView list=field(page,"list",ListView.class);View root=page.getWindow().getDecorView();layoutPage(root,width,height);assertEquals(14f*scale,field(page,"state",TextView.class).getTextSize(),0.2f);
         assertTrue("Catalog must retain a usable scrolling viewport: "+list.getHeight(),list.getHeight()>=96);
         list.setSelectionFromTop(list.getHeaderViewsCount(),0);idle();layoutPage(root,width,height);
         View active=list.getChildAt(list.getHeaderViewsCount()-list.getFirstVisiblePosition());assertNotNull(active);Rect visible=new Rect();assertTrue("Active item must be visibly reachable",active.getGlobalVisibleRect(visible));assertTrue(visible.height()>=48);

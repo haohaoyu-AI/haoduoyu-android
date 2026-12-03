@@ -1,0 +1,39 @@
+# 给接手好多鱼 Android 的开发者和 AI
+
+这是 haoduoyu.xyz 工作台的原生 Android 客户端。用户在手机上记待办和碎碎念、整理想法、查看日报与内容复盘。日常记录先存本机，再按授权和网站同步。交接用中文，先写主人可以怎么用，再写验证结果和待核事项。
+
+本文件是仓库协作规矩的唯一维护入口。CLAUDE.md 和 GEMINI.md 指向这里。Antigravity 和 Cursor 都识别根目录 AGENTS.md。[Antigravity 官方规则说明](https://antigravity.google/docs/rules/) · [Cursor 官方规则说明](https://cursor.com/docs/rules)
+
+## 开工前
+
+- 用 Orca 分配的 Git worktree。先看 `git status -sb`、远端工作分支和当前 PR，确认同一页面有没有其他人正在改。
+- 用 rclone 读 Drive 的 `gdrive:Obsidian知识库/AI共享记忆/00-总入口.md`。写代码时，除总入口外只读 `项目/` 和 `共享规则/`，从 `项目/好多鱼/` 找项目状态，跳过 `个人/`。
+- 涉及字段、写入版本或日期时，在只读参照库 `/var/lib/orca-mobile/projects/haoduoyu-web` 对 main 执行 `git pull --ff-only`，对照实际的 `/api/v1` 路由。业务日期按北京时间。数据边界、平台交互与已知差距见[架构总纲](docs/design-principles.md)和[模块对照表](docs/parity-gap-20261201.md)。
+
+## 从哪里读代码
+
+| 位置 | 内容 |
+| --- | --- |
+| `native-app/android/` | Gradle 根工程。JDK 17、Gradle 8.9、Android SDK 35。应用支持 Android 8.0（API 26）及以上。 |
+| `native-app/android/app/build.gradle` | 应用 ID、各构建类型、依赖及版本。体验版的版本取 `cloudPreview` 输出。 |
+| `native-app/android/app/src/main/java/xyz/haoduoyu/personal/` | 原生 Java、Android Views、Material 3 和 RecyclerView。今日待办从 NativeWorkbenchActivity 进入，日报与复盘在 `modules/`，SQLite、副本和同步队列在 `offline/`。 |
+| `native-app/android/app/src/main/res/` | 深浅色、尺寸、图标、小部件布局；桌面入口在同级的 AndroidManifest.xml 注册。 |
+| `native-app/android/app/src/test/`、`native-app/verification/` | JUnit、Robolectric 原生视图回归与截图，以及合成契约样例、历史验证记录。 |
+| `.github/workflows/`、`.github/screenshots/` | CI、标签发布和历次深浅色截图基线。版本变化和手机安装分别见[更新记录](CHANGELOG.md)和[安装指南](docs/install-preview.md)。 |
+
+## 构建和验证
+
+- **只在 GitHub Actions 构建和运行测试。** 本机可读改源码、检查差异、提交、推分支、用 `gh` 看日志或下载成品。本机不装 JDK、Android SDK，不运行 Gradle、模拟器、单测或截图测试。
+- **Android CI**（`.github/workflows/android-ci.yml`）随 PR 运行。在 `native-app/android/` 执行 `gradle :app:assembleCloudPreview` 和 `gradle :app:testCloudPreviewUnitTest`，校验 APK 的包名、版本与调试签名，生成合成截图。用 `gh pr checks` 看检查项，失败时用 `gh run view <run-id> --log-failed` 查原因。APK 在 `cloud-preview`，新截图在 `android-visual-after`。
+- **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签；含 `-preview` 的标签创建预发布。Release 附件包含调试签名的体验 APK 和 SHA-256 文件。
+
+## 分支、签名和数据
+
+- 从最新工作分支拉 `codex/<主题>` 或 `claude/<主题>`。PR 的 base 填上一层工作分支；这次体验版是 `codex/app-v5-parity-ux` → `codex/native-web-parity-1130`。不直接推 main。合并、打发布标签及发布只由主人决定。
+- 提交信息用 `类型: 简述`，类型从 `feat`、`fix`、`docs`、`ci`、`refactor`、`test`、`chore` 中选，例如 `ci: 校验体验 APK 的签名与版本`。PR 按仓库模板填写。
+- 签名证书、keystore、口令、令牌一律不进 Git 或 Actions 日志。体验包使用 Actions 构建机的调试签名，无需提交签名文件。
+- 客户端会连接正式网站。测试只用合成数据和模拟接口，禁止拿生产数据测试或向生产写入。保留本机草稿、待同步记录和冲突双方内容。未核准的写入契约先按只读处理。
+
+## 每个阶段结束
+
+在 `gdrive:Obsidian知识库/AI共享记忆/更新日志/` **新建** 阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者用自己的署名。普通阶段记录署名、日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只写版本号、Release 链接和 APK 的 SHA-256。安装包以 GitHub Release 附件为准，不向共享记忆上传 APK 或 MSI。

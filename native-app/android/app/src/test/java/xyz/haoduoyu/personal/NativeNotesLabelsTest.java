@@ -57,6 +57,7 @@ public final class NativeNotesLabelsTest {
         panel = new NativeNotesPanel(activity, new NativeNotesPanel.Host() {
             public void navigate(String category, String date) { panel.bind(runtime, runtime.repository.snapshot(), category, date); }
             public void changed() { changed++; }
+            public void capture() { panel.start(); }
             public void message(String message) { messages.add(message); }
             public void resolveConflicts() { }
             public void exportDraft(String slot) { }
@@ -137,7 +138,7 @@ public final class NativeNotesLabelsTest {
         assertEquals(bodyDraft(), panel.editor.getText().toString()); assertEquals(bodyDraft(), runtime.repository.draft("edit:" + KEY));
         assertEquals(labelsDraft(), runtime.repository.draft("edit:" + KEY + ":labels"));
         assertEquals(coreQueue, runtime.repository.snapshot().getJSONArray("operations").toString()); assertEquals(labelsQueue, new LabelRepository(runtime.repository).snapshot().getJSONArray("operations").toString());
-        assertEquals("Readonly completion must not call the write-capable host.changed", 0, changed); assertEquals(5, remote.calls.size());
+        assertEquals("Readonly completion must not call the write-capable host.changed", 0, changed); assertEquals(2, remote.authReads); assertEquals(2, remote.indexes); assertEquals(7, remote.calls.size());
         assertTrue(messages.stream().anyMatch(message -> message.contains("完整标签已读取")));
         panel.chooseLabels(); AlertDialog picker = ShadowAlertDialog.getLatestAlertDialog(); choices(picker);
         assertTrue(picker.getListView().isItemChecked(option(picker, "旅行"))); picker.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();

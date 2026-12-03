@@ -46,7 +46,8 @@ public final class OfflineRuntime {
         schedulePeriodic();
         ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (connectivity != null) connectivity.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network network) { requestSync(); }
+            @Override public void onAvailable(Network network) { changed(); requestSync(); }
+            @Override public void onLost(Network network) { changed(); }
         });
     }
 
@@ -60,7 +61,7 @@ public final class OfflineRuntime {
 
     public void listen(Runnable listener) { listeners.add(listener); }
     public void unlisten(Runnable listener) { listeners.remove(listener); }
-    public void changed() { for (Runnable listener : listeners) main.post(listener); }
+    public void changed() { local.execute(()->xyz.haoduoyu.personal.TodayWidget.refresh(context)); for (Runnable listener : listeners) main.post(listener); }
 
     /** Keep only the latest unsaved text per editor, while preserving FIFO with committed actions. */
     public void queueDraft(String slot, String value, Runnable failed) {
@@ -82,6 +83,7 @@ public final class OfflineRuntime {
         if (allowDiscovery) discoveryRequested.set(true);
         again.set(true);
         if (!running.compareAndSet(false, true)) return;
+        changed();
         network.execute(() -> {
             try {
                 for (int pass = 0; pass < 2 && again.getAndSet(false); pass++)
@@ -144,6 +146,7 @@ public final class OfflineRuntime {
         });
     }
 
+    public boolean isSyncRunning() { return running.get(); }
     public boolean websiteReadRunning() { return websiteReading.get(); }
 
     /** Explicit connection has no route to SyncEngine, label writes, jobs or upload consent. */

@@ -82,7 +82,7 @@ final class NativeTodoRemarkEditor {
         draft=value;pending=null;saving=false;
         LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(20),dp(8),dp(20),dp(12));
         TextView notice=text("本机备注，仅保存在此设备及本机备份，不同步到网页版。",WorkbenchTheme.MUTED);notice.setPadding(0,0,0,dp(12));body.addView(notice);
-        input=new EditText(activity);input.setTag("todo-remark-input");input.setHint("备注或未完成原因");input.setContentDescription("备注或未完成原因");input.setTextColor(WorkbenchTheme.INK);input.setHintTextColor(WorkbenchTheme.MUTED);input.setTextSize(16);
+        input=new EditText(activity);input.setTag("todo-remark-input");input.setHint("备注或未完成原因");input.setContentDescription("备注或未完成原因");input.setTextColor(WorkbenchTheme.color(input.getContext(),WorkbenchTheme.INK));input.setHintTextColor(WorkbenchTheme.color(input.getContext(),WorkbenchTheme.MUTED));input.setTextSize(16);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setMinLines(5);input.setMaxLines(12);input.setGravity(android.view.Gravity.TOP);
         // No LengthFilter: rejected paste/Unicode must remain visible and recoverable, not silently truncated.
         input.setText(value.text);body.addView(input,new LinearLayout.LayoutParams(-1,-2));

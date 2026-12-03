@@ -152,6 +152,16 @@ final class NativeNotesHistoryPanel extends LinearLayout {
                 for (int tag = 0; tag < names.length(); tag++) available.add(names.optString(tag));
             }
         }
+        if(runtime!=null){
+            try{
+                JSONArray local=new xyz.haoduoyu.personal.offline.LocalFeatureRepository(runtime.repository).availableLabelNames();
+                for(int i=0;i<local.length();i++)available.add(local.getString(i));
+                JSONObject registry=new xyz.haoduoyu.personal.offline.LabelRepository(runtime.repository).registry();
+                if(registry.optBoolean("known")){JSONArray names=xyz.haoduoyu.personal.offline.NoteLabelsProtocol.availableNames(registry);
+                    for(int i=0;i<names.length();i++)available.add(names.getString(i));}
+            }catch(Exception ignored){/* The history still exposes labels from the displayed records. */}
+            available.add("大小便记录");
+        }
         if (!filter.isEmpty()) available.add(filter);
         List<String> values = new ArrayList<>(available);
         values.add(0, "");
@@ -167,13 +177,18 @@ final class NativeNotesHistoryPanel extends LinearLayout {
         labelButton.setText(filter.isEmpty() ? "全部标签" : "标签 · " + filter);
         calendarButton.setSelected(!timeline);
         timelineButton.setSelected(timeline);
-        calendarButton.setTextColor(timeline ? WorkbenchTheme.INK : WorkbenchTheme.ACCENT);
-        timelineButton.setTextColor(timeline ? WorkbenchTheme.ACCENT : WorkbenchTheme.INK);
+        calendarButton.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(calendarButton.getContext(),timeline ? WorkbenchTheme.INK : WorkbenchTheme.ACCENT));
+        timelineButton.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(timelineButton.getContext(),timeline ? WorkbenchTheme.ACCENT : WorkbenchTheme.INK));
         orderButton.setVisibility(timeline ? VISIBLE : GONE);
         orderButton.setText(oldestFirst ? "时间：从旧到新" : "时间：从新到旧");
         calendar.setVisibility(timeline ? GONE : VISIBLE);
         if (!timeline) drawCalendar();
         records.removeAllViews();
+        if(runtime!=null&&!filter.isEmpty()){
+            String selectedLabel=filter;
+            if("大小便记录".equals(filter))records.addView(button("身体周小结",()->new HistoryAssist(activity,runtime).body()),spaced());
+            records.addView(button("给历史碎碎念补「"+selectedLabel+"」标签",()->new HistoryAssist(activity,runtime).backfill(selectedLabel)),spaced());
+        }
         List<JSONObject> visible = new ArrayList<>();
         for (int i = 0; i < days.length(); i++) {
             JSONObject group = days.optJSONObject(i);
@@ -246,7 +261,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
                 Button button = button(Integer.toString(number), () -> { day = date; limit = 30; render(); });
                 button.setContentDescription(date);
                 button.setSelected(date.equals(day));
-                if (date.equals(day)) button.setTextColor(WorkbenchTheme.ACCENT);
+                if (date.equals(day)) button.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(button.getContext(),WorkbenchTheme.ACCENT));
                 week.addView(button, weight());
             }
             calendar.addView(week);
@@ -260,7 +275,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
     private TextView text(String value) {
         TextView view = new TextView(activity);
         view.setText(value);
-        view.setTextColor(WorkbenchTheme.INK);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),WorkbenchTheme.INK));
         view.setTextSize(14);
         return view;
     }
@@ -273,7 +288,7 @@ final class NativeNotesHistoryPanel extends LinearLayout {
         view.setMinWidth(0);
         view.setMinimumWidth(0);
         view.setPadding(0, dp(4), 0, dp(4));
-        view.setTextColor(WorkbenchTheme.INK);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),WorkbenchTheme.INK));
         WorkbenchTheme.button(view);
         view.setOnClickListener(v -> action.run());
         return view;

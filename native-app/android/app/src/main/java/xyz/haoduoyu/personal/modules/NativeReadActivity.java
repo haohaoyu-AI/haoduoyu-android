@@ -51,28 +51,36 @@ public abstract class NativeReadActivity extends Activity {
     @Override protected void onCreate(Bundle saved) { super.onCreate(saved); alive = true;if(saved!=null)retryAt=saved.getLong("module.retryAt",0); }
     protected int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     protected TextView text(String value,int size,int color) {
-        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(color); return v;
+        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(this,color)); return v;
     }
     protected Button button(String value) {
         Button v = new Button(this); v.setText(value); v.setAllCaps(false); v.setTextSize(14); v.setTextColor(ACCENT);
         v.setMinHeight(dp(48)); v.setMinimumHeight(dp(48)); v.setPadding(dp(8),dp(4),dp(8),dp(4));xyz.haoduoyu.personal.WorkbenchTheme.button(v);return v;
     }
     protected void createPage(String title) {
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackground(xyz.haoduoyu.personal.WorkbenchTheme.backdrop());
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackground(xyz.haoduoyu.personal.WorkbenchTheme.backdrop(this));
         setContentView(root);
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((view,insets)->{
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
-                view.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom)); return WindowInsets.CONSUMED;
-            }); root.requestApplyInsets();
-        } else root.setFitsSystemWindows(true);
-        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),0,dp(8),0);
-        Button back=button("返回");back.setContentDescription("返回原生工作台");back.setOnClickListener(v->finish());top.addView(back,new LinearLayout.LayoutParams(dp(64),dp(52)));
-        TextView heading=text(title,21,INK);heading.setTypeface(null,Typeface.BOLD);top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));heading.setGravity(Gravity.CENTER_VERTICAL);
-        refresh=button("刷新");refresh.setOnClickListener(v->{if(android.os.SystemClock.elapsedRealtime()>=retryAt)reload();});top.addView(refresh,new LinearLayout.LayoutParams(dp(72),dp(52)));root.addView(top);
-        state=text("正在读取…",13,MUTED);state.setPadding(dp(16),0,dp(16),dp(8));state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(state);
+        xyz.haoduoyu.personal.NativeWindowInsets.install(this,root,(bars,keyboard,visible) ->
+                root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard)));
+        LinearLayout top=new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(16),0,dp(8),0);
+        Button back=button("返回");back.setContentDescription("返回原生工作台");
+        back.setOnClickListener(v->finish());top.addView(back,new LinearLayout.LayoutParams(-2,-2));
+        refresh=button("刷新");
+        refresh.setOnClickListener(v->{if(android.os.SystemClock.elapsedRealtime()>=retryAt)reload();});
+        top.addView(refresh,new LinearLayout.LayoutParams(-2,-2));root.addView(top);
+        TextView heading=text(title,22,INK);heading.setTypeface(null,Typeface.BOLD);
+        heading.setGravity(Gravity.CENTER_VERTICAL);heading.setMinimumHeight(dp(48));
+        heading.setPadding(dp(24),0,dp(16),0);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+        boolean landscape=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if(landscape)top.addView(heading,1,new LinearLayout.LayoutParams(0,-2,1));
+        else{
+            top.addView(new View(this),1,new LinearLayout.LayoutParams(0,1,1));
+            root.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        }
+        state=text("正在读取…",14,MUTED);state.setPadding(dp(24),0,dp(16),dp(8));
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(state);
         offlineCopy=button("查看上次离线副本");offlineCopy.setVisibility(View.GONE);root.addView(offlineCopy);
         localControls=new LinearLayout(this);localControls.setOrientation(LinearLayout.VERTICAL);localControls.setPadding(dp(12),0,dp(12),0);root.addView(localControls);
         FrameLayout body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));

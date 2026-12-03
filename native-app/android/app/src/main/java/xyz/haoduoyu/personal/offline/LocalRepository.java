@@ -695,10 +695,36 @@ public final class LocalRepository {
         });
     }
 
+    public synchronized void setFutureDueDate(String key, long version, String scope, String due) throws Exception {
+        if (!due.isEmpty() && !java.time.LocalDate.parse(due).toString().equals(due))
+            throw new IllegalArgumentException("截止日无效");
+        change(candidate -> {
+            JSONObject entry = editableEntry(candidate, key);
+            JSONObject row = entry.getJSONObject("local");
+            boolean newItem = entry.isNull("server") && version == 0;
+            JSONObject detail = newItem ? new JSONObject() : FutureTodoSchedule.confirmed(candidate, key, entry);
+            if (!"unscheduled_todo".equals(row.optString("source")) || row.optLong("version") != version
+                    || detail == null || !scope.equals(candidate.optString("scope_id"))
+                    || (!newItem && (version != detail.getLong("version") || entry.optBoolean("dirty")))
+                    || entry.has("future_schedule_pending") || entry.has("pending_transition"))
+                throw new IllegalStateException("请先同步并重新核对排期");
+            if (due.equals(detail.optString("due_date"))) return;
+            JSONObject intent = new JSONObject().put("period", detail.optString("period"))
+                    .put("recurrence", detail.optString("recurrence")).put("due_date", due);
+            queueFutureSchedule(candidate,key,intent);
+        });
+    }
+
     private static void queueFutureSchedule(JSONObject candidate, String key, String period, String repeat) throws Exception {
+        queueFutureSchedule(candidate,key,new JSONObject().put("period",period).put("recurrence",repeat));
+    }
+
+    private static void queueFutureSchedule(JSONObject candidate,String key,JSONObject schedule) throws Exception {
         JSONObject entry = candidate.getJSONObject("entities").getJSONObject(key);
-        entry.put("dirty", true).put("future_schedule_pending", new JSONObject().put("period", period).put("recurrence", repeat));
-        JSONObject payload = JsonUtil.copy(entry.getJSONObject("local")).put("period", period).put("recurrence", repeat);
+        entry.put("dirty",true).put("future_schedule_pending",schedule);
+        JSONObject payload=JsonUtil.copy(entry.getJSONObject("local"));
+        for(String field : new String[]{"period","recurrence","due_date"})
+            if(schedule.has(field)) payload.put(field,schedule.get(field));
         enqueue(candidate, payload, "schedule");
     }
 
@@ -760,9 +786,11 @@ public final class LocalRepository {
         return transitionFutureTodo(key, beijingToday().toString(), true);
     }
 
-    private String transitionFutureTodo(String key, String date, boolean completeToday) throws Exception {
+    private String transitionFutureTodo(String key, String date, boolean completeToday) throws Exception { return transitionFutureTodo(key,date,completeToday,null); }
+    private String transitionFutureTodo(String key, String date, boolean completeToday,String draftSlot) throws Exception {
         final String[] targetKey = new String[1];
         change(candidate -> {
+            if(draftSlot!=null)candidate.getJSONObject("drafts").remove(draftSlot);
             try {
                 if (date == null || !date.matches("(?!0000)\\d{4}-\\d{2}-\\d{2}")
                         || !java.time.LocalDate.parse(date).toString().equals(date)) throw new IllegalArgumentException();
@@ -868,6 +896,107 @@ public final class LocalRepository {
         enqueue(candidate, row, "complete");
     }
 
+    public synchronized void applySuggestion(JSONObject proposal, JSONObject shown, String day, boolean future,
+            String account,String scope,String slot) throws Exception {
+        applySuggestion(proposal,shown,day,future,account,scope,slot,null);
+    }
+    public synchronized void applyNoteSuggestion(JSONObject p,String day,String account,String scope,String receipt) throws Exception {
+        applySuggestion(p,null,day,false,account,scope,null,receipt);
+    }
+    private void applySuggestion(JSONObject proposal,JSONObject shown,String day,boolean future,String account,String scope,String slot,String receipt) throws Exception {
+        if(!account.equals(state.optString("account_id"))||!scope.equals(state.optString("scope_id")))
+            throw new IllegalStateException("工作台已切换，请重新读取候选");
+        java.time.LocalDate.parse(day);
+        if(shown!=null){
+            String key=shown.getString("entity_id"),action=proposal.getString("action");
+            if(!JsonUtil.equal(editableEntry(state,key).getJSONObject("local"),shown)||deleted(shown)||completed(shown)
+                    ||!shown.getString("source_id").equals(proposal.getString("id")))throw new IllegalStateException("待办已变化，请重新分析");
+            boolean dated="todo".equals(shown.getString("source"));
+            if(!dated&&!"unscheduled_todo".equals(shown.getString("source")))throw new IllegalArgumentException("候选类型不正确");
+            if(!dated && "complete".equals(action)){transitionFutureTodo(key,beijingToday().toString(),true,slot);return;}
+            if(!dated && "reschedule".equals(action) && !proposal.isNull("date")){transitionFutureTodo(key,proposal.getString("date"),false,slot);return;}
+            change(candidate->{
+                if("complete".equals(action))setCompleteIn(candidate,key,true,"todo");
+                else if("delete".equals(action))removeIn(candidate,key);
+                else if("reschedule".equals(action)&&dated){
+                    String target=java.time.LocalDate.parse(proposal.getString("date")).toString();
+                    createIn(candidate,"todo",null,target,new JSONObject().put("text",shown.getString("text")));removeIn(candidate,key);
+                }else if("reschedule".equals(action)){
+                    String period=proposal.getString("period");if(!FutureTodoTimes.validPeriod(period))throw new IllegalArgumentException("周期无效");
+                    JSONObject detail=FutureTodoSchedule.forDisplay(candidate,key);
+                    if(detail==null)throw new IllegalStateException("请先核对这条未来待办的排期");
+                    String repeat=detail.optString("recurrence","");
+                    queueFutureSchedule(candidate,key,period,FutureTodoTimes.fits(period,repeat)?repeat:"");
+                }else throw new IllegalArgumentException("未知指令");
+                if(slot!=null)candidate.getJSONObject("drafts").remove(slot);
+            });return;
+        }
+        change(candidate->{
+            if(receipt!=null){if(candidate.getJSONObject("ui").has(receipt))throw new IllegalStateException("这条建议已转为待办");candidate.getJSONObject("ui").put(receipt,"1");}
+            String text=proposal.getString("text").trim();if(text.isEmpty()||text.length()>500)throw new IllegalArgumentException("待办正文无效");
+            String when=proposal.optString("when","none");
+            boolean template="daily".equals(proposal.optString("kind"));
+            String date=template?day:"day".equals(when)?java.time.LocalDate.parse(proposal.getString("date")).toString()
+                    :!future && "none".equals(when)?day:null;
+            String key=createIn(candidate,date==null?"unscheduled_todo":"todo",null,date,new JSONObject().put("text",text));
+            if(date==null){
+                JSONObject schedule=new JSONObject();
+                if(!proposal.isNull("period")){String period=proposal.getString("period");if(!FutureTodoTimes.validPeriod(period))throw new IllegalArgumentException("周期无效");
+                    schedule.put("period",period).put("recurrence",proposal.optString("recurrence",""));}
+                if("deadline".equals(when))schedule.put("due_date",java.time.LocalDate.parse(proposal.getString("due_date")).toString());
+                if(schedule.length()>0)queueFutureSchedule(candidate,key,schedule);
+            }
+            if(template||!proposal.isNull("count")){
+                JSONObject features=LocalFeatureRepository.normalized(nativeFeaturesIn(candidate));
+                if(template){String id=UUID.randomUUID().toString();LocalFeatureRepository.addTemplate(features,id,text);
+                    features.getJSONObject("uses").put(id+"@"+day,new JSONObject().put("template_id",id).put("date",day).put("todo_key",key).put("text",text).put("template_version",1).put("created_at",Instant.now().toString()));}
+                if(!proposal.isNull("count") && date!=null){String count=proposal.optString("count");
+                    if(!count.matches("[1-9][0-9]{0,3}|∞"))throw new IllegalArgumentException("计次无效");
+                    TodoRemarks.saveIn(features,new TodoRemarks.Draft(key,date,account,scope,0,"0/"+count+" 次"));}
+                candidate.put("native_local_features_v1",features);
+            }
+            if(slot!=null)candidate.getJSONObject("drafts").remove(slot);
+        });
+    }
+
+    public synchronized void applyTodoAction(JSONObject shown, boolean postpone) throws Exception {
+        applyTodoBatch(java.util.Collections.singletonList(shown), postpone ? "postpone" : "delete");
+    }
+
+    /** Validate every displayed revision before committing any writes to the queue. */
+    public synchronized void applyTodoBatch(java.util.List<JSONObject> shownRows, String action) throws Exception {
+        if (!java.util.Arrays.asList("complete", "postpone", "delete").contains(action))
+            throw new IllegalArgumentException("未知的待办操作");
+        change(candidate -> {
+            for (JSONObject shown : shownRows) {
+                String key = shown.getString("entity_id");
+                JSONObject row = editableEntry(candidate, key).getJSONObject("local");
+                if (!"todo".equals(row.optString("source")) || deleted(row) || !JsonUtil.equal(row, shown))
+                    throw new IllegalStateException("待办已变化，请重新选择");
+                if ("complete".equals(action)) {
+                    setCompleteIn(candidate, key, true, "todo");
+                } else {
+                    if ("postpone".equals(action)) {
+                        String day = java.time.LocalDate.parse(row.getString("date")).plusDays(1).toString();
+                        createIn(candidate, "todo", null, day, new JSONObject().put("text", row.getString("text")));
+                    }
+                    removeIn(candidate, key);
+                }
+            }
+        });
+    }
+
+    public synchronized void removeSelectedNotes(java.util.List<JSONObject> shown) throws Exception {
+        change(candidate->{
+            for(JSONObject note:shown){
+                String key=note.getString("entity_id");JSONObject local=editableEntry(candidate,key).getJSONObject("local");
+                if(!"note_entry".equals(local.optString("source"))||deleted(local)||!JsonUtil.equal(local,note)||hasFrozen(candidate,key))
+                    throw new IllegalStateException("所选碎碎念中有记录已经变化，请重新核对");
+                removeIn(candidate,key);
+            }
+        });
+    }
+
     public synchronized void remove(String key) throws Exception {
         change(candidate -> removeIn(candidate, key));
     }
@@ -949,6 +1078,7 @@ public final class LocalRepository {
                 if ("unscheduled_todo".equals(source) && schedule != null) {
                     JSONObject payload = JsonUtil.copy(createPayload).put("period", schedule.getString("period"))
                             .put("recurrence", schedule.getString("recurrence"));
+                    if (schedule.has("due_date")) payload.put("due_date",schedule.getString("due_date"));
                     enqueue(candidate, payload, "schedule");
                 }
                 if (todo && completed(restored)) enqueue(candidate, restored, "complete");
@@ -1261,7 +1391,7 @@ public final class LocalRepository {
                     desired.isNull("date") ? null : desired.optString("date", null), content);
             JSONObject schedule = conflict.optJSONObject("local_schedule");
             if ("unscheduled_todo".equals(source) && schedule != null)
-                queueFutureSchedule(candidate, result[0], schedule.getString("period"), schedule.getString("recurrence"));
+                queueFutureSchedule(candidate,result[0],schedule);
             conflict.put("resolution", "new_identity_with_local_archive").put("copy_entity_id", result[0]);
             if ("todo".equals(source) && completed(desired)) {
                 JSONObject entry = candidate.getJSONObject("entities").getJSONObject(result[0]);

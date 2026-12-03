@@ -39,6 +39,10 @@ final class NativeVoiceInput {
     }
 
     void open(EditText editor, boolean todo, BooleanSupplier sameEditor) {
+        open(editor,todo,sameEditor,false);
+    }
+
+    void open(EditText editor, boolean todo, BooleanSupplier sameEditor, boolean start) {
         if (current != null || !sameEditor.getAsBoolean()) return;
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERMISSION);
@@ -46,6 +50,7 @@ final class NativeVoiceInput {
         }
         current = new Session(editor, todo, sameEditor);
         current.show();
+        if (start) current.start();
     }
 
     boolean isOpen() { return current != null; }

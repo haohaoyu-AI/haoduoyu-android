@@ -193,8 +193,21 @@ public final class PublicationExportActivityTest {
         assertFalse(button("读取发布记录 CSV").isEnabled());button("读取发布记录 CSV").performClick();idle();assertEquals(1,fake.calls.get());recreate();assertFalse(button("读取发布记录 CSV").isEnabled());assertEquals(1,fake.calls.get());
     }
     @Test public void unknownProcessResultIsNotReportedAsSuccessOrRetried()throws Exception{
-        String token=UUID.randomUUID().toString();RuntimeEnvironment.getApplication().getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString("state:"+token,"working").commit();
-        launch();assertTrue(lastToast().contains("结果未确认"));assertFalse(lastToast().contains("已保存"));assertEquals(0,fake.calls.get());ShadowToast.reset();controller.pause().resume();idle();assertEquals("",lastToast());
+        controller = Robolectric.buildActivity(PublicationExportActivity.class).create().start();
+        activity = controller.get();
+        SharedPreferences prefs = activity.getApplicationContext().getSharedPreferences(PREFS,Context.MODE_PRIVATE);
+        String key = "state:" + UUID.randomUUID();
+        assertTrue("The synthetic prior-process receipt must exist before resume",
+                prefs.edit().putString(key,"working").commit());
+        assertEquals("working",prefs.getString(key,""));
+        controller.resume().visible();
+        await(() -> !prefs.contains(key) && lastToast().contains("结果未确认"));
+        assertFalse(lastToast().contains("已保存"));
+        assertEquals(0,fake.calls.get());
+        ShadowToast.reset();
+        controller.pause().resume();
+        idle();
+        assertEquals("",lastToast());
     }
     @Test public void malformedCsvAndUnexpectedDestinationCannotBeExported()throws Exception{
         fake.bytes="not a csv".getBytes(StandardCharsets.UTF_8);launch();click("读取发布记录 CSV");await(()->all().contains("校验失败"));assertEquals("",field("token",String.class));assertFalse(button("选择文件并保存").isEnabled());

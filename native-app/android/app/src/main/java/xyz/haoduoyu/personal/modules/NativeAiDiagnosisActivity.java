@@ -149,7 +149,7 @@ public final class NativeAiDiagnosisActivity extends Activity {
         sourceButton = button("本机资料来源", "diagnosis_sources"); sourceButton.setOnClickListener(v -> chooseSource());
         spaced(reportsPanel, sourceButton, 18);
         importButton = button("从网站只读导入诊断记录", "diagnosis_import_online");
-        importButton.setBackground(WorkbenchTheme.surface(this, WorkbenchTheme.ACCENT, 14, false)); importButton.setTextColor(0xffffffff);
+        importButton.setBackground(WorkbenchTheme.surface(this, WorkbenchTheme.ACCENT, 14, false)); importButton.setTextColor(getColor(xyz.haoduoyu.personal.R.color.color_on_primary));
         importButton.setOnClickListener(v -> importOnline()); spaced(reportsPanel, importButton, 8);
         spaced(reportsPanel, text("只在点击时联网读取已有记录。不会调用模型、生成新报告或修改网站配置；旧来源资料独立保留。", 12, WorkbenchTheme.MUTED), 10);
         spaced(reportsPanel, text("诊断资料单独保存在本机，可在设置中选择“导出记录与模块资料”合并备份。单份报告及记录原文可复制。", 12, WorkbenchTheme.MUTED), 8);

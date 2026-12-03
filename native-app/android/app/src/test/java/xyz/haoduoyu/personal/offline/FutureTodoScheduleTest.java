@@ -36,6 +36,40 @@ public final class FutureTodoScheduleTest {
                 new JSONObject().put("scope_id", SCOPE).put("snapshot_format", SyncEngine.FORMAT_V2).put("complete", true));
     }
 
+    @Test public void deadlinesOverridePeriodsAtShanghaiWeekAndYearBoundaries() throws Exception {
+        java.time.LocalDate today=java.time.LocalDate.of(2026,12,31);
+        JSONObject detail=new JSONObject().put("period","2027-05");
+        assertEquals(3,FutureTodoSchedule.group(detail,today));
+        assertEquals(0,FutureTodoSchedule.group(detail.put("due_date","2027-01-03"),today));
+        assertEquals(1,FutureTodoSchedule.group(detail.put("due_date","2027-01-04"),today));
+        assertEquals(3,FutureTodoSchedule.group(detail.put("due_date","2027-01-11"),today));
+        assertEquals(4,FutureTodoSchedule.group(null,today));
+    }
+
+    @Test public void deadlineWritesSurviveRestartAndKeepRecurrence() throws Exception {
+        for (String due : new String[]{"2026-12-31", ""}) {
+            Memory memory = new Memory();
+            LocalRepository repository = repository(memory);
+            FutureTodoSchedule.refresh(repository,new ApiClient(new Server()),KEY);
+            repository.setFutureDueDate(KEY,1,SCOPE,due);
+            JSONObject payload=new LocalRepository(memory).nextOperation().getJSONObject("payload");
+            assertEquals(due,payload.getString("due_date"));
+            assertEquals("week",payload.getString("recurrence"));
+            assertThrows(IllegalStateException.class,()->repository.setFutureDueDate(KEY,1,SCOPE,due));
+        }
+    }
+
+    @Test public void localDeadlineIsVisibleWhileCreationWaitsForItsFirstReceipt() throws Exception {
+        Memory memory = new Memory();
+        LocalRepository repo = new LocalRepository(memory);
+        String key = repo.create("unscheduled_todo", null, null, new JSONObject().put("text", "Synthetic reminder"));
+        JSONObject state = repo.snapshot();
+        repo.setFutureDueDate(key, 0, state.optString("scope_id"), "2026-12-15");
+        JSONObject restarted = new LocalRepository(memory).snapshot();
+        assertEquals("2026-12-15", FutureTodoSchedule.forDisplay(restarted, key).getString("due_date"));
+        assertEquals(2, restarted.getJSONArray("operations").length());
+    }
+
     private static final class Server implements ApiClient.Transport {
         final List<String> calls = new ArrayList<>();
         int scopeCount, version = 1;

@@ -37,6 +37,7 @@ public final class ReminderNotifications {
         boolean channelBlocked();
         void ensureChannel();
         void schedule(long atMillis);
+        default boolean snooze(String day,long at){return false;}
         void cancelAlarm();
         void cancelNotification();
         void postNotification();
@@ -209,6 +210,7 @@ public final class ReminderNotifications {
     /** Persist opt-out before cancellation so a queued broadcast cannot send a notification. */
     public synchronized Result disable() {
         State current = state();
+        preferences.edit().remove("snooze_at").apply();
         boolean saved = persist(false, false, current.hour, current.minute, 0, false, "");
         boolean cancelled = true;
         try { platform.cancelAlarm(); } catch (RuntimeException failure) { cancelled = false; }
@@ -238,7 +240,7 @@ public final class ReminderNotifications {
         // Ignore an already queued old broadcast after time changes, or a duplicate delivery.
         if (current.nextTriggerAt > now) return;
         try {
-            platform.postNotification();
+            if(!RemindersReader.today(now).equals(preferences.getString("done_day","")))platform.postNotification();
             if (!persist(true, true, current.hour, current.minute,
                     nextTriggerMillis(now, current.hour, current.minute), false, "")) {
                 try { platform.cancelAlarm(); } catch (RuntimeException ignored) { }
@@ -269,17 +271,51 @@ public final class ReminderNotifications {
         }
     }
 
+    static final String DONE="xyz.haoduoyu.personal.REMINDER_DONE", LATER="xyz.haoduoyu.personal.REMINDER_LATER", SNOOZED="xyz.haoduoyu.personal.REMINDER_SNOOZED";
+    static PendingIntent action(Context context,String action,String day) {
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action)
+                .setData(new android.net.Uri.Builder().scheme("haoduoyu-reminder").authority("local").appendPath(day).build());
+        return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    static void handleAction(Context context,Intent intent) {
+        if(intent.getData()==null)return;
+        android.app.KeyguardManager lock=context.getSystemService(android.app.KeyguardManager.class);
+        new ReminderNotifications(context).performAction(intent.getData().getLastPathSegment(),intent.getAction(),lock==null||lock.isDeviceLocked());
+    }
+    boolean done(String day){return day.equals(preferences.getString("done_day",""));}
+    synchronized void performAction(String day,String action,boolean locked){
+        long now=clock.now();
+        if(!RemindersReader.today(now).equals(day)||!state().enabled||done(day))return;
+        if(SNOOZED.equals(action)){
+            long at=preferences.getLong("snooze_at",0);if(at==0||at>now)return;
+            preferences.edit().remove("snooze_at").apply();platform.postNotification();return;
+        }
+        if(locked)return;
+        if(DONE.equals(action))preferences.edit().putString("done_day",day).remove("snooze_at").apply();
+        else if(LATER.equals(action)){
+            if(preferences.getLong("snooze_at",0)>now)return;
+            long at=now+15*60000;
+            if(!platform.snooze(day,at))return;
+            preferences.edit().putLong("snooze_at",at).apply();
+        }else return;
+        platform.cancelNotification();
+    }
     static Notification createNotification(Context context) {
         Intent open = new Intent(context, NativeAiDailyActivity.class)
                 .putExtra(EXTRA_OPEN_TODAY, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent content = PendingIntent.getActivity(context, OPEN_REQUEST, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String day=RemindersReader.today(System.currentTimeMillis());
+        Notification publicVersion=new Notification.Builder(context,CHANNEL_ID).setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setContentTitle("好多鱼 · 提醒").setContentText("解锁后查看").build();
         return new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle("好多鱼 · 今日提醒")
                 .setContentText("打开应用查看今天的工作提醒。")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .addAction(android.R.drawable.checkbox_on_background,"完成",action(context,DONE,day))
+                .addAction(android.R.drawable.ic_lock_idle_alarm,"稍后 15 分钟",action(context,LATER,day))
+                .setPublicVersion(publicVersion).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setAutoCancel(true).setContentIntent(content).build();
     }
@@ -319,6 +355,11 @@ public final class ReminderNotifications {
             if (manager == null) throw new IllegalStateException("Alarm service unavailable");
             manager.setInexactRepeating(AlarmManager.RTC_WAKEUP, atMillis,
                     AlarmManager.INTERVAL_DAY, alarm(PendingIntent.FLAG_UPDATE_CURRENT));
+        }
+        @Override public boolean snooze(String day,long at){
+            AlarmManager alarms=context.getSystemService(AlarmManager.class);if(alarms==null)return false;
+            try{alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,action(context,SNOOZED,day));return true;}
+            catch(RuntimeException failure){return false;}
         }
         @Override public void cancelAlarm() {
             PendingIntent intent = alarm(PendingIntent.FLAG_NO_CREATE);

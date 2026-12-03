@@ -219,7 +219,10 @@ public final class NativeOfflineUiTest {
         setTransportFactory(() -> server);
         LegacyOfflineActivityFixture activity = launch(null);
         OfflineRuntime runtime = awaitReady(activity);
-        await("Anonymous discovery must finish a verified pull without a login", () ->
+        drainWorkers(runtime);
+        assertTrue("Local-only startup must not discover a remote target", server.paths.isEmpty());
+        runtime.requestSyncExplicit();
+        await("Explicit discovery must finish a verified pull without a login", () ->
                 "public_consent_required".equals(runtime.repository.snapshot().getJSONObject("status").optString("code")));
         drainWorkers(runtime);
         JSONObject target = runtime.repository.workspace();
@@ -326,6 +329,9 @@ public final class NativeOfflineUiTest {
             if (!"GET".equals(method)) {
                 writes.add(new JSONObject().put("path", path).put("body", new JSONObject(body.toString())));
                 return new ApiClient.Response(503, new JSONObject().put("error", new JSONObject().put("code", "SYNTHETIC_OFFLINE")));
+            }
+            if (path.equals("/api/v1/workbench-snapshot/scope") || path.equals("/api/v1/workbench-snapshot/index?version=2")) {
+                return new ApiClient.Response(404, new JSONObject().put("error", new JSONObject().put("code", "NOT_FOUND")));
             }
             JSONObject captured, wire = fixture.getJSONObject("wire");
             if (path.equals("/api/v1/auth/me")) captured = wire.getJSONObject("me");

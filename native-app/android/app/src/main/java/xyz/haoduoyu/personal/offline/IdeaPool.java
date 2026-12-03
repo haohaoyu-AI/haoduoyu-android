@@ -165,7 +165,7 @@ public final class IdeaPool {
         }
     }
 
-    /** Create both projections through a single durable core commit. This association is device-local. */
+    /** Save the todo and its replayable website association together before scheduling network I/O. */
     public String convert(String noteKey, String text, String date, String actionId) throws Exception {
         if (actionId == null || !UUID_PATTERN.matcher(actionId).matches())
             throw new IllegalArgumentException("转换标识无效");
@@ -211,9 +211,91 @@ public final class IdeaPool {
                     updated = new JSONArray();
                     updatedLinks.put(noteKey, updated);
                 }
-                updated.put(new JSONObject().put("action_id", actionId).put("todo_key", todoKey));
+                String todoId = todoKey.substring(todoKey.indexOf(':') + 1);
+                updated.put(new JSONObject().put("action_id", actionId).put("todo_key", todoKey)
+                        .put("todo_id", todoId).put("pending_link", true));
             });
         }
+    }
+
+    interface LinkSender { JSONObject send(String noteId, String todoId) throws Exception; }
+
+    // The server deduplicates by (note UUID, todo UUID) and returns the linked todo list.
+    // Replaying the same pair after a lost response never creates a second todo.
+    public void requestLinkRetry(String key,String todoId)throws Exception {
+        core.mutateNativeFeatures(features->{
+            JSONArray current=features.getJSONObject(LINKS).getJSONArray(key);
+            for(int j=0;j<current.length();j++){JSONObject link=current.getJSONObject(j);
+                if(todoId.equals(link.optString("todo_id"))&&link.optBoolean("pending_link"))link.remove("auth_required");}
+        });
+    }
+    void flushLinks(LinkSender sender) throws Exception {
+        String scope = core.workspace().optString("scope_id");
+        JSONObject links = core.nativeFeaturesState().optJSONObject(LINKS);
+        if (links == null) return;
+        for (java.util.Iterator<String> keys = links.keys(); keys.hasNext();) {
+            String key = keys.next();
+            JSONArray rows = links.getJSONArray(key);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject link = rows.getJSONObject(i);
+                if (!link.optBoolean("pending_link") || link.optBoolean("auth_required")) continue;
+                String todoKey = link.getString("todo_key");
+                JSONObject note = core.confirmed(key), todo = core.confirmed(todoKey);
+                if (!live(todo) && todoKey.startsWith("unscheduled_todo:"))
+                    todo = core.confirmed("todo:" + todoKey.substring("unscheduled_todo:".length()));
+                if (!live(note) || !live(todo)) continue;
+                String noteId = note.getString("source_id"), todoId = todo.getString("source_id");
+                if (!UUID_PATTERN.matcher(noteId).matches() || !UUID_PATTERN.matcher(todoId).matches())
+                    throw new IOException("关联记录标识无效");
+                JSONObject receipt;
+                try {
+                    receipt = sender.send(noteId, todoId);
+                } catch(ApiClient.ApiException denied) {
+                    if(denied.status!=401)throw denied;
+                    core.mutateNativeFeatures(features->{
+                        if(!scope.equals(core.workspace().optString("scope_id")))throw new IOException("工作台已切换");
+                        JSONArray current=features.getJSONObject(LINKS).getJSONArray(key);
+                        for(int j=0;j<current.length();j++) {
+                            JSONObject item=current.getJSONObject(j);
+                            if(todoKey.equals(item.optString("todo_key")))item.put("auth_required",true);
+                        }
+                    });
+                    return;
+                }
+                JSONArray confirmed = receipt.getJSONArray("todos");
+                boolean found = false;
+                for (int j = 0; j < confirmed.length(); j++)
+                    if (todoId.equals(confirmed.getJSONObject(j).optString("id"))) found = true;
+                if (!noteId.equals(receipt.optString("id")) || !found) throw new IOException("关联回执待核对");
+                core.mutateNativeFeatures(features -> {
+                    if (!scope.equals(core.workspace().optString("scope_id")))
+                        throw new IOException("工作台已切换，原关联等待核对");
+                    JSONArray current = features.getJSONObject(LINKS).getJSONArray(key);
+                    for (int j = 0; j < current.length(); j++) {
+                        JSONObject item = current.getJSONObject(j);
+                        if (todoKey.equals(item.optString("todo_key"))) {
+                            item.put("todo_id", todoId).put("linked_on_website", true);
+                            item.remove("pending_link");
+                            item.remove("auth_required");
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    public static String linkStatus(JSONObject state, String ideaKey, String todoId) {
+        JSONObject features = state.optJSONObject("native_local_features_v1");
+        JSONObject links = features == null ? null : features.optJSONObject(LINKS);
+        JSONArray rows = links == null ? null : links.optJSONArray(ideaKey);
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject link = rows.optJSONObject(i);
+            if (link == null || !todoId.equals(link.optString("todo_id"))) continue;
+            if (link.optBoolean("auth_required")) return "本机已存 · 网站要求登录";
+            if (link.optBoolean("pending_link")) return "待同步关联";
+            if (link.optBoolean("linked_on_website")) return "网站已关联";
+        }
+        return "仅本机关联";
     }
 
     public static boolean live(JSONObject todo) {

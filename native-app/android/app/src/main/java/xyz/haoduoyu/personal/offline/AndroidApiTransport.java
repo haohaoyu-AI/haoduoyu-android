@@ -63,7 +63,10 @@ public final class AndroidApiTransport implements ApiClient.Transport {
         boolean writing = !"GET".equals(method) && !"HEAD".equals(method);
         boolean diaryOwnerWrite = !publicBusiness && readIdentityVerified && !csrf.isEmpty()
                 && "PUT".equals(method) && path.matches("/api/v1/diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}");
-        if (writing && !publicBusiness && !diaryOwnerWrite) throw new IOException("尚未核实公开工作台，已保留本机操作");
+        boolean assistOwnerWrite=!publicBusiness && readIdentityVerified && !csrf.isEmpty() && (
+                "POST".equals(method) && path.matches("/api/v1/(todo-parse|todo-command|note-suggest|note-entries/label-backfill|body-summary)")
+                || "PUT".equals(method) && "/api/v1/body-summary/context".equals(path));
+        if (writing && !publicBusiness && !diaryOwnerWrite && !assistOwnerWrite) throw new IOException("尚未核实公开工作台，已保留本机操作");
         HttpsURLConnection connection = connections.open(new URL(ORIGIN + path));
         try {
         connection.setInstanceFollowRedirects(false);

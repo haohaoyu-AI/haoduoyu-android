@@ -130,7 +130,7 @@ public final class NoteLabelsActivityTest {
         assertNotNull(input);input.setText("  cafe\u0301新标签  ");add.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         await("Offline create was not durably queued",()->new LabelRepository(runtime.repository).snapshot().getJSONArray("operations").length()==1);settle(page);
         JSONObject op=onlyOperation();String saveId=op.getString("save_id");assertEquals("café新标签",op.getString("name"));assertFalse(op.getBoolean("attempted"));assertFalse(op.has("wire"));
-        assertTrue(listText(page).contains("已保存在本机"));assertFalse(listText(page).contains("已上传"));assertTrue(server.posts.isEmpty());
+        await("Local queue status was not rendered",()->listText(page).contains("已保存在本机"));assertFalse(listText(page).contains("已上传"));assertTrue(server.posts.isEmpty());
         SqliteStateStore independent=new SqliteStateStore(RuntimeEnvironment.getApplication());
         try{LocalRepository reopened=new LocalRepository(independent);assertEquals(saveId,new LabelRepository(reopened).snapshot().getJSONArray("operations").getJSONObject(0).getString("save_id"));assertEquals("original unsent note body",reopened.draft(DRAFT));}finally{independent.close();}
         destroy();NoteLabelsActivity restored=launch();settle(restored);assertEquals(saveId,onlyOperation().getString("save_id"));assertEquals(1,new LabelRepository(runtime.repository).snapshot().getJSONArray("operations").length());
@@ -195,7 +195,7 @@ public final class NoteLabelsActivityTest {
     private static <T> T find(View view,Class<T> type){if(type.isInstance(view))return type.cast(view);if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){T found=find(((ViewGroup)view).getChildAt(i),type);if(found!=null)return found;}return null;}
     private static String viewText(View view){StringBuilder result=new StringBuilder();if(view instanceof TextView)result.append(((TextView)view).getText()).append('\n');if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)result.append(viewText(((ViewGroup)view).getChildAt(i)));return result.toString();}
     private static int webViews(View view){int count=view instanceof WebView?1:0;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)count+=webViews(((ViewGroup)view).getChildAt(i));return count;}
-    private static long hostMillis(){return java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime();}
+    private static long hostMillis(){return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime());}
     private static void await(String message,Callable<Boolean> condition)throws Exception{long end=hostMillis()+10000;do{Shadows.shadowOf(Looper.getMainLooper()).idle();if(condition.call())return;Thread.sleep(10);}while(hostMillis()<end);fail(message);}
     private static Field runtimeField(String name)throws Exception{Field field=OfflineRuntime.class.getDeclaredField(name);field.setAccessible(true);return field;}
     private static OfflineRuntime singleton()throws Exception{return(OfflineRuntime)runtimeField("instance").get(null);}

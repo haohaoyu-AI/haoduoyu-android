@@ -185,6 +185,38 @@ public final class IdeaPoolTest {
         return repository.snapshot().getJSONObject("entities").getJSONObject(key).getJSONObject("local");
     }
 
+    @Test public void lostLinkResponseReplaysOriginalPair() throws Exception {
+        MemoryStore store=new MemoryStore();
+        LocalRepository repo=new LocalRepository(store);
+        String key=note(repo,"整理访谈",IdeaPool.LABEL);
+        String todo=new IdeaPool(repo).convert(key,"采访提纲",TODAY,FIRST);
+        JSONObject state=repo.snapshot();
+        String todoId=todo.substring(todo.indexOf(':')+1);
+        assertEquals("待同步关联",IdeaPool.linkStatus(state,key,todoId));
+        for(String id:new String[]{key,todo}) {
+            JSONObject entry=state.getJSONObject("entities").getJSONObject(id);
+            entry.put("server",new JSONObject(entry.getJSONObject("local").toString()).put("version",1));
+        }
+        store.write(state);
+        java.util.List<String> attempts=new java.util.ArrayList<>();
+        IdeaPool first=new IdeaPool(new LocalRepository(store));
+        first.flushLinks((noteId,targetId)->{throw new ApiClient.ApiException(401,"UNAUTHORIZED","synthetic");});
+        assertEquals("本机已存 · 网站要求登录",IdeaPool.linkStatus(new LocalRepository(store).snapshot(),key,todoId));
+        first.flushLinks((noteId,targetId)->{throw new AssertionError("401 must wait for a manual retry");});
+        first.requestLinkRetry(key,todoId);
+        assertThrows(IOException.class,()->first.flushLinks((n,t)->{
+            attempts.add(n+":"+t); throw new IOException("synthetic lost receipt");
+        }));
+        new IdeaPool(new LocalRepository(store)).flushLinks((n,t)->{
+            attempts.add(n+":"+t);
+            return new JSONObject().put("id",n).put("todos",new JSONArray().put(new JSONObject().put("id",t)));
+        });
+        assertEquals("网站已关联",IdeaPool.linkStatus(new LocalRepository(store).snapshot(),key,todoId));
+        assertEquals(2,attempts.size());
+        assertEquals(attempts.get(0),attempts.get(1));
+        new IdeaPool(new LocalRepository(store)).flushLinks((n,t)->{throw new AssertionError("already linked");});
+    }
+
     private static final class MemoryStore implements LocalRepository.Store {
         String persisted;
         int writes;

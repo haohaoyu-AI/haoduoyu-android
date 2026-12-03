@@ -64,7 +64,7 @@ public final class NativeContentReviewRenderTest {
         new ContentReviewLocalStore(RuntimeEnvironment.getApplication()).save("V字", ModuleData.complete(payload),
                 1793779200000L, "user_import");
         controller = Robolectric.buildActivity(NativeContentReviewActivity.class);
-        controller.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        controller.get().setTheme(xyz.haoduoyu.personal.R.style.AppTheme);
         controller.create().start().resume().visible();
         View root = controller.get().findViewById(android.R.id.content).findViewWithTag("content_review_host");
         waitFor(() -> root.findViewWithTag("review_stats") != null);
@@ -92,14 +92,20 @@ public final class NativeContentReviewRenderTest {
         write(root, 360, 800, "content-review-prompts-360.png");
     }
 
+    @Test @Config(qualifiers="w360dp-h800dp-port-night-mdpi") public void captureDarkReview() throws Exception {
+        capture(360,800);
+    }
+
     private void capture(int width,int height)throws Exception {
-        controller=Robolectric.buildActivity(NativeContentReviewActivity.class);controller.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar);controller.create().start().resume().visible();
+        controller=Robolectric.buildActivity(NativeContentReviewActivity.class);controller.get().setTheme(xyz.haoduoyu.personal.R.style.AppTheme);controller.create().start().resume().visible();
         View root=controller.get().findViewById(android.R.id.content).findViewWithTag("content_review_host");NativeContentReviewRenderTest.waitFor(()->root.findViewWithTag("review_stats")!=null);
         root.dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime(),Insets.NONE).setVisible(WindowInsets.Type.ime(),false).build());
         measure(root, width, height);
         assertNull(controller.get().getActionBar());assertFalse(NativeContentReviewRenderTest.hasWebView(root));NativeContentReviewRenderTest.assertNoOverflow(root);assertTrue(root.findViewWithTag("native_tab_review").isSelected());assertNull(root.findViewWithTag("native_tab_memo"));assertNull(root.findViewWithTag("review_article_list"));
         assertNull(root.findViewWithTag("review_fullscreen"));
-        write(root, width, height, "content-review-" + width + ".png");
+        boolean dark=(root.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        write(root, width, height, (dark?"dark":"light")+"-review-" + width + ".png");
         root.findViewWithTag("review_secondary_articles").performClick();
         root.findViewWithTag("review_fullscreen").performClick();
         View filters = root.findViewWithTag("review_article_filters");
@@ -112,7 +118,7 @@ public final class NativeContentReviewRenderTest {
         String articles = text(root.findViewWithTag("review_article_list"));
         assertTrue(articles.contains("仿：SYNTHETIC reference article"));
         assertFalse(articles.contains("null"));
-        write(root, width, height, "content-review-articles-" + width + ".png");
+        write(root, width, height, (dark?"dark":"light")+"-articles-" + width + ".png");
     }
     private static void measure(View root, int width, int height) {
         for (int i = 0; i < 2; i++) {

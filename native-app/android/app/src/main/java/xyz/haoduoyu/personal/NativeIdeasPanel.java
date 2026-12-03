@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -41,9 +42,11 @@ final class NativeIdeasPanel extends LinearLayout {
     private static final String[] FILTER_NAMES = {"进行中", "已落地", "不做了"};
     private final Activity activity;
     private final Consumer<IdeaPool.Item> showNote;
-    private final LinearLayout sources, filters, cards;
-    private final TextView header, hint;
-    private final Button localSource, publicSource;
+    private final LinearLayout filters, cards;
+    private final TextView header;
+    private final TextView[] filterTitles = new TextView[FILTERS.length];
+    private final TextView[] filterCounts = new TextView[FILTERS.length];
+    private final Button source;
     private final Set<String> expanded = new HashSet<>();
     private OfflineRuntime runtime;
     private JSONObject snapshot;
@@ -51,6 +54,7 @@ final class NativeIdeasPanel extends LinearLayout {
     private int filter, requestNumber;
     private Future<?> read;
     private AlertDialog conversion;
+    private com.google.android.material.bottomsheet.BottomSheetDialog linkedSheet;
     private IdeaPool.PublicItems published;
     private String publicError = "";
 
@@ -63,19 +67,20 @@ final class NativeIdeasPanel extends LinearLayout {
         header = label("想法池", 21, WorkbenchTheme.INK);
         header.setTypeface(null, Typeface.BOLD);
         addView(header);
-        sources = new LinearLayout(activity);
-        localSource = button("本机");
-        localSource.setOnClickListener(v -> selectSource(false));
-        sources.addView(localSource, new LayoutParams(-2, -2));
-        publicSource = button("网站公开");
-        publicSource.setOnClickListener(v -> selectSource(true));
-        sources.addView(publicSource, new LayoutParams(-2, -2));
-        addView(sources, verticalSpace(6));
-        hint = label("", 13, WorkbenchTheme.MUTED);
-        addView(hint, verticalSpace(6));
+        source = button("");
+        source.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        source.setTag("ideas-source");
+        source.setOnClickListener(v -> {
+            PopupMenu menu = new PopupMenu(activity, source);
+            menu.getMenu().add(0, 1, 0, "本机碎碎念");
+            menu.getMenu().add(0, 2, 1, "网站公开（只读）");
+            menu.setOnMenuItemClickListener(choice -> { selectSource(choice.getItemId() == 2); return true; });
+            menu.show();
+        });
+        addView(source, new LayoutParams(-2, -2));
         filters = new LinearLayout(activity);
-        filters.setBackground(WorkbenchTheme.surface(activity, 0x9cffffff, 13, true));
-        addView(filters, verticalSpace(12));
+        addView(filters);
+        for (int i = 0; i < FILTERS.length; i++) addFilter(i);
         cards = new LinearLayout(activity);
         cards.setOrientation(VERTICAL);
         addView(cards, verticalSpace(10));
@@ -98,6 +103,7 @@ final class NativeIdeasPanel extends LinearLayout {
 
     void pause() {
         if (conversion != null) conversion.dismiss();
+        if (linkedSheet != null) linkedSheet.dismiss();
         clearRead();
     }
 
@@ -145,13 +151,13 @@ final class NativeIdeasPanel extends LinearLayout {
     }
 
     private void paint() {
-        localSource.setSelected(!readPublic);
-        publicSource.setSelected(readPublic);
-        publicSource.setEnabled(runtime != null);
-        hint.setText(readPublic ? "只读查看网站公开的想法。" : "在碎碎念里将记录放进想法池，或把已有想法转成待办。");
+        source.setText(readPublic ? "来源 · 网站公开（只读）" : "来源 · 本机碎碎念");
+        source.setContentDescription(source.getText() + "，切换来源");
+        source.setTextColor(WorkbenchTheme.color(activity, WorkbenchTheme.MUTED));
+        source.setCompoundDrawables(null, null, WorkbenchTheme.icon(activity, "down", WorkbenchTheme.MUTED), null);
+        source.setEnabled(runtime != null);
         cards.removeAllViews();
-        filters.removeAllViews();
-        filters.setVisibility(GONE);
+        filters.setVisibility(runtime != null && snapshot != null && (!readPublic || published != null) ? VISIBLE : GONE);
         if (runtime == null || snapshot == null) {
             cards.addView(label("正在读取本机资料…", 14, WorkbenchTheme.MUTED));
             return;
@@ -170,19 +176,24 @@ final class NativeIdeasPanel extends LinearLayout {
         try {
             items = readPublic ? new ArrayList<>(published.items) : new IdeaPool(runtime.repository).localItems(snapshot);
         } catch (RuntimeException invalid) {
+            filters.setVisibility(GONE);
             cards.addView(label("本机想法暂时无法读取", 14, WorkbenchTheme.MUTED));
             return;
         }
-        filters.setVisibility(VISIBLE);
         for (int i = 0; i < FILTERS.length; i++) {
-            final int index = i;
             int count = 0;
             for (IdeaPool.Item item : items) if (matches(i, item)) count++;
-            Button button = button(FILTER_NAMES[i] + "\n" + count);
-            button.setTag("ideas-filter:" + FILTERS[i]);
-            button.setSelected(filter == i);
-            button.setOnClickListener(v -> { filter = index; paint(); });
-            filters.addView(button, new LayoutParams(0, -2, 1));
+            boolean active = filter == i;
+            android.view.View cell = filters.getChildAt(i);
+            cell.setSelected(active);
+            cell.setBackground(WorkbenchChrome.tab(activity, active));
+            cell.setContentDescription(FILTER_NAMES[i] + "，" + count + " 项");
+            int textColor = WorkbenchTheme.color(activity, active ? WorkbenchTheme.ACCENT : WorkbenchTheme.MUTED);
+            filterTitles[i].setTextColor(textColor);
+            TextView badge = filterCounts[i];
+            badge.setText(String.valueOf(count));
+            badge.setTextColor(textColor);
+            badge.setBackground(WorkbenchTheme.surface(activity, active ? WorkbenchTheme.ACCENT_MUTED : WorkbenchTheme.SURFACE, 12, false));
         }
         if (readPublic && published.total > items.size()) {
             cards.addView(label("最近 " + items.size() + " 条 · 共 " + published.total + " 条", 12, WorkbenchTheme.MUTED),
@@ -197,6 +208,30 @@ final class NativeIdeasPanel extends LinearLayout {
         if (count == 0) cards.addView(label(items.isEmpty() ? "想法池还是空的" : "这一栏还没有想法", 14, WorkbenchTheme.MUTED));
     }
 
+    private void addFilter(int index) {
+        LinearLayout cell = new LinearLayout(activity);
+        cell.setGravity(Gravity.CENTER);
+        cell.setBaselineAligned(false);
+        cell.setMinimumHeight(dp(48));
+        cell.setFocusable(true);
+        cell.setTag("ideas-filter:" + FILTERS[index]);
+        cell.setOnClickListener(v -> { filter = index; paint(); });
+        TextView title = label(FILTER_NAMES[index], 14, WorkbenchTheme.MUTED);
+        title.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cell.addView(title);
+        TextView badge = label("0", 12, WorkbenchTheme.MUTED);
+        badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.setGravity(Gravity.CENTER);
+        badge.setMinWidth(dp(20));
+        badge.setPadding(dp(4), 0, dp(4), 0);
+        LayoutParams space = new LayoutParams(-2, -2);
+        space.leftMargin = dp(4);
+        cell.addView(badge, space);
+        filters.addView(cell, new LayoutParams(0, -2, 1));
+        filterTitles[index] = title;
+        filterCounts[index] = badge;
+    }
+
     private boolean matches(int index, IdeaPool.Item item) {
         return index == 0 ? "idea".equals(item.status) || "todo".equals(item.status) : FILTERS[index].equals(item.status);
     }
@@ -204,20 +239,21 @@ final class NativeIdeasPanel extends LinearLayout {
     private LinearLayout card(IdeaPool.Item item) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(6));
+        card.setPadding(dp(16), dp(4), dp(12), dp(8));
         card.setBackground(WorkbenchTheme.surface(activity, WorkbenchTheme.SURFACE, 16, true));
         LinearLayout meta = new LinearLayout(activity);
+        meta.setBaselineAligned(false);
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        TextView status = label(item.label, 12, WorkbenchTheme.ACCENT);
+        TextView status = label(item.label, 12, WorkbenchTheme.MUTED);
         status.setMaxLines(1);
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setPadding(dp(8), dp(4), dp(8), dp(4));
-        status.setBackground(WorkbenchTheme.surface(activity, WorkbenchTheme.ACCENT_MUTED, 8, false));
+        status.setBackground(WorkbenchTheme.surface(activity, WorkbenchTheme.BACKGROUND, 8, false));
         status.setMaxWidth(dp(135));
         meta.addView(status, new LayoutParams(-2, -2));
         if (item.priority > 0) {
-            String stars = String.join("", Collections.nCopies(Math.min(item.priority, 5), "⭐"));
-            TextView priority = label(stars, 10, WorkbenchTheme.INK);
+            String stars = String.join("", Collections.nCopies(Math.min(item.priority, 5), "★"));
+            TextView priority = label(stars, 14, WorkbenchTheme.MUTED);
             priority.setPadding(dp(6), 0, 0, 0);
             priority.setContentDescription("优先级 " + item.priority + " 星");
             meta.addView(priority, new LayoutParams(-2, -2));
@@ -225,6 +261,13 @@ final class NativeIdeasPanel extends LinearLayout {
         TextView day = label(prettyDate(item.date), 12, WorkbenchTheme.MUTED);
         day.setGravity(Gravity.END);
         meta.addView(day, new LayoutParams(0, -2, 1));
+        if (!readPublic) {
+            Button more = button("");
+            WorkbenchChrome.iconButton(more, "more", "更多操作 · " + IdeaPool.title(item.text), WorkbenchTheme.MUTED);
+            more.setTag("idea-more");
+            more.setOnClickListener(v -> showMore(more, item));
+            meta.addView(more, new LayoutParams(dp(48), dp(48)));
+        }
         card.addView(meta, new LayoutParams(-1, -2));
         boolean landed = "landed".equals(item.status);
         TextView title = label(IdeaPool.title(item.text), 17, WorkbenchTheme.INK);
@@ -257,50 +300,96 @@ final class NativeIdeasPanel extends LinearLayout {
             }
         }
         if (readPublic) return card;
+        if(item.todos.isEmpty())card.addView(label("保存于本机想法池 · 尚未关联待办",14,WorkbenchTheme.MUTED),verticalSpace(8));
         if (!item.todos.isEmpty()) {
-            card.addView(label("本机关联的待办", 12, WorkbenchTheme.MUTED), verticalSpace(8));
-            for (JSONObject todo : item.todos) card.addView(todo(todo), verticalSpace(3));
+            card.addView(label("关联待办", 12, WorkbenchTheme.MUTED), verticalSpace(8));
+            for (JSONObject todo : item.todos) {
+                String link = IdeaPool.linkStatus(snapshot, item.key, todo.optString("source_id"));
+                card.addView(todo(todo,link), verticalSpace(3));
+                if(link.contains("网站要求登录")){
+                    Button retry=button("已登录，重新核对关联");
+                    retry.setOnClickListener(v->{retry.setEnabled(false);runtime.local.execute(()->{
+                        try{new IdeaPool(runtime.repository).requestLinkRetry(item.key,todo.optString("source_id"));runtime.changed();runtime.requestSyncExplicit();}
+                        catch(Exception failure){activity.runOnUiThread(()->retry.setEnabled(true));}
+                    });});card.addView(retry);
+                }
+            }
         }
         LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        Button note = button("在碎碎念里看");
-        note.setOnClickListener(v -> showNote.accept(item));
-        actions.addView(note);
-        if (matches(0, item)) {
+        if (!item.todos.isEmpty()) {
+            Button view = button("查看待办");
+            view.setTextColor(WorkbenchTheme.color(activity, WorkbenchTheme.ACCENT));
+            view.setOnClickListener(v -> viewLinked(item));
+            actions.addView(view);
+        } else if (matches(0, item)) {
             Button convert = button("转成待办");
-            convert.setTextColor(WorkbenchTheme.ACCENT);
+            WorkbenchChrome.primary(convert);
             convert.setOnClickListener(v -> openConversion(item.key, item.text));
             actions.addView(convert);
         }
         card.addView(actions, verticalSpace(4));
-        if (!landed || item.todos.stream().noneMatch(IdeaPool::live)) {
-            Button statusMenu = button("更改状态");
-            statusMenu.setOnClickListener(v -> {
-                boolean closed = !matches(0, item);
-                String[] choices = closed ? new String[]{"撤回"} : new String[]{"已落地", "不做了"};
-                new AlertDialog.Builder(activity).setTitle("更改想法状态").setItems(choices, (dialog, which) -> {
-                    String next = closed ? "idea" : which == 0 ? "landed" : "dropped";
-                    runtime.local.execute(() -> {
-                        try {
-                            new IdeaPool(runtime.repository).mark(item, next);
-                            runtime.changed();
-                            runtime.requestSync();
-                        } catch (Exception failed) {
-                            activity.runOnUiThread(() -> Toast.makeText(activity, "状态未更新，请重新查看这条想法", Toast.LENGTH_SHORT).show());
-                        }
-                    });
-                }).show();
-            });
-            card.addView(statusMenu, new LayoutParams(-2, -2));
-        }
         return card;
     }
 
-    private TextView todo(JSONObject row) {
+    private void viewLinked(IdeaPool.Item item) {
+        if (linkedSheet != null) linkedSheet.dismiss();
+        LinearLayout panel = WorkbenchChrome.panel(activity, "关联待办");
+        for (JSONObject row : item.todos) {
+            TextView title = label(row.optString("text"), 16, WorkbenchTheme.INK);
+            panel.addView(title, verticalSpace(8));
+            String location = row.isNull("date") ? "未来待办" : prettyDate(row.optString("date"));
+            String state = !IdeaPool.live(row) ? "已删除" : IdeaPool.completed(row) ? "已完成" : "待完成";
+            panel.addView(label(location + " · " + state + " · " +
+                    IdeaPool.linkStatus(snapshot, item.key, row.optString("source_id")), 14, WorkbenchTheme.MUTED));
+            if (IdeaPool.live(row)) {
+                Button open = button("打开" + (row.isNull("date") ? "未来待办" : "当天待办"));
+                open.setOnClickListener(v -> {
+                    android.content.Intent intent = NativeNavigation.intent(activity, "todo");
+                    if (row.isNull("date")) intent.putExtra("open_future_todos", true);
+                    else intent.putExtra("open_todo_date", row.optString("date"));
+                    if (linkedSheet != null) linkedSheet.dismiss();
+                    activity.startActivity(intent);
+                });
+                panel.addView(open, new LayoutParams(-2, -2));
+            }
+        }
+        linkedSheet = WorkbenchChrome.sheet(activity, panel, "关联待办");
+        linkedSheet.setOnDismissListener(dialog -> { if (dialog == linkedSheet) linkedSheet = null; });
+        linkedSheet.show();
+    }
+
+    private void showMore(Button anchor, IdeaPool.Item item) {
+        PopupMenu menu = new PopupMenu(activity, anchor);
+        menu.getMenu().add(0, 1, 0, "在碎碎念里看").setOnMenuItemClickListener(choice -> { showNote.accept(item); return true; });
+        if (!"landed".equals(item.status) || item.todos.stream().noneMatch(IdeaPool::live)) {
+            menu.getMenu().add(0, 2, 1, "更改状态").setOnMenuItemClickListener(choice -> { changeStatus(item); return true; });
+        }
+        menu.show();
+    }
+
+    private void changeStatus(IdeaPool.Item item) {
+        boolean closed = !matches(0, item);
+        String[] choices = closed ? new String[]{"撤回"} : new String[]{"已落地", "不做了"};
+        new AlertDialog.Builder(activity).setTitle("更改想法状态").setItems(choices, (dialog, which) -> {
+            String next = closed ? "idea" : which == 0 ? "landed" : "dropped";
+            runtime.local.execute(() -> {
+                try {
+                    new IdeaPool(runtime.repository).mark(item, next);
+                    runtime.changed();
+                    runtime.requestSync();
+                } catch (Exception failed) {
+                    activity.runOnUiThread(() -> Toast.makeText(activity, "状态未更新，请重新查看这条想法", Toast.LENGTH_SHORT).show());
+                }
+            });
+        }).show();
+    }
+
+    private TextView todo(JSONObject row, String link) {
         boolean live = IdeaPool.live(row);
         String when = !live ? "已删除" : row.isNull("date") ? "未来待办" : prettyDate(row.optString("date"));
         String marker = !live ? "×" : IdeaPool.completed(row) ? "✓" : "○";
-        TextView view = label(marker + "  " + row.optString("text") + " · " + when, 13, WorkbenchTheme.INK);
+        TextView view = label(marker + "  " + row.optString("text") + " · " + "本机 / " + when + " · " + link, 13, WorkbenchTheme.INK);
         view.setPadding(dp(8), dp(5), dp(8), dp(5));
         view.setBackground(WorkbenchTheme.surface(activity, 0x82efe6e1, 8, false));
         return view;
@@ -354,7 +443,7 @@ final class NativeIdeasPanel extends LinearLayout {
             if (id == other.getId() && custom[0] == null) calendar.performClick();
         });
         form.addView(calendar, new LayoutParams(-2, -2));
-        if (ideaKey != null) form.addView(label("关联保存在本机。", 13, WorkbenchTheme.MUTED), verticalSpace(6));
+        if (ideaKey != null) form.addView(label("先保存到本机，开启同步后关联网站待办。", 13, WorkbenchTheme.MUTED), verticalSpace(6));
         TextView error = label("", 13, WorkbenchTheme.ACCENT);
         error.setVisibility(GONE);
         form.addView(error, verticalSpace(6));
@@ -440,7 +529,7 @@ final class NativeIdeasPanel extends LinearLayout {
         TextView view = new TextView(activity);
         view.setText(text);
         view.setTextSize(size);
-        view.setTextColor(color);
+        view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color));
         return view;
     }
 

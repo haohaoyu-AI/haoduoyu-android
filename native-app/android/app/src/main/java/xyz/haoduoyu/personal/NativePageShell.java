@@ -34,18 +34,16 @@ public final class NativePageShell {
 
     public NativePageShell(Activity activity, String selectedTab, Callbacks callbacks) {
         this.activity=activity;
-        host=new FrameLayout(activity);host.setBackground(WorkbenchTheme.backdrop());
+        host=new FrameLayout(activity);host.setBackground(WorkbenchTheme.backdrop(activity));
         root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);
         host.addView(root,new FrameLayout.LayoutParams(-1,-1));
         headingRow=new LinearLayout(activity);headingRow.setGravity(Gravity.CENTER_VERTICAL);
-        headingRow.setPadding(dp(16),dp(24),dp(16),dp(22));
-        heading=text("",26,WorkbenchTheme.INK);heading.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(Typeface.create("sans-serif",Typeface.NORMAL),650,false):Typeface.create("sans-serif",Typeface.BOLD));heading.setLetterSpacing(-.4f/26);heading.setIncludeFontPadding(false);
+        headingRow.setPadding(dp(24),dp(16),dp(16),dp(8));
+        heading=text("",22,WorkbenchTheme.INK);heading.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(Typeface.create("sans-serif",Typeface.NORMAL),650,false):Typeface.create("sans-serif",Typeface.BOLD));heading.setLetterSpacing(-.4f/26);heading.setIncludeFontPadding(false);
         if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setMinHeight(dp(48));
         headingRow.addView(heading,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-        settingsButton=button("");settingsButton.setContentDescription("设置");settingsButton.setPadding(dp(11),dp(11),dp(11),dp(11));
-        settingsButton.setBackground(WorkbenchTheme.surface(activity,0x9effffff,22,true));
-        settingsButton.setCompoundDrawables(null,icon("settings",WorkbenchTheme.MUTED,20),null,null);
+        settingsButton=button("");WorkbenchChrome.iconButton(settingsButton,"settings","设置",WorkbenchTheme.MUTED);
         settingsButton.setOnClickListener(v->callbacks.onSettings(settingsButton));
         headingRow.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         root.addView(headingRow,new LinearLayout.LayoutParams(-1,-2));
@@ -55,29 +53,30 @@ public final class NativePageShell {
         content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),dp(24));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         navigation=new LinearLayout(activity);navigation.setPadding(dp(4),dp(4),dp(4),dp(4));
-        GradientDrawable background=WorkbenchTheme.surface(activity,0xebfffaf5,20,true);
-        background.setCornerRadii(new float[]{dp(20),dp(20),dp(20),dp(20),0,0,0,0});navigation.setBackground(background);navigation.setElevation(dp(2));
+        navigation.setBackgroundColor(activity.getColor(R.color.color_surface));
+        scroll.setOnScrollChangeListener((View v,int x,int y,int oldX,int oldY)->{
+            heading.setTextSize(y>dp(24)?18:22);headingRow.setPadding(dp(24),y>dp(24)?0:dp(16),dp(16),dp(8));
+        });
         for(NativeModuleCatalog.Entry item:NativeModuleCatalog.mobile()){
             boolean selected=item.id.equals(NativeModuleCatalog.normalize(selectedTab));Button tab=button(item.label);tab.setTag("native_tab_"+item.id);tab.setTextSize(12);
-            tab.setTextColor(selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED);tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
-            tab.setCompoundDrawables(null,icon(item.icon,selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED,18),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
-            tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,dp(68),1));
+            tab.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(tab.getContext(),selected?WorkbenchTheme.ACCENT:WorkbenchTheme.MUTED));tab.setSelected(selected);tab.setGravity(Gravity.CENTER);tab.setPadding(dp(4),dp(4),dp(4),dp(4));
+            tab.setBackgroundColor(android.graphics.Color.TRANSPARENT);tab.setCompoundDrawables(null,WorkbenchChrome.navIcon(activity,item.icon,selected),null,null);tab.setCompoundDrawablePadding(dp(4));tab.setContentDescription(item.label);
+            tab.setOnClickListener(v->callbacks.onNavigate(item.id));navigation.addView(tab,new LinearLayout.LayoutParams(0,navHeight(),1));
         }
-        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(76)));
-        fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(0xfff4f1ed);fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
-        if(Build.VERSION.SDK_INT>=30){activity.getWindow().setDecorFitsSystemWindows(false);host.setOnApplyWindowInsetsListener((v,insets)->{
-            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());insetLeft=bars.left;insetTop=bars.top;insetRight=bars.right;insetBottom=bars.bottom;imeBottom=insets.getInsets(WindowInsets.Type.ime()).bottom;
-            setKeyboardVisible(insets.isVisible(WindowInsets.Type.ime()));applyInsets();return insets;
-        });} else {host.setFitsSystemWindows(true);host.getViewTreeObserver().addOnGlobalLayoutListener(()->{
-            android.graphics.Rect visible=new android.graphics.Rect();host.getWindowVisibleDisplayFrame(visible);
-            if(host.getRootView().getHeight()>0)setKeyboardVisible(host.getRootView().getHeight()-visible.bottom>dp(180));
-        });}
+        root.addView(navigation,new LinearLayout.LayoutParams(-1,navHeight()+dp(8)));
+        fullscreen=new FrameLayout(activity);fullscreen.setBackgroundColor(activity.getColor(R.color.color_background));fullscreen.setVisibility(View.GONE);host.addView(fullscreen,new FrameLayout.LayoutParams(-1,-1));
+        NativeWindowInsets.install(activity,host,(bars,keyboard,visible) -> {
+            insetLeft=bars.left; insetTop=bars.top; insetRight=bars.right; insetBottom=bars.bottom;
+            imeBottom=keyboard;
+            setKeyboardVisible(visible);
+            applyInsets();
+        });
     }
     public void setHeading(String value){heading.setText(value);}
     public void addHeadingAction(View action){headingRow.addView(action,headingRow.indexOfChild(settingsButton),new LinearLayout.LayoutParams(-2,-2));}
     public void setKeyboardVisible(boolean visible){keyboardVisible=visible;navigation.setVisibility(visible?View.GONE:View.VISIBLE);}
     public boolean isKeyboardVisible(){return keyboardVisible;}
-    private void applyInsets(){root.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:0);navigation.setPadding(dp(4),dp(4),dp(4),dp(4)+insetBottom);navigation.getLayoutParams().height=dp(76)+insetBottom;fullscreen.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:insetBottom);}
+    private void applyInsets(){root.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:0);navigation.setPadding(dp(4),dp(4),dp(4),dp(4)+insetBottom);navigation.getLayoutParams().height=navHeight()+dp(8)+insetBottom;fullscreen.setPadding(insetLeft,insetTop,insetRight,keyboardVisible?imeBottom:insetBottom);}
     public boolean isFullscreen(){return expandedView!=null;}
     /** Reparents the actual editor; text, composing spans, selection and scroll remain the same objects. */
     public void setFullscreen(View editor,boolean expanded){
@@ -86,8 +85,9 @@ public final class NativePageShell {
         else {View actual=expandedView;fullscreen.removeView(actual);previousParent.addView(actual,previousIndex,previousParams);expandedView=null;fullscreen.setVisibility(View.GONE);root.setVisibility(View.VISIBLE);}
         editor.requestLayout();
     }
+    private int navHeight() { return dp(68) + Math.round(dp(40)*Math.max(0f,activity.getResources().getConfiguration().fontScale-1f)); }
     public int dp(int value){return WorkbenchTheme.dp(activity,value);}
-    public TextView text(String value,int size,int color){TextView view=new TextView(activity);view.setText(value);view.setTextSize(size);view.setTextColor(color);return view;}
+    public TextView text(String value,int size,int color){TextView view=new TextView(activity);view.setText(value);view.setTextSize(size);view.setTextColor(xyz.haoduoyu.personal.WorkbenchTheme.color(view.getContext(),color));return view;}
     public Button button(String value){Button view=new Button(activity);view.setText(value);view.setTextSize(13);WorkbenchTheme.button(view);return view;}
     public Drawable icon(String name,int color,int size){Drawable icon=WorkbenchTheme.icon(activity,name,color);icon.setBounds(0,0,dp(size),dp(size));return icon;}
 }

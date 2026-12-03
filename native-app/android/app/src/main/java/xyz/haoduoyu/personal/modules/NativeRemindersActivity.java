@@ -103,7 +103,7 @@ public final class NativeRemindersActivity extends Activity implements NativePag
         dateButton.setBackground(WorkbenchTheme.input(this, 0xbdffffff));
         dates.addView(dateButton, new LinearLayout.LayoutParams(dp(160), dp(44)));
         Button today = action("今天", () -> selectDate(RemindersReader.today(System.currentTimeMillis())));
-        today.setTextColor(WorkbenchTheme.MUTED);
+        today.setTextColor(WorkbenchTheme.color(today.getContext(),WorkbenchTheme.MUTED));
         LinearLayout.LayoutParams todayParams = new LinearLayout.LayoutParams(-2, dp(44)); todayParams.leftMargin = dp(12);
         dates.addView(today, todayParams);
         LinearLayout.LayoutParams toolbar = new LinearLayout.LayoutParams(-1, -2); toolbar.bottomMargin = dp(20);

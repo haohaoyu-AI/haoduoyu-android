@@ -198,6 +198,9 @@ public final class ReminderNotificationsTest {
 
     @Test public void notificationIsPrivateGenericAndAlwaysOpensBeijingToday() {
         Notification notification = ReminderNotifications.createNotification(context);
+        assertEquals(2,notification.actions.length);assertEquals("完成",notification.actions[0].title);
+        assertTrue(notification.actions[1].title.toString().contains("15"));assertNotNull(notification.publicVersion);
+        assertEquals("解锁后查看",notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT));
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility);
         assertEquals("好多鱼 · 今日提醒", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
         assertEquals("打开应用查看今天的工作提醒。", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString());
@@ -222,7 +225,21 @@ public final class ReminderNotificationsTest {
 
     private static long millis(String instant) { return Instant.parse(instant).toEpochMilli(); }
 
+    @Test public void snoozeAndCompletionAreDayBoundIdempotentAndPrivate(){
+        assertTrue(notifications.enable(9,0).success);String day=RemindersReader.today(now);
+        notifications.performAction(day,ReminderNotifications.DONE,true);assertFalse(notifications.done(day));
+        long daily=platform.scheduledAt;
+        notifications.performAction(day,ReminderNotifications.LATER,false);assertEquals(now+900000L,platform.snoozedAt);
+        notifications.performAction(day,ReminderNotifications.SNOOZED,false);assertEquals(0,platform.posts);
+        now=platform.snoozedAt;notifications.performAction(day,ReminderNotifications.SNOOZED,false);
+        notifications.performAction(day,ReminderNotifications.SNOOZED,false);assertEquals(1,platform.posts);
+        notifications.performAction(day,ReminderNotifications.DONE,false);assertTrue(notifications.done(day));
+        notifications.performAction(day,ReminderNotifications.LATER,false);assertEquals(daily,platform.scheduledAt);
+        now+=86400000;assertFalse(notifications.done(RemindersReader.today(now)));
+    }
     private static final class FakePlatform implements ReminderNotifications.Platform {
+        long snoozedAt;
+        @Override public boolean snooze(String day,long at){snoozedAt=at;return true;}
         boolean permission = true, appAllowed = true, created, blocked;
         boolean statusFailure, scheduleFailure, cancelFailure, postFailure;
         int channelCreations, schedules, cancellations, posts;
