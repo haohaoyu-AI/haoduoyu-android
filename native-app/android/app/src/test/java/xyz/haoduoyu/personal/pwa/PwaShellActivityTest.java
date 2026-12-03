@@ -46,6 +46,7 @@ public final class PwaShellActivityTest {
     private ActivityController<PwaShellActivity> controller;
 
     @Before public void isolateBackgroundSync() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         // Robolectric does not start AndroidX Startup. Keep these shell tests offline.
         Configuration config = new Configuration.Builder().setWorkerFactory(new WorkerFactory() {
             @Override public ListenableWorker createWorker(Context context, String name, WorkerParameters parameters) {
@@ -75,6 +76,19 @@ public final class PwaShellActivityTest {
         Field field = PwaShellActivity.class.getDeclaredField("web");
         field.setAccessible(true);
         return (WebView) field.get(controller.get());
+    }
+
+    @Test public void deniedNotificationPermissionIsOnlyRequestedOnce() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        PwaShellActivity activity = controller.get();
+        assertArrayEquals(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                Shadows.shadowOf(activity).getLastRequestedPermission().requestedPermissions);
+        assertNotNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        activity.onRequestPermissionsResult(xyz.haoduoyu.personal.live.TodaySurfaces.PERMISSION,
+                new String[]{Manifest.permission.POST_NOTIFICATIONS}, new int[]{PackageManager.PERMISSION_DENIED});
+        controller.pause().resume();
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
     }
 
     @Test public void launcherLoadsTheLiveStartPageWithoutABrowser() throws Exception {
