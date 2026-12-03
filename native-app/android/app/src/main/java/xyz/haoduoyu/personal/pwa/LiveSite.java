@@ -15,10 +15,6 @@ import java.util.regex.Pattern;
 public final class LiveSite {
     public static final String HOST = "haoduoyu.xyz";
     public static final String ORIGIN = "https://" + HOST;
-    /** The web app manifest's start_url. */
-    public static final String START_PATH = "/?page=todos";
-    /** The site's sign-in page; the website shows no sign-in button (public workspace mode). */
-    public static final String LOGIN_PATH = "/?page=login";
     /** The manifest's theme and background colour (#eee7e2), until the website reports its skin. */
     public static final int PAGE_COLOR = 0xFFEEE7E2;
     /** The default skin's phone navigation colour (--color-nav-solid, #fbf5f0). */
@@ -26,7 +22,7 @@ public final class LiveSite {
 
     private static final Pattern HEX = Pattern.compile("^#([0-9a-f]{3}|[0-9a-f]{6})$");
     private static final Pattern RGB = Pattern.compile(
-            "^rgba?\\(\\s*(\\d{1,3})[\\s,]+(\\d{1,3})[\\s,]+(\\d{1,3})(?:\\s*[,/]\\s*([0-9.]+%?))?\\s*\\)$");
+            "^rgba?\\(\\s*(\\d{1,3})[\\s,]+(\\d{1,3})[\\s,]+(\\d{1,3})(?:\\s*[,/]\\s*([0-9]+(?:\\.[0-9]+)?%?))?\\s*\\)$");
 
     private LiveSite() { }
 

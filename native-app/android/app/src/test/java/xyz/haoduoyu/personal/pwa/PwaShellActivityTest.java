@@ -3,12 +3,10 @@ package xyz.haoduoyu.personal.pwa;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,20 +17,13 @@ import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.InputStream;
 import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.security.MessageDigest;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.Map;
 
 import static org.junit.Assert.*;
 
-/** The launcher shows the PWA's own files from the package; only API reads and writes reach the website. */
+/** The launcher leaves document, asset, API and service worker requests to the website. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public final class PwaShellActivityTest {

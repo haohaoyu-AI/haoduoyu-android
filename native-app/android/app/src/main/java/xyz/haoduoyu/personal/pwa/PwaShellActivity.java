@@ -257,10 +257,11 @@ public final class PwaShellActivity extends Activity {
     private void connectPage() {
         if (hostPort != null) return;
         WebMessagePort[] ports = web.createWebMessageChannel();
+        int load = generation;
         hostPort = ports[0];
         hostPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort port, WebMessage message) {
-                if (port != hostPort || !trustedPage()) return;
+                if (load != generation || !trustedPage()) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
                     if (data.has("draft") && drafts.pending()) drafts.save(data.getString("draft"));
@@ -281,7 +282,6 @@ public final class PwaShellActivity extends Activity {
                 } catch (JSONException ignored) { }
             }
         });
-        int load = generation;
         web.evaluateJavascript(hostScript, ignored -> {
             if (generation != load || !trustedPage()) return;
             web.postWebMessage(new WebMessage(drafts.text(), new WebMessagePort[]{ports[1]}),

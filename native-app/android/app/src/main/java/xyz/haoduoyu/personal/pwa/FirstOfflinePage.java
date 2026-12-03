@@ -19,12 +19,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
-import java.util.TimeZone;
-import java.util.UUID;
-
 /**
  * The page the package carries for a launch when the website cannot be opened and the website's
  * service worker has nothing cached yet, typically the very first launch without a network.
@@ -48,25 +42,11 @@ final class FirstOfflinePage {
 
         /** Synchronous: the value is on disk when this returns. Returns false if storage failed. */
         boolean save(String text) {
-            SharedPreferences.Editor edit = prefs.edit();
-            if (text == null || text.isEmpty()) edit.clear();
-            else {
-                if (!prefs.contains("id")) edit.putString("id", UUID.randomUUID().toString()).putString("date", beijingDate());
-                edit.putString("text", text).putLong("updated", System.currentTimeMillis());
-            }
-            return edit.commit();
-        }
-
-        boolean clear() { return prefs.edit().clear().commit(); }
-
-        static String beijingDate() {
-            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
-            format.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
-            return format.format(new Date());
+            return prefs.edit().putString("text", text == null ? "" : text).commit();
         }
     }
 
-    /** Colours of the last skin the website reported, so this page looks like the site the owner chose. */
+    /** Default website colours for the first launch. */
     static final class Palette {
         final int page, card, ink, muted, accent, line;
 
@@ -96,7 +76,7 @@ final class FirstOfflinePage {
     private final TextView brand, title, body, status, label, saved;
     private final EditText draft;
     private final Button retry;
-    private Palette palette;
+    private final Palette palette;
     private boolean showing;
 
     FirstOfflinePage(Context context, DraftStore drafts, Palette palette, Host host) {
@@ -169,11 +149,6 @@ final class FirstOfflinePage {
 
     boolean showing() { return showing; }
 
-    void setPalette(Palette next) {
-        palette = next;
-        paint();
-    }
-
     /** Shows the page over the WebView. {@code online} picks the wording. */
     void show(FrameLayout parent, boolean online) {
         if (online) {
@@ -197,11 +172,6 @@ final class FirstOfflinePage {
     void hide() {
         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
         showing = false;
-    }
-
-    /** The draft the owner may be typing right now, saved before the page leaves the screen. */
-    void flush() {
-        if (showing) drafts.save(draft.getText().toString());
     }
 
     private void showSaved(boolean ok) {

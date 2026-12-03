@@ -39,6 +39,9 @@ STANDALONE = """(() => {
   window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
 })();"""
 TARGET = (360, 800, 3.0)
+SKINS = ("night", "journal", "plain", "default")
+SKIN_COLORS = """[document.querySelector('meta[name="theme-color"]').content,
+                    getComputedStyle(document.documentElement).getPropertyValue('--color-nav-solid').trim()]"""
 DATE_BOX = """(() => {
   const input = Array.from(document.querySelectorAll('#todo-date,#notes-date')).find(el => el.getClientRects().length);
   if (!input) return null;
@@ -285,19 +288,6 @@ def dom(expression):
     return result["result"].get("value")
 
 
-def saved_composer_values():
-    return dom("""new Promise((resolve, reject) => {
-        const open = indexedDB.open('haoduoyu-apk-composers');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const read = db.transaction('meta').objectStore('meta').getAll();
-          read.onsuccess = () => { db.close(); resolve(read.result.map(row => row.value)); };
-          read.onerror = () => { db.close(); reject(read.error); };
-        };
-    })""")
-
-
 def visible_box(selector):
     return dom("""(() => {
         const el = document.querySelector(""" + json.dumps(selector) + """);
@@ -541,6 +531,14 @@ def capture_pwa(viewport, steps):
                 report["pwa_editor_after_tap"] = page.evaluate("""() => ({
                     height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
             log(f"PWA {name} captured")
+        page.goto(HOST + "/?page=settings")
+        report["pwa_skins"] = {}
+        for skin in SKINS:
+            page.locator("#workbench-skin").select_option(skin)
+            page.wait_for_timeout(300)
+            report["pwa_skins"][skin] = page.evaluate(SKIN_COLORS)
+            page.screenshot(path=str(OUT / f"pwa-skin-{skin}.png"))
+        assert len({colors[0] for colors in report["pwa_skins"].values()}) == len(SKINS)
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
         browser.close()
@@ -794,14 +792,16 @@ def main():
     dom("location.href='/?page=settings'")
     assert wait_for_labels(["皮肤"])
     report["skins"] = {}
-    for skin in ("night", "journal", "plain", "default"):
+    for skin in SKINS:
         value = json.dumps(skin)
         dom("(() => {const s=document.querySelector('#workbench-skin');s.value=" + value
             + ";s.dispatchEvent(new Event('change',{bubbles:true}));})()")
         time.sleep(0.7)
         assert dom("(document.documentElement.dataset.skin || 'default')") == skin
-        report["skins"][skin] = dom("getComputedStyle(document.body).backgroundColor")
+        report["skins"][skin] = dom(SKIN_COLORS)
+        assert report["skins"][skin] == report["pwa_skins"][skin]
         screencap("skin-" + skin, box)
+        compare("skin-" + skin, "网站皮肤 · " + skin)
     submit_reference_note()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
