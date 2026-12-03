@@ -58,7 +58,8 @@
     colors();
     new MutationObserver(colors).observe(root, {attributes:true, attributeFilter:["data-skin"]});
 
-    const [draftId, original] = JSON.parse(event.data);
+    const [draftId, original, todayEnabled] = JSON.parse(event.data);
+    installToday(send, todayEnabled);
     let draft = original;
     if (!draft || !draftId) return;
     const key = "android-first-offline-future:" + draftId;

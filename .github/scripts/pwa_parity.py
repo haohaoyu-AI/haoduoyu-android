@@ -180,6 +180,7 @@ def wait_for_labels(labels, seconds=25):
 
 def launch(scenario, extra=None, fallback=False, first_frame=False, observe_today=False):
     adb("logcat", "-c", check=False)
+    sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     command = f"am start-activity -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
         command += f" --es {EXTRA} {extra}"
@@ -975,11 +976,16 @@ def main():
     build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
     dom("location.assign('/__app_info')")
-    expected_info = {"atStart":True, "version":"5.2.1-preview", "buildTime":build_time, "frozen":True, "protected":True}
+    expected_info = {"atStart":True, "version":"5.2.2-preview", "buildTime":build_time, "frozen":True, "protected":True}
     wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
     report["app_metadata"] = expected_info
     save_report()
-    sh(f"pm clear {PKG}")
+    # Remove the live microphone test task before installing the fresh-online fixture.
+    # Android can otherwise finish removing that task after the new process starts.
+    sh(f"am force-stop {PKG}")
+    adb("uninstall", PKG)
+    sh("am wait-for-broadcast-idle")
+    adb("install", args.apk, timeout=240)
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
     launch("fresh install online", extra=EMULATOR_HOST)

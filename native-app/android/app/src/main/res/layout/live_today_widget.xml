@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:padding="10dp" android:background="@drawable/live_widget_surface">
+    <TextView android:id="@+id/live_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="今日待办" android:textColor="@color/color_primary" android:textStyle="bold" android:textSize="16sp"/>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <ListView android:id="@+id/live_list" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:divider="@android:color/transparent" android:dividerHeight="1dp"/>
+        <TextView android:id="@+id/live_empty" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center_vertical" android:textColor="@color/color_text_secondary" android:textSize="13sp"/>
+    </FrameLayout>
+    <TextView android:id="@+id/live_stamp" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="11sp" android:textColor="@color/color_text_secondary"/>
+</LinearLayout>

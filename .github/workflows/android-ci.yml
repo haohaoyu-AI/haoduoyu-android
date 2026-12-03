@@ -45,7 +45,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50201' versionName='5.2.1-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50202' versionName='5.2.2-preview'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -64,6 +64,16 @@ jobs:
             native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
             native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk.sha256
             native-app/android/app/build/outputs/apk/cloudPreview/build-time.txt
+          if-no-files-found: error
+      - name: Build the instrumentation target and tests
+        working-directory: native-app/android
+        run: gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: widget-instrumentation
+          path: |
+            native-app/android/app/build/outputs/apk/androidTest/debug/*.apk
+            native-app/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
@@ -194,6 +204,75 @@ jobs:
           name: pwa-apk-parity
           path: validation/pwa-parity/
           if-no-files-found: error
+  widget-device:
+    needs: preview
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    env:
+      WEB_COMMIT: f8b72ba2ff3ed658454743240ae5cc5876b2f798
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/live-widget"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/live-widget/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow playwright websocket-client
+      - uses: actions/download-artifact@v4
+        with:
+          name: widget-instrumentation
+          path: ${{ runner.temp }}/tests
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify the launcher widget and system notification
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-widget
+          path: validation/live-widget/
+          if-no-files-found: error
   cold-start:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
     # head, offline and online, with and without local records, then reopen the older app.
@@ -223,7 +302,8 @@ jobs:
           path: ${{ runner.temp }}/candidate
       - name: Build the PR base and verify both installable packages
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The coexistence scenario installs the last bundled PWA under its old package ID.
+          BASE_SHA: 280cb142acfd2befeaf9c0d4168bab8ecbf08832
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail

@@ -5,6 +5,7 @@ android {
     compileSdk 35
     buildToolsVersion '35.0.0'
     defaultConfig {
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         applicationId 'xyz.haoduoyu.personal'
         minSdk 26
         targetSdk 35
@@ -50,16 +51,20 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("cloudPreview")) { variant ->
         variant.outputs.each { output ->
-            output.versionName.set("5.2.1-preview")
-            output.versionCode.set(50201)
+            output.versionName.set("5.2.2-preview")
+            output.versionCode.set(50202)
         }
     }
 }
 dependencies {
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    implementation 'androidx.work:work-runtime:2.9.1'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    testImplementation 'androidx.work:work-testing:2.9.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.robolectric:robolectric:4.14.1'

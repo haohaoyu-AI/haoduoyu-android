@@ -1,5 +1,8 @@
 package xyz.haoduoyu.personal.pwa;
 
+import xyz.haoduoyu.personal.live.TodayWorker;
+import xyz.haoduoyu.personal.live.TodaySurfaces;
+
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -95,7 +98,8 @@ public final class PwaShellActivity extends Activity {
         try {
             readyProbe = new String(read("shell-ready.js"), StandardCharsets.UTF_8);
             keyboardScript = new String(read("shell-keyboard.js"), StandardCharsets.UTF_8);
-            hostScript = "(() => { " + new String(read("shell-audio.js"), StandardCharsets.UTF_8) + "\n"
+            hostScript = "(() => { const installToday = " + new String(read("live-today.js"), StandardCharsets.UTF_8) + ";\n"
+                    + new String(read("shell-audio.js"), StandardCharsets.UTF_8) + "\n"
                     + new String(read("shell-host.js"), StandardCharsets.UTF_8) + "\n})()";
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
@@ -113,6 +117,10 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && TodaySurfaces.OPEN.equals(intent.getAction())) {
+            web.loadUrl(pageUrl("todos"));
+            return;
+        }
         if (intent != null && OPEN_LOGIN.equals(intent.getAction())) {
             web.loadUrl(pageUrl("login"));
             return;
@@ -302,6 +310,9 @@ public final class PwaShellActivity extends Activity {
                 try {
                     JSONObject data = new JSONObject(message.getData());
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
+                    if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
+                    if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
+                    if (data.optBoolean("todayPin")) TodaySurfaces.pin(PwaShellActivity.this);
                     if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {
                         if (drafts.save(data.getString("draft")) && data.getString("draft").isEmpty())
                             port.postMessage(new WebMessage("cleared"));
@@ -325,7 +336,7 @@ public final class PwaShellActivity extends Activity {
         });
         web.evaluateJavascript(hostScript, ignored -> {
             if (generation != load || !trustedPage()) return;
-            web.postWebMessage(new WebMessage("[" + JSONObject.quote(drafts.id()) + "," + JSONObject.quote(drafts.text()) + "]", new WebMessagePort[]{ports[1]}),
+            web.postWebMessage(new WebMessage("[" + JSONObject.quote(drafts.id()) + "," + JSONObject.quote(drafts.text()) + "," + TodaySurfaces.enabled(this) + "]", new WebMessagePort[]{ports[1]}),
                     Uri.parse(loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN));
         });
         web.evaluateJavascript(keyboardScript + "(" + imeVisible + ")", null);
@@ -430,7 +441,12 @@ public final class PwaShellActivity extends Activity {
         if (request != null) request.deny();
     }
 
-    @Override protected void onResume() { super.onResume(); traceAudio("resume"); if (web != null) web.onResume(); }
+    @Override protected void onResume() {
+        super.onResume();
+        traceAudio("resume");
+        TodaySurfaces.foreground(this);
+        if (web != null) web.onResume();
+    }
 
     @Override protected void onPause() {
         if (web != null) web.onPause();
@@ -460,6 +476,7 @@ public final class PwaShellActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == TodaySurfaces.PERMISSION) TodayWorker.schedule(this);
         if (code != AUDIO_REQUEST) return;
         audioPromptOpen = false;
         boolean allowed = started && trustedPage() && results.length > 0

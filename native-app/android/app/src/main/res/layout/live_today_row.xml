@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/live_row"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="44dp" android:gravity="center_vertical">
+    <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_task_open"
+        android:contentDescription="勾选完成"/>
+    <TextView android:id="@+id/live_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginStart="6dp" android:maxLines="2" android:ellipsize="end" android:textSize="14sp" android:textColor="@color/color_text"/>
+</LinearLayout>
