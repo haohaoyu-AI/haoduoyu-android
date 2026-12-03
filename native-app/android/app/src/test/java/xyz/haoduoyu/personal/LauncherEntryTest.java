@@ -22,18 +22,18 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import static org.junit.Assert.*;
 
-/** A launcher tap opens the native today workbench, shown under the app's own adaptive icon. */
+/** A launcher tap opens the packaged phone website (PWA interface), shown under the app's own adaptive icon. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class LauncherEntryTest {
-    @Test public void launcherOpensTheNativeWorkbenchUnderItsOwnAdaptiveIcon() throws Exception {
+    @Test public void launcherOpensThePackagedPwaUnderItsOwnAdaptiveIcon() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         PackageManager packages = context.getPackageManager();
         Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.getPackageName());
         List<ResolveInfo> entries = packages.queryIntentActivities(launcher, 0);
         assertEquals("Exactly one launcher entry", 1, entries.size());
-        assertEquals(NativeWorkbenchActivity.class.getName(), entries.get(0).activityInfo.name);
+        assertEquals(xyz.haoduoyu.personal.pwa.PwaShellActivity.class.getName(), entries.get(0).activityInfo.name);
 
         ApplicationInfo app = packages.getApplicationInfo(context.getPackageName(), 0);
         assertEquals(R.mipmap.ic_launcher, app.icon);

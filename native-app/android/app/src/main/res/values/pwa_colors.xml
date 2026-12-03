@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pwa_page">#EEE7E2</color>
+    <color name="pwa_nav">#FBF5F0</color>
+    <color name="pwa_accent">#C8562A</color>
+</resources>

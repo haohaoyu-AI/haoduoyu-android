@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -23,12 +24,21 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize"
             android:enableOnBackInvokedCallback="true" />
-        <activity android:name=".NativeWorkbenchActivity" android:exported="true"
-            android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
+        <!-- Launcher entry: the phone website's interface, served from the APK (assets/pwa). -->
+        <activity android:name=".pwa.PwaShellActivity" android:exported="true"
+            android:theme="@style/PwaShellTheme" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pwa_shortcuts" />
+        </activity>
+        <!-- The 5.0 native workbench stays in the package without a launcher entry; launchers
+             only read shortcuts from the launcher activity, so these are not shown. -->
+        <activity android:name=".NativeWorkbenchActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <activity android:name=".NativeDiaryTitleActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

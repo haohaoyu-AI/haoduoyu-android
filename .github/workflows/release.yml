@@ -9,6 +9,7 @@ on:
       - CHANGELOG.md
       - docs/install-preview.md
       - native-app/android/app/build.gradle
+      - native-app/android/app/src/main/**
 
 permissions:
   contents: read
@@ -60,10 +61,10 @@ jobs:
           env = os.environ
           badging = (Path(env["RUNNER_TEMP"]) / "badging.txt").read_text()
           package = re.search(
-              r"^package: name='xyz\.haoduoyu\.personal\.paritypreview' versionCode='\d+' versionName='([^']+)'",
+              r"^package: name='xyz\.haoduoyu\.personal\.pwashell' versionCode='\d+' versionName='([^']+)'",
               badging, re.MULTILINE)
           if not package:
-              sys.exit("Expected an installable haoduoyu parity preview APK")
+              sys.exit("Expected an installable haoduoyu PWA-shell preview APK")
           version = package[1]
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
               sys.exit(f"Unexpected APK version: {version}")

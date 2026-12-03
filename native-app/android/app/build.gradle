@@ -24,9 +24,10 @@ android {
         }
         cloudPreview {
             initWith release
-            applicationIdSuffix '.paritypreview'
+            // A new package: installs next to the Edge PWA, the 3.0.2 app and 5.0.x previews without removing them.
+            applicationIdSuffix '.pwashell'
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', '好多鱼原生·体验版'
+            resValue 'string', 'app_name', '好多鱼·体验版'
         }
     }
     compileOptions {
@@ -46,8 +47,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("cloudPreview")) { variant ->
         variant.outputs.each { output ->
-            output.versionName.set("5.0.1-preview")
-            output.versionCode.set(50001)
+            output.versionName.set("5.1.0-preview")
+            output.versionCode.set(50100)
         }
     }
 }
