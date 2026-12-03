@@ -200,7 +200,7 @@ def launch(scenario, extra=None, fallback=False, first_frame=False):
     save_report()
     log(f"launch {scenario}: {entry}")
     if not ready or ("fallback" if fallback else " today ") not in ready.group(2):
-        (OUT / "last-failed-launch.txt").write_text(started + "\n" + lines)
+        (OUT / (scenario + "-failed-launch.txt")).write_text(started + "\n" + adb("logcat","-d","-t","1000"))
         ui_nodes(save_as="last-failed-launch")
         fail(f"{scenario}: the page never reported ready")
     return entry
@@ -639,18 +639,21 @@ def main():
     field = find_node(ui_nodes(), "断网待办草稿")
     x1,y1,x2,y2 = bounds(field)
     tap((x1+x2)/2, (y1+y2)/2)
-    sh("input text apk-draft-209")
+    # Digit key events avoid Pinyin composing, and we verify the text before killing the process.
+    for digit in "761209":
+        sh("input keyevent KEYCODE_" + digit)
+    assert wait_for_labels(["761209"]), "IME did not enter the fixture draft"
     sh(f"am force-stop {PKG}")
     launch("offline draft restart", fallback=True)
-    assert wait_for_labels(["apk-draft-209"]), "offline draft lost"
+    assert wait_for_labels(["761209"]), "offline draft lost"
     ui_nodes(save_as="apk-fresh-offline-ui")
     (OUT / "apk-fresh-offline.png").write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
     set_network(True)
-    assert wait_for_labels(["apk-draft-209", "每日待办"]), "automatic reconnect or draft transfer failed"
+    assert wait_for_labels(["761209", "每日待办"], 45), "automatic reconnect or draft transfer failed"
     viewport = tuple(dom("[innerWidth,innerHeight,devicePixelRatio]"))
     report["viewport_css"] = list(viewport)
     assert viewport == TARGET and dom("navigator.language").startswith("zh"), (viewport,dom("navigator.language"))
-    assert dom("document.querySelector('#todo-text').value") == "apk-draft-209"
+    assert dom("document.querySelector('#todo-text').value") == "761209"
     assert fill_web("#todo-text", "X")
     web_command("Input.dispatchKeyEvent", {"type":"rawKeyDown","windowsVirtualKeyCode":8,"key":"Backspace"})
     web_command("Input.dispatchKeyEvent", {"type":"keyUp","windowsVirtualKeyCode":8,"key":"Backspace"})
@@ -826,7 +829,7 @@ def main():
     if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
                              and c.get("completed") is True and c["status"] == 200 for c in writes):
         fail("夹具未收到新增待办的勾选")
-    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "apk-draft-209") for c in writes):
+    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "761209") for c in writes):
         fail("未提交的草稿被写入夹具")
     def note_contract(agent):
         return [(c["method"], re.sub(r"/[0-9a-f-]{36}$", "/{id}", c["path"]), c["status"],

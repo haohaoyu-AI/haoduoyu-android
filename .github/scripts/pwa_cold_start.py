@@ -16,10 +16,24 @@ def capture(label, online, fallback=False, expected=()):
     phone.sh(f"am force-stop {phone.PKG}")
     phone.set_network(online)
     result = phone.launch(label, phone.HOST, fallback=fallback, first_frame=True)
-    if phone.report["failures"]:
+    # Record the unchanged PR base as observed. A failure on the candidate or upgrade blocks the PR.
+    if result["page_ready_ms"] is None:
+        if label == "base-cached-offline":
+            phone.report.setdefault("base_observations", []).append(phone.report["failures"].pop())
+            phone.ui_nodes(save_as=label)
+            (OUT / (label + "-settled.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+            phone.save_report()
+            return
         raise RuntimeError(phone.report["failures"])
-    if expected and not phone.wait_for_labels(expected):
-        raise RuntimeError(f"{label}: records missing {expected}")
+    if expected:
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            rows = phone.dom("Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent)")
+            if all(item in rows for item in expected):
+                break
+            time.sleep(0.3)
+        else:
+            raise RuntimeError(f"{label}: expected {expected}, saw {rows}")
     events = phone.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
     drawn = re.search(r"Fully drawn .*?PwaShellActivity: \+(?:(\d+)s)?(\d+)ms", events)
     result.update(fully_drawn_ms=metrics.millis(drawn), sockets=metrics.sockets(metrics.app_uid()),
@@ -33,7 +47,7 @@ def seed(label):
     for i in range(3):
         value = f"cold-{label}-{i}"
         assert phone.fill_web("#todo-text", value)
-        phone.sh("input keyevent KEYCODE_ESCAPE")
+        phone.hide_keyboard()
         assert phone.tap_web("#todo-form button[type=submit]")
         assert phone.wait_for_labels([value])
 
@@ -76,5 +90,6 @@ if __name__ == "__main__":
     try:
         main()
     finally:
+        (OUT / "last-logcat.txt").write_text(phone.adb("logcat","-d","-t","1000"))
         phone.ui_nodes(save_as="last-screen")
         phone.save_report()

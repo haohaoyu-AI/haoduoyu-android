@@ -244,6 +244,7 @@ public final class PwaShellActivity extends Activity {
             if (!text.isEmpty() && !"null".equals(text)) {
                 handler.removeCallbacks(retry);
                 fallback.hide();
+                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
                 connectPage();
                 markDrawn(text);
             } else if (attempt < 150) {
@@ -292,6 +293,7 @@ public final class PwaShellActivity extends Activity {
 
     private void showFallback() {
         generation++;
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         fallback.show(root, online());
         handler.removeCallbacks(retry);
         if (online()) handler.postDelayed(retry, 5000);
