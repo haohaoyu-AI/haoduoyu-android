@@ -476,7 +476,7 @@ public final class PwaShellActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == TodaySurfaces.PERMISSION) TodaySurfaces.notifyToday(this);
+        if (code == TodaySurfaces.PERMISSION) TodayWorker.schedule(this);
         if (code != AUDIO_REQUEST) return;
         audioPromptOpen = false;
         boolean allowed = started && trustedPage() && results.length > 0

@@ -1,6 +1,5 @@
 package xyz.haoduoyu.personal.live;
 
-import android.appwidget.AppWidgetManager;
 import android.content.*;
 import androidx.work.*;
 import org.json.*;
@@ -12,7 +11,8 @@ public final class TodayWorker extends Worker {
     public TodayWorker(Context context, WorkerParameters parameters) { super(context, parameters); }
 
     public static void refresh(Context c) {
-        WorkManager.getInstance(c).enqueue(new OneTimeWorkRequest.Builder(TodayWorker.class).build());
+        if (TodaySurfaces.visible(c))
+            WorkManager.getInstance(c).enqueue(new OneTimeWorkRequest.Builder(TodayWorker.class).build());
     }
 
     static void complete(Context c, String id, String date, long version) {
@@ -22,7 +22,7 @@ public final class TodayWorker extends Worker {
 
     public static void schedule(Context c) {
         WorkManager work = WorkManager.getInstance(c);
-        if (!TodaySurfaces.enabled(c) && TodayWidget.ids(c).length == 0) {
+        if (!TodaySurfaces.visible(c)) {
             work.cancelUniqueWork("today-periodic");
             return;
         }
