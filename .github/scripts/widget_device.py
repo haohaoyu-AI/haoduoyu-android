@@ -51,8 +51,9 @@ def main(apk, tests):
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
     phone.dom("document.querySelector('#android-today-settings button').click()")
-    click(wait_node(lambda n: any(word in n.get("text", "").lower() for word in ("自动添加", "添加到", "add automatically"))
-                    or n.get("resource-id", "").endswith(":id/add_button")))
+    click(wait_node(lambda n: n.get("clickable") == "true" and (
+        any(word in n.get("text", "").lower() for word in ("自动添加", "添加到", "add automatically"))
+        or n.get("resource-id", "").endswith((":id/add_button", ":id/place_automatically")))))
     phone.sh("input keyevent KEYCODE_HOME")
     first = "整理本周选题清单"
     row = wait_node(lambda n: n.get("text") == first)
@@ -74,6 +75,22 @@ def main(apk, tests):
         items = json.load(response)["data"]["items"]
     assert next(i for i in items if i["text"] == first)["completed"] is True
     assert not any(n.get("text") == first for n in phone.ui_nodes())
+
+    # The title must also navigate away from the already-open settings page.
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 2"))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily page")
+    assert phone.fill_web("#todo-text", "模拟器新增待办")
+    phone.hide_keyboard()
+    assert phone.tap_web("#todo-form button[type=submit]")
+    phone.sh("input keyevent KEYCODE_HOME")
+    wait_node(lambda n: n.get("text") == "今日待办 · 3")
+    # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
+    phone.set_network(False)
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 3"))
+    phone.sh("input keyevent KEYCODE_HOME")
+    wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
+    assert any(n.get("text") == "今日待办 · 3" for n in phone.ui_nodes())
+    snap("desktop-offline")
 
 
 if __name__ == "__main__":
