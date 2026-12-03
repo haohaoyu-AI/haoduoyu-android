@@ -10,6 +10,27 @@
       status: document.querySelector('meta[name="theme-color"]')?.content,
       nav: getComputedStyle(root).getPropertyValue("--color-nav-solid").trim()
     });
+    // Touching a panel switches lists. The website focuses its input after the async
+    // list read; keep navigation focus on the tab until the user touches a field.
+    let touchedTab;
+    document.addEventListener("pointerdown", event => {
+      touchedTab = event.pointerType === "touch" && event.target.closest(".todo-page-tab");
+      root.toggleAttribute("data-apk-touch", event.pointerType === "touch");
+    }, true);
+    document.addEventListener("keydown", () => { touchedTab = null; }, true);
+    document.addEventListener("focusin", event => {
+      if (touchedTab && event.target.matches("#todo-future-text,#todo-text,#todo-template-text,#todo-calendar-month-input")) {
+        document.querySelector(".todo-page-tab[aria-current=page]")?.focus({preventScroll:true});
+      }
+    }, true);
+
+    // Android WebView can retain :hover after a tap. Reuse the website's selected
+    // colour, and leave room for its date badge with Android's wider CJK glyphs.
+    const sheet = [...document.styleSheets].find(sheet => sheet.href && new URL(sheet.href).origin === location.origin);
+    if (sheet) {
+      sheet.insertRule("html[data-apk-touch] .todo-page-tabs .todo-page-tab[aria-current=page]:hover{color:var(--site-accent)!important}");
+      sheet.insertRule("@media (max-width:767px){#todo-future .daily-todo-main>.todo-future-due{margin-left:4px}}");
+    }
     colors();
     new MutationObserver(colors).observe(root, {attributes:true, attributeFilter:["data-skin"]});
 

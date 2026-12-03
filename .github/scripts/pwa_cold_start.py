@@ -1,6 +1,5 @@
 """Compare PR base and head with the same emulator, signing key and isolated website."""
 import argparse
-import json
 import re
 import subprocess
 import time
@@ -16,24 +15,10 @@ def capture(label, online, fallback=False, expected=()):
     phone.sh(f"am force-stop {phone.PKG}")
     phone.set_network(online)
     result = phone.launch(label, phone.HOST, fallback=fallback, first_frame=True)
-    # Record the unchanged PR base as observed. A failure on the candidate or upgrade blocks the PR.
-    if result["page_ready_ms"] is None:
-        if label == "base-cached-offline":
-            phone.report.setdefault("base_observations", []).append(phone.report["failures"].pop())
-            phone.ui_nodes(save_as=label)
-            (OUT / (label + "-settled.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
-            phone.save_report()
-            return
+    if phone.report["failures"]:
         raise RuntimeError(phone.report["failures"])
     if expected:
-        deadline = time.monotonic() + 25
-        while time.monotonic() < deadline:
-            rows = phone.dom("Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent)")
-            if all(item in rows for item in expected):
-                break
-            time.sleep(0.3)
-        else:
-            raise RuntimeError(f"{label}: expected {expected}, saw {rows}")
+        wait_for_records(expected)
     events = phone.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
     drawn = re.search(r"Fully drawn .*?PwaShellActivity: \+(?:(\d+)s)?(\d+)ms", events)
     result.update(fully_drawn_ms=metrics.millis(drawn), sockets=metrics.sockets(metrics.app_uid()),
@@ -43,13 +28,23 @@ def capture(label, online, fallback=False, expected=()):
     phone.save_report()
 
 
+def wait_for_records(expected):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        rows = phone.dom("Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent)")
+        if all(item in rows for item in expected):
+            return
+        time.sleep(0.3)
+    raise RuntimeError(f"expected {expected}, saw {rows}")
+
+
 def seed(label):
     for i in range(3):
         value = f"cold-{label}-{i}"
         assert phone.fill_web("#todo-text", value)
         phone.hide_keyboard()
         assert phone.tap_web("#todo-form button[type=submit]")
-        assert phone.wait_for_labels([value])
+        wait_for_records([value])
 
 
 def main():
@@ -62,8 +57,12 @@ def main():
     metrics.PKG = phone.PKG
     phone.adb("root")
     phone.adb("wait-for-device")
-    phone.sh("wm size 1080x2500")
-    phone.sh("wm density 480")
+    phone.sh("svc power stayon true")
+    phone.sh("settings put system screen_off_timeout 1800000")
+    phone.sh("input keyevent KEYCODE_WAKEUP")
+    phone.sh("wm dismiss-keyguard")
+    phone.sh("wm size 720x1600")
+    phone.sh("wm density 320")
     phone.sh("cmd alarm set-timezone Asia/Shanghai")
     for label, apk in (("base", args.before), ("head", args.after)):
         phone.adb("uninstall", phone.PKG, check=False)
@@ -71,7 +70,7 @@ def main():
         capture(label+"-first-offline", False, fallback=label=="head")
         capture(label+"-first-online", True)
         if label == "head":
-            assert phone.dom("navigator.serviceWorker.ready.then(r=>r.active.scriptURL)") == phone.HOST+"/sw.js"
+            phone.wait_for_worker()
         seed(label)
         records = [f"cold-{label}-{i}" for i in range(3)]
         capture(label+"-cached-offline", False, expected=records)
@@ -82,7 +81,7 @@ def main():
             phone.adb("install", "-r", args.after)
             capture("upgrade-online", True, expected=records)
             assert phone.dom("localStorage.getItem('synthetic-upgrade')") == "base-profile"
-            assert phone.dom("navigator.serviceWorker.ready.then(r=>r.active.scriptURL)") == phone.HOST+"/sw.js"
+            phone.wait_for_worker()
             capture("upgrade-cached-offline", False, expected=records)
 
 

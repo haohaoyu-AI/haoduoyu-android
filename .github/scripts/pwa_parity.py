@@ -127,7 +127,8 @@ def ui_nodes(save_as=None):
             # Immediately after the locale reboot the runner's System UI sometimes
             # offers to close *System UI*. Wait for that process. Never dismiss an
             # ANR belonging to the app under test.
-            if any(n.get("text") == "系统界面没有响应" for n in nodes):
+            system_anr = {"系统界面没有响应", "Pixel Launcher isn't responding", "System UI isn't responding", "Pixel 启动器没有响应"}
+            if any(n.get("text") in system_anr for n in nodes):
                 wait = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_wait"), None)
                 if wait is not None:
                     (OUT / "runner-system-ui-anr.xml").write_text(raw, encoding="utf-8")
@@ -286,6 +287,15 @@ def dom(expression):
     if result.get("exceptionDetails"):
         raise RuntimeError(str(result["exceptionDetails"].get("exception", result["exceptionDetails"])))
     return result["result"].get("value")
+
+
+def wait_for_worker():
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if dom("navigator.serviceWorker.getRegistration().then(r=>r?.active?.state === 'activated' ? r.active.scriptURL : null)") == HOST + "/sw.js":
+            return
+        time.sleep(0.25)
+    raise RuntimeError("website service worker did not activate")
 
 
 def visible_box(selector):
@@ -660,7 +670,7 @@ def main():
     hide_keyboard()
     dom("document.activeElement.blur()")
     assert dom("document.querySelector('#todo-text').value") == ""
-    assert dom("navigator.serviceWorker.ready.then(r=>r.active.scriptURL)") == HOST + "/sw.js"
+    wait_for_worker()
     seeded = report["fixture"].get("todos", [])
     if seeded and not wait_for_labels([seeded[0]["text"]], 30):
         fail("今日首屏没有显示合成待办")
@@ -792,7 +802,7 @@ def main():
         if tap_web(f".mobile-nav-item[data-nav={name}]") and not wait_for_labels([subtitle], 12):
             fail(f"底栏没有进入{name}")
 
-    dom("location.href='/?page=settings'")
+    assert tap_web(".mobile-settings-trigger[data-nav=settings]")
     assert wait_for_labels(["皮肤"])
     report["skins"] = {}
     for skin in SKINS:
