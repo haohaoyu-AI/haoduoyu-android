@@ -940,6 +940,16 @@ def main():
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
     set_network(True)
     fit_viewport()
+    # Run desktop Chromium while the calibrated APK is stopped. Each side then
+    # captures its full sequence without leaving the tested screen idle mid-run.
+    steps = [("today", None, ".mobile-nav"),
+             ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
+             ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
+             ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])"),
+             ("notes-again", ".mobile-nav-item[data-nav=notes]", "[data-notes-action=new]"),
+             ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
+    points = capture_pwa(tuple(report["display"]["viewport"]), steps)
+    verify_microphone()
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
@@ -957,13 +967,6 @@ def main():
     wait_for_apk_records("today")
     screencap("today", box)
 
-    steps = [("today", None, ".mobile-nav"),
-             ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
-             ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
-             ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])"),
-             ("notes-again", ".mobile-nav-item[data-nav=notes]", "[data-notes-action=new]"),
-             ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
-    points = capture_pwa(viewport, steps)
     top = box[1] if box else 0
     for name in ("notes", "todos-again", "future", "notes-again", "editor"):
         if name not in points:
@@ -1101,7 +1104,6 @@ def main():
                   verify_routed_draft(" 下周取干洗 ", "取干洗", future=True, interrupt="rejected"),
                   verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held"),
                   verify_routed_draft(" 下周修雨伞 ", "修雨伞", future=True, interrupt="committed")]
-    verify_microphone()
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
@@ -1160,6 +1162,7 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         fail(str(error))
+        (OUT / "runner-exit-info.txt").write_text(sh("dumpsys activity exit-info " + PKG, check=False))
         (OUT / "runner-logcat.txt").write_text(adb("logcat", "-d", "-t", "800", check=False))
         ui_nodes(save_as="runner-last-screen")
         raise
