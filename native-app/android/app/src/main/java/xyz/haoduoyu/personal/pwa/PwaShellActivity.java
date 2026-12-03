@@ -395,9 +395,12 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void requestPageAudio(WebMessagePort port) {
-        traceAudio("page request started=" + started + " granted="
+        traceAudio("page request started=" + started + " focused=" + (web != null && web.hasFocus()) + " granted="
                 + (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED));
         if (!started) { port.postMessage(new WebMessage("audio-denied")); return; }
+        // WebView holds getUserMedia until its document has focus. A tap on the page
+        // normally focuses the view; a key or script-driven start may not.
+        if (web != null && !web.hasFocus()) web.requestFocus();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             port.postMessage(new WebMessage("audio-allowed"));
             return;

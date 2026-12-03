@@ -51,7 +51,7 @@ function attachShellAudio(port, send) {
         shown();
       });
       if (ticket !== generation) throw new DOMException("录音已取消", "AbortError");
-      step("open");
+      step("open" + (document.hasFocus() ? ":focused" : ""));
       const stream = await open(constraints);
       step("opened");
       if (ticket !== generation) {
