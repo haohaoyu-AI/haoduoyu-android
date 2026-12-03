@@ -64,8 +64,9 @@
     let field, submitted, proposal, capture, receipt, verifying;
     let ready = false, consumed = false, retryRequested = false;
     const confirmedIds = new Set();
-    const fetchSite = window.fetch.bind(window);
-    const put = IDBObjectStore.prototype.put;
+    const originalFetch = window.fetch;
+    const fetchSite = originalFetch.bind(window);
+    let previousPut;
     const requestValue = request => new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -84,9 +85,10 @@
     }
     function stopCapture() {
       capture = null;
-      if (IDBObjectStore.prototype.put === captureCreate) IDBObjectStore.prototype.put = put;
+      if (IDBObjectStore.prototype.put === captureCreate) IDBObjectStore.prototype.put = previousPut;
     }
     function captureCreate(record, ...args) {
+      const put = previousPut;
       const request = put.call(this, record, ...args);
       const tx = this.transaction, target = capture;
       if (!target || tx.db.name !== "haoduoyu-offline" || this.name !== "outbox" ||
@@ -109,7 +111,7 @@
     }
     // Read the site's actual interpretation (including the ISO week). Relative
     // words such as “下周” must never be reinterpreted on a later retry.
-    window.fetch = async function(input, options) {
+    async function observeSite(input, options) {
       const response = await fetchSite(input, options);
       if (input === "/api/v1/todo-parse" && options?.method === "POST" && response.ok) {
         const raw = JSON.parse(options.body).text;
@@ -119,7 +121,8 @@
         if (match) markConfirmed(match, (await response.clone().json()).data);
       }
       return response;
-    };
+    }
+    window.fetch = observeSite;
     const rowPath = row => "/api/v1/unscheduled-todos/" + encodeURIComponent(row.id);
     function markConfirmed(item, saved) {
       if (!receipt || saved?.id !== item.id || saved.text !== item.text || saved.deleted_at ||
@@ -144,6 +147,8 @@
           let saved = await api(path);
           if (saved.id !== item.id || saved.deleted_at || saved.text !== item.text) throw new Error("请核对原事项");
           if (retry && Object.entries(receipt.change).some(([name,value]) => (saved[name] ?? null) !== value)) {
+            if (Object.entries(receipt.change).some(([name,value]) => saved[name] != null && saved[name] !== value))
+              throw new Error("网站上的时间已被修改，请先核对原事项");
             const me = await api("auth/me");
             const headers = {"Content-Type":"application/json"};
             if (me.publicBusiness) headers["X-Public-Business"] = "1";
@@ -197,7 +202,7 @@
       const raw = draft;
       draft = "";
       stopCapture();
-      window.fetch = fetchSite;
+      if (window.fetch === observeSite) window.fetch = originalFetch;
       changes.disconnect();
       document.getElementById("apk-future-retry")?.remove();
       if (field) {
@@ -233,10 +238,13 @@
       if (data.recurrence) change.recurrence = data.recurrence;
       if (data.due_date) change.due_date = data.due_date;
       capture = {raw:draft, title:submitted.title, label:submitted.destination, change};
-      IDBObjectStore.prototype.put = captureCreate;
+      if (IDBObjectStore.prototype.put !== captureCreate) {
+        previousPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = captureCreate;
+      }
     }
     function interceptRetry(e) {
-      if (!ready || receipt && field?.value.trim() === receipt.raw.trim()) {
+      if (!ready || receipt && (field?.value.trim() === receipt.raw.trim() || !field)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (receipt && consumed) void verify(true);

@@ -772,7 +772,7 @@ def verify_routed_draft(raw, title, future=False, interrupt=None):
     propose()
     assert creates() == [], "reading a sentence created a record"
     recovered = {}
-    if not future:
+    if not interrupt:
         assert tap_web("#todo-smart .todo-smart-actions button:last-child")
         restart("after cancelling", raw)
         recovered["cancelled"] = dom(DRAFT_INPUT)
@@ -783,13 +783,13 @@ def verify_routed_draft(raw, title, future=False, interrupt=None):
         dom("""(() => {
             const put = IDBObjectStore.prototype.put;
             IDBObjectStore.prototype.put = function(record, ...args) {
-                if (this.name === "outbox" && record.body?.text === "买牛奶") {
+                if (this.name === "outbox" && record.body?.text === TITLE) {
                     IDBObjectStore.prototype.put = put;
                     throw new DOMException("合成保存失败", "QuotaExceededError");
                 }
                 return put.call(this, record, ...args);
             };
-        })()""")
+        })()""".replace("TITLE", json.dumps(title)))
         assert tap_web(confirm)
         wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-error')?.textContent"),
                    "合成保存失败", "injected rejection")
@@ -835,6 +835,10 @@ def verify_routed_draft(raw, title, future=False, interrupt=None):
             retry = "#apk-future-retry button" if interrupt == "held" else "#todo-form button[type=submit]"
             assert tap_web(retry)
         wait_value(periods, [expected_period], "persisted future period")
+        with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
+            final_row = json.load(response)["data"]
+        assert final_row["period"] == expected_period and final_row["id"] == saved["id"]
+        recovered["verified_server_period"] = final_row["period"]
     else:
         assert saved["date"] == tomorrow, saved
 
