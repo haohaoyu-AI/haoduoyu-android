@@ -5,6 +5,7 @@
     window.removeEventListener("message", receive);
     const port = event.ports[0];
     const send = data => port.postMessage(JSON.stringify(data));
+    attachShellAudio(port, send);
     const root = document.documentElement;
     const colors = () => send({
       status: document.querySelector('meta[name="theme-color"]')?.content,

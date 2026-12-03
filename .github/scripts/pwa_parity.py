@@ -873,6 +873,8 @@ def verify_microphone():
     sh(f"pm clear {PKG}")
     adb("emu", "avd", "hostmicon")
     launch("microphone permission and recording", extra=EMULATOR_HOST)
+    wait_value(lambda: dom("Boolean(navigator.mediaDevices[Symbol.for('haoduoyu.android.voice')])"),
+               True, "site audio connected to Android")
     button = '#todo-form [data-action="voice-toggle"]'
     dom("""(() => {
         const devices = navigator.mediaDevices, open = devices.getUserMedia.bind(devices);
@@ -889,9 +891,12 @@ def verify_microphone():
         return [c for c in fixture_calls() if c["path"] == "/api/v1/speech/transcribe"]
     # Two starts in the very same JS turn, before the Android permission prompt resolves.
     dom("(() => { const b=document.querySelector(" + json.dumps(button) + "); b.click(); b.click(); })()")
-    grant = next((node for node in ui_nodes(save_as="audio-system-permission")
-                  if node.get("resource-id", "").endswith("permission_allow_foreground_only_button")), None)
-    assert grant is not None, "expected the Android microphone permission dialog"
+    grant = None
+    deadline = time.monotonic() + 15
+    while grant is None and time.monotonic() < deadline:
+        grant = next((node for node in ui_nodes(save_as="audio-system-permission")
+                      if node.get("resource-id", "").endswith("permission_allow_foreground_only_button")), None)
+    assert grant is not None, ("expected Android microphone dialog", dom("audioProbe.errors"))
     l, t, r, b = bounds(grant)
     tap((l+r)/2, (t+b)/2)
     for index in (1, 2, 3):

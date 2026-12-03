@@ -79,6 +79,7 @@ public final class PwaShellActivity extends Activity {
     private SyntheticBackend synthetic;
     private PermissionRequest pendingAudio;
     private boolean audioPromptOpen, started;
+    private WebMessagePort audioPermissionPort;
     private ValueCallback<Uri[]> fileCallback;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -94,8 +95,8 @@ public final class PwaShellActivity extends Activity {
         try {
             readyProbe = new String(read("shell-ready.js"), StandardCharsets.UTF_8);
             keyboardScript = new String(read("shell-keyboard.js"), StandardCharsets.UTF_8);
-            hostScript = new String(read("shell-audio.js"), StandardCharsets.UTF_8) + "\n"
-                    + new String(read("shell-host.js"), StandardCharsets.UTF_8);
+            hostScript = "(() => { " + new String(read("shell-audio.js"), StandardCharsets.UTF_8) + "\n"
+                    + new String(read("shell-host.js"), StandardCharsets.UTF_8) + "\n})()";
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
@@ -300,6 +301,7 @@ public final class PwaShellActivity extends Activity {
                 if (load != generation || !trustedPage()) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
+                    if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {
                         if (drafts.save(data.getString("draft")) && data.getString("draft").isEmpty())
                             port.postMessage(new WebMessage("cleared"));
@@ -388,7 +390,31 @@ public final class PwaShellActivity extends Activity {
         super.onStop();
     }
 
+    private void requestPageAudio(WebMessagePort port) {
+        if (!started) { port.postMessage(new WebMessage("audio-denied")); return; }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            port.postMessage(new WebMessage("audio-allowed"));
+            return;
+        }
+        audioPermissionPort = port;
+        requestMicrophonePermission();
+    }
+
+    private void requestMicrophonePermission() {
+        if (audioPromptOpen) return;
+        audioPromptOpen = true;
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_REQUEST);
+    }
+
+    private void replyPageAudio(boolean allowed) {
+        WebMessagePort port = audioPermissionPort;
+        audioPermissionPort = null;
+        if (port != null && port == hostPort)
+            port.postMessage(new WebMessage(allowed ? "audio-allowed" : "audio-denied"));
+    }
+
     private void denyPendingAudio() {
+        replyPageAudio(false);
         PermissionRequest request = pendingAudio;
         pendingAudio = null;
         if (request != null) request.deny();
@@ -426,11 +452,13 @@ public final class PwaShellActivity extends Activity {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code != AUDIO_REQUEST) return;
         audioPromptOpen = false;
+        boolean allowed = started && trustedPage() && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED;
+        replyPageAudio(allowed);
         if (pendingAudio == null) return;
         PermissionRequest request = pendingAudio;
         pendingAudio = null;
-        if (started && trustedPage() && shellOrigin(request.getOrigin()) && results.length > 0
-                && results[0] == PackageManager.PERMISSION_GRANTED)
+        if (allowed && shellOrigin(request.getOrigin()))
             request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
         else request.deny();
     }
@@ -510,10 +538,7 @@ public final class PwaShellActivity extends Activity {
                 return;
             }
             pendingAudio = request;
-            if (!audioPromptOpen) {
-                audioPromptOpen = true;
-                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_REQUEST);
-            }
+            requestMicrophonePermission();
         }
 
         @Override public void onPermissionRequestCanceled(PermissionRequest request) {

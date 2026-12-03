@@ -1,12 +1,18 @@
 // The site owns MediaRecorder, transcription and the edit buffer. Android only
 // guards the interval before the site receives a stream and the Activity lifetime.
-(() => {
+function attachShellAudio(port, send) {
   const devices = navigator.mediaDevices;
   const installed = Symbol.for("haoduoyu.android.voice");
   if (!devices?.getUserMedia || devices[installed]) return;
   devices[installed] = true;
   const open = devices.getUserMedia.bind(devices);
-  let acquiring = false, generation = 0, currentStream;
+  let acquiring = false, generation = 0, currentStream, permissionReply;
+  port.addEventListener("message", event => {
+    if (event.data !== "audio-allowed" && event.data !== "audio-denied") return;
+    permissionReply?.(event.data === "audio-allowed");
+    permissionReply = null;
+  });
+  port.start();
   const stopTracks = stream => stream?.getAudioTracks().forEach(track => track.stop());
   document.addEventListener("click", event => {
     if (acquiring && event.target.closest('[data-action="voice-toggle"]')) {
@@ -19,6 +25,14 @@
     const ticket = generation;
     acquiring = true;
     try {
+      // Some WebView versions enumerate zero inputs before onPermissionRequest
+      // when Android's runtime permission is missing. Ask on this gesture first.
+      const allowed = await new Promise(resolve => {
+        permissionReply = resolve;
+        send({requestAudio:true});
+      });
+      if (!allowed) throw new DOMException("麦克风权限未授予", "NotAllowedError");
+      if (ticket !== generation) throw new DOMException("录音已取消", "AbortError");
       const stream = await open(constraints);
       if (ticket !== generation) {
         stopTracks(stream);
@@ -54,4 +68,4 @@
       if (node.textContent === "麦克风正被其他应用占用，请稍后重试。")
         node.textContent = "麦克风未能启动，请检查系统麦克风开关和正在录音的应用后重试。";
   }).observe(toasts, {childList:true});
-})();
+}
