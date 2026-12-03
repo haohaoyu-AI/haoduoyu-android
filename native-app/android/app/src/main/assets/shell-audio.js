@@ -4,11 +4,15 @@ function attachShellAudio(port, send) {
   const devices = navigator.mediaDevices;
   const installed = Symbol.for("haoduoyu.android.voice");
   if (!devices?.getUserMedia || devices[installed]) return;
-  devices[installed] = true;
+  // A short, text-free trail of the last microphone steps for on-device checks.
+  const trace = [];
+  devices[installed] = {trace};
+  const step = name => { trace.push(name + "@" + document.visibilityState); if (trace.length > 24) trace.shift(); };
   const open = devices.getUserMedia.bind(devices);
   let acquiring = false, generation = 0, currentStream, permissionReply;
   port.addEventListener("message", event => {
     if (event.data !== "audio-allowed" && event.data !== "audio-denied") return;
+    step(event.data + (permissionReply ? "" : ":unexpected"));
     permissionReply?.(event.data === "audio-allowed");
     permissionReply = null;
   });
@@ -24,6 +28,7 @@ function attachShellAudio(port, send) {
     if (!constraints?.audio || constraints.video) return open(constraints);
     const ticket = generation;
     acquiring = true;
+    step("ask");
     try {
       // Some WebView versions enumerate zero inputs before onPermissionRequest
       // when Android's runtime permission is missing. Ask on this gesture first.
@@ -32,14 +37,32 @@ function attachShellAudio(port, send) {
         send({requestAudio:true});
       });
       if (!allowed) throw new DOMException("麦克风权限未授予", "NotAllowedError");
+      // The system dialog leaves the WebView paused and hidden until Android resumes
+      // it. Open the input only once the page is shown again, or give up if it closed.
+      await new Promise(resolve => {
+        const shown = () => {
+          if (document.visibilityState !== "visible" && ticket === generation) return;
+          document.removeEventListener("visibilitychange", shown);
+          window.removeEventListener("haoduoyu:audio-background", shown);
+          resolve();
+        };
+        document.addEventListener("visibilitychange", shown);
+        window.addEventListener("haoduoyu:audio-background", shown);
+        shown();
+      });
       if (ticket !== generation) throw new DOMException("录音已取消", "AbortError");
+      step("open");
       const stream = await open(constraints);
+      step("opened");
       if (ticket !== generation) {
         stopTracks(stream);
         throw new DOMException("录音已取消", "AbortError");
       }
       currentStream = stream;
       return stream;
+    } catch (error) {
+      step("error:" + error.name);
+      throw error;
     } finally { if (ticket === generation) acquiring = false; }
   };
   devices.getUserMedia = capture;

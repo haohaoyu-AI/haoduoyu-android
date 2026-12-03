@@ -390,7 +390,13 @@ public final class PwaShellActivity extends Activity {
         super.onStop();
     }
 
+    private void traceAudio(String step) {
+        if (synthetic != null) Log.i(TAG, "audio " + step);
+    }
+
     private void requestPageAudio(WebMessagePort port) {
+        traceAudio("page request started=" + started + " granted="
+                + (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED));
         if (!started) { port.postMessage(new WebMessage("audio-denied")); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             port.postMessage(new WebMessage("audio-allowed"));
@@ -409,6 +415,7 @@ public final class PwaShellActivity extends Activity {
     private void replyPageAudio(boolean allowed) {
         WebMessagePort port = audioPermissionPort;
         audioPermissionPort = null;
+        traceAudio("page reply allowed=" + allowed + " port=" + (port != null) + " current=" + (port == hostPort));
         if (port != null && port == hostPort)
             port.postMessage(new WebMessage(allowed ? "audio-allowed" : "audio-denied"));
     }
@@ -420,7 +427,7 @@ public final class PwaShellActivity extends Activity {
         if (request != null) request.deny();
     }
 
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onResume() { super.onResume(); traceAudio("resume"); if (web != null) web.onResume(); }
 
     @Override protected void onPause() {
         if (web != null) web.onPause();
@@ -454,6 +461,7 @@ public final class PwaShellActivity extends Activity {
         audioPromptOpen = false;
         boolean allowed = started && trustedPage() && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED;
+        traceAudio("runtime result allowed=" + allowed + " started=" + started + " webview=" + (pendingAudio != null));
         replyPageAudio(allowed);
         if (pendingAudio == null) return;
         PermissionRequest request = pendingAudio;
@@ -525,6 +533,7 @@ public final class PwaShellActivity extends Activity {
             Uri origin = request.getOrigin();
             String[] resources = request.getResources();
             boolean audioOnly = resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
+            traceAudio("webview request " + String.join(",", resources) + " started=" + started);
             if (!audioOnly || !started || !trustedPage() || origin == null || !shellOrigin(origin)) {
                 request.deny();
                 return;
@@ -542,6 +551,7 @@ public final class PwaShellActivity extends Activity {
         }
 
         @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+            traceAudio("webview request cancelled");
             if (request == pendingAudio) pendingAudio = null;
         }
 

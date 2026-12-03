@@ -954,7 +954,24 @@ def main():
              ("notes-again", ".mobile-nav-item[data-nav=notes]", "[data-notes-action=new]"),
              ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
     points = capture_pwa(tuple(report["display"]["viewport"]), steps)
-    verify_microphone()
+    try:
+        verify_microphone()
+    except Exception as error:
+        # Keep the evidence, then continue so the draft scenarios below still run.
+        (OUT / "microphone-logcat.txt").write_text(adb("logcat", "-d", "-t", "1500", check=False))
+        try:
+            report["microphone_failure"] = dom("""({
+                trace: navigator.mediaDevices[Symbol.for('haoduoyu.android.voice')]?.trace,
+                probe: window.audioProbe && {opens: audioProbe.opens, errors: audioProbe.errors,
+                  tracks: audioProbe.streams.flatMap(s => s.getAudioTracks().map(t => t.readyState))},
+                visibility: document.visibilityState, focus: document.hasFocus(),
+                button: document.querySelector('#todo-form [data-action="voice-toggle"]')?.className,
+                toasts: Array.from(document.querySelectorAll('#toasts > *'), n => n.textContent.trim())})""")
+        except Exception as probe:
+            report["microphone_failure"] = {"unreadable": str(probe)}
+        fail(f"microphone: {error} {report['microphone_failure']}")
+        sh(f"am force-stop {PKG}")
+        launch("after microphone check", extra=EMULATOR_HOST)
     build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
     dom("location.assign('/__app_info')")
