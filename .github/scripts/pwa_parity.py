@@ -508,6 +508,30 @@ def phone_context(browser, viewport):
     return context, blocked
 
 
+def records_for_page(name):
+    selectors = {"today": ("#todo-items", "todos"), "future": ("#todo-future-items", "future"),
+                 "notes": ("#daily-notes", "notes")}
+    if name not in selectors:
+        return None
+    selector, key = selectors[name]
+    # Wait for the displayed records themselves. A selected tab and networkidle may
+    # precede the async IndexedDB read and the final render on either device.
+    texts = [row["text"] for row in report["fixture"][key]]
+    return """(() => { const root=document.querySelector(%s);
+        return !!root && %s.every(text=>root.innerText.includes(text)); })()""" % (
+            json.dumps(selector), json.dumps(texts))
+
+
+def wait_for_apk_records(name):
+    expression = records_for_page(name)
+    if expression:
+        deadline = time.monotonic() + 30
+        while not dom(expression):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"APK {name}: synthetic records not displayed")
+            time.sleep(0.25)
+
+
 def capture_pwa(viewport, steps):
     """Production front end in Chromium at the APK's own viewport; returns tap points in device pixels."""
     width, height, ratio = viewport
@@ -541,6 +565,8 @@ def capture_pwa(viewport, steps):
                 page.wait_for_timeout(1500)
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
+            if records_for_page(name):
+                page.wait_for_function(records_for_page(name), timeout=30000)
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
             report.setdefault("pwa_date_boxes", {})[name] = page.evaluate(DATE_BOX)
             if name == "future":
@@ -689,6 +715,7 @@ def main():
     time.sleep(2)
     box = webview_box()
     ui_nodes(save_as="apk-today-ui")
+    wait_for_apk_records("today")
     screencap("today", box)
 
     steps = [("today", None, ".mobile-nav"),
@@ -728,6 +755,7 @@ def main():
             hide_keyboard()
             time.sleep(0.6)
         if name not in ("todos-again", "notes-again"):
+            wait_for_apk_records(name)
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
         if name == "editor":
