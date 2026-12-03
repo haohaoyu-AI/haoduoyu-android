@@ -980,7 +980,12 @@ def main():
     wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
     report["app_metadata"] = expected_info
     save_report()
-    sh(f"pm clear {PKG}")
+    # Remove the live microphone test task before installing the fresh-online fixture.
+    # Android can otherwise finish removing that task after the new process starts.
+    sh(f"am force-stop {PKG}")
+    adb("uninstall", PKG)
+    sh("am wait-for-broadcast-idle")
+    adb("install", args.apk, timeout=240)
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
     launch("fresh install online", extra=EMULATOR_HOST)
