@@ -3,7 +3,7 @@
 
 The website's own Worker runs on the runner with synthetic records (pwa_fixture_server.mjs).
 The APK under test is the CI-built preview, installed on an Android 14 emulator; it loads its
-packaged front end and, on the emulator only, sends /api/ to that fixture over adb reverse.
+website and service worker from that fixture over adb reverse on the emulator.
 The emulator display is set so the APK's WebView is exactly 360x800 CSS px at 3x, the size the
 independent PWA baseline uses. The PWA side is the same production front-end build in Chromium as
 an installed phone app (standalone, touch, Edge Android user agent) at that size. Pages are reached
@@ -13,6 +13,7 @@ Output (validation/pwa-parity): pwa-*.png, apk-*.png (WebView area), apk-*-full.
 phone screen), compare-*.png (PWA | APK | difference), report.json and summary.md.
 """
 import argparse
+from datetime import date, timedelta
 import hashlib
 import json
 import math
@@ -27,8 +28,8 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
-PKG = "xyz.haoduoyu.personal.pwashell"
-ACT = PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity"
+PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+LAUNCHER = "xyz.haoduoyu.personal.pwa.PwaShellActivity"
 EXTRA = "xyz.haoduoyu.personal.SYNTHETIC_BACKEND"
 HOST = "http://127.0.0.1:8797"
 EMULATOR_HOST = HOST  # adb reverse, same request body and headers as the production WebView
@@ -39,6 +40,9 @@ STANDALONE = """(() => {
   window.matchMedia = query => /display-mode:\\s*standalone/.test(query) ? native('(min-width: 0px)') : native(query);
 })();"""
 TARGET = (360, 800, 3.0)
+SKINS = ("night", "journal", "plain", "default")
+SKIN_COLORS = """[document.querySelector('meta[name="theme-color"]').content,
+                    getComputedStyle(document.documentElement).getPropertyValue('--color-nav-solid').trim()]"""
 DATE_BOX = """(() => {
   const input = Array.from(document.querySelectorAll('#todo-date,#notes-date')).find(el => el.getClientRects().length);
   if (!input) return null;
@@ -89,10 +93,12 @@ def default_network():
 
 def set_network(online):
     if online:
+        adb("reverse", "tcp:8797", "tcp:8797")
         sh("cmd connectivity airplane-mode disable", check=False)
         sh("svc wifi enable", check=False)
         sh("svc data enable", check=False)
     else:
+        adb("reverse", "--remove", "tcp:8797", check=False)
         sh("cmd connectivity airplane-mode enable", check=False)
         sh("svc wifi disable", check=False)
         sh("svc data disable", check=False)
@@ -122,7 +128,8 @@ def ui_nodes(save_as=None):
             # Immediately after the locale reboot the runner's System UI sometimes
             # offers to close *System UI*. Wait for that process. Never dismiss an
             # ANR belonging to the app under test.
-            if any(n.get("text") == "系统界面没有响应" for n in nodes):
+            system_anr = {"系统界面没有响应", "Pixel Launcher isn't responding", "System UI isn't responding", "Pixel 启动器没有响应"}
+            if any(n.get("text") in system_anr for n in nodes):
                 wait = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_wait"), None)
                 if wait is not None:
                     (OUT / "runner-system-ui-anr.xml").write_text(raw, encoding="utf-8")
@@ -171,29 +178,39 @@ def wait_for_labels(labels, seconds=25):
     return False
 
 
-def launch(scenario, extra=None):
+def launch(scenario, extra=None, fallback=False, first_frame=False, observe_today=False):
     adb("logcat", "-c", check=False)
-    command = f"am start-activity -W -n {ACT} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    command = f"am start-activity -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     if extra:
         command += f" --es {EXTRA} {extra}"
     started = sh(command)
+    if first_frame:
+        (OUT / (scenario + "-first.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
     total = re.search(r"TotalTime:\s*(\d+)", started)
     ready = None
+    observed = False
     deadline = time.time() + 40
     while time.time() < deadline:
         lines = adb("logcat", "-d", "-s", "HaoduoyuPwa:I", check=False)
         ready = re.search(r"page ready (\d+)ms viewport (.+)", lines)
         if ready:
             break
+        # Older base builds report Fully drawn only for a subset of workspace states.
+        # For the baseline also accept the actual rendered controls, checking data separately.
+        if observe_today and wait_for_labels(["未来待办", "添加", "每日待办"], 2):
+            observed = True
+            break
         time.sleep(0.5)
     entry = {"scenario": scenario, "total_time_ms": int(total.group(1)) if total else None,
              "page_ready_ms": int(ready.group(1)) if ready else None,
              "viewport": ready.group(2).strip() if ready else None}
+    if observe_today:
+        entry["observed_today_controls"] = observed or bool(ready)
     report["launches"].append(entry)
     save_report()
     log(f"launch {scenario}: {entry}")
-    if not ready or " today " not in ready.group(2):
-        (OUT / "last-failed-launch.txt").write_text(started + "\n" + lines)
+    if not observed and (not ready or ("fallback" if fallback else " today ") not in ready.group(2)):
+        (OUT / (scenario + "-failed-launch.txt")).write_text(started + "\n" + adb("logcat","-d","-t","1000"))
         ui_nodes(save_as="last-failed-launch")
         fail(f"{scenario}: the page never reported ready")
     return entry
@@ -281,17 +298,13 @@ def dom(expression):
     return result["result"].get("value")
 
 
-def saved_composer_values():
-    return dom("""new Promise((resolve, reject) => {
-        const open = indexedDB.open('haoduoyu-apk-composers');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const read = db.transaction('meta').objectStore('meta').getAll();
-          read.onsuccess = () => { db.close(); resolve(read.result.map(row => row.value)); };
-          read.onerror = () => { db.close(); reject(read.error); };
-        };
-    })""")
+def wait_for_worker():
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if dom("navigator.serviceWorker.getRegistration().then(r=>r?.active?.state === 'activated' ? r.active.scriptURL : null)") == HOST + "/sw.js":
+            return
+        time.sleep(0.25)
+    raise RuntimeError("website service worker did not activate")
 
 
 def visible_box(selector):
@@ -496,6 +509,30 @@ def phone_context(browser, viewport):
     return context, blocked
 
 
+def records_for_page(name):
+    selectors = {"today": ("#todo-items", "todos"), "future": ("#todo-future-items", "future"),
+                 "notes": ("#daily-notes", "notes")}
+    if name not in selectors:
+        return None
+    selector, key = selectors[name]
+    # Wait for the displayed records themselves. A selected tab and networkidle may
+    # precede the async IndexedDB read and the final render on either device.
+    texts = [row["text"] for row in report["fixture"][key]]
+    return """(() => { const root=document.querySelector(%s);
+        return !!root && %s.every(text=>root.innerText.includes(text)); })()""" % (
+            json.dumps(selector), json.dumps(texts))
+
+
+def wait_for_apk_records(name):
+    expression = records_for_page(name)
+    if expression:
+        deadline = time.monotonic() + 30
+        while not dom(expression):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"APK {name}: synthetic records not displayed")
+            time.sleep(0.25)
+
+
 def capture_pwa(viewport, steps):
     """Production front end in Chromium at the APK's own viewport; returns tap points in device pixels."""
     width, height, ratio = viewport
@@ -505,7 +542,7 @@ def capture_pwa(viewport, steps):
         report["pwa_browser"] = "Chromium " + browser.version
         context, blocked = phone_context(browser, viewport)
         page = context.new_page()
-        probe = Path("native-app/android/app/src/main/assets/pwa-ready.js").read_text()
+        probe = Path("native-app/android/app/src/main/assets/shell-ready.js").read_text()
         for html in ['<main class="minimal-login">工作台暂时无法打开</main>',
                      '<form id="login-form"></form>', '<nav class="mobile-nav"></nav>',
                      '<section id="daily-todos"><input id="todo-text"><ul id="todo-items"></ul></section>']:
@@ -529,6 +566,8 @@ def capture_pwa(viewport, steps):
                 page.wait_for_timeout(1500)
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
+            if records_for_page(name):
+                page.wait_for_function(records_for_page(name), timeout=30000)
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
             report.setdefault("pwa_date_boxes", {})[name] = page.evaluate(DATE_BOX)
             if name == "future":
@@ -537,6 +576,14 @@ def capture_pwa(viewport, steps):
                 report["pwa_editor_after_tap"] = page.evaluate("""() => ({
                     height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
             log(f"PWA {name} captured")
+        page.goto(HOST + "/?page=settings")
+        report["pwa_skins"] = {}
+        for skin in SKINS:
+            page.locator("#workbench-skin").select_option(skin)
+            page.wait_for_timeout(300)
+            report["pwa_skins"][skin] = page.evaluate(SKIN_COLORS)
+            page.screenshot(path=str(OUT / f"pwa-skin-{skin}.png"))
+        assert len({colors[0] for colors in report["pwa_skins"].values()}) == len(SKINS)
         report["pwa_page_errors"] = errors
         report["pwa_blocked_requests"] = blocked
         browser.close()
@@ -593,6 +640,290 @@ def fit_viewport():
     fail("viewport fitting did not reach 360x800")
 
 
+def root_adb():
+    # adbd can disconnect while switching users even after the emulator reports boot complete.
+    for _ in range(3):
+        adb("wait-for-device")
+        adb("root", check=False)
+        adb("wait-for-device")
+        if sh("id -u", check=False).strip() == "0":
+            return
+        time.sleep(1)
+    raise RuntimeError("emulator adbd did not become root")
+
+
+def prepare_phone():
+    # WebView uses Chromium's process locale for native date widgets. Configure the test
+    # phone itself, including the zygote inherited by the WebView renderer.
+    root_adb()
+    sh("setprop persist.sys.locale zh-CN")
+    adb("reboot")
+    adb("wait-for-device", timeout=120)
+    for _ in range(90):
+        if sh("getprop sys.boot_completed").strip() == "1":
+            break
+        time.sleep(2)
+    sh("svc power stayon true")
+    sh("settings put system screen_off_timeout 1800000")
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
+    sh("cmd alarm set-timezone Asia/Shanghai")
+
+
+DRAFT_INPUT = "document.querySelector('#todo-text')?.value"
+
+
+def wait_value(read, expected, label):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        actual = read()
+        if actual == expected:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{label}: expected {expected!r}, saw {actual!r}")
+
+
+def first_offline_input(raw, scenario):
+    sh(f"pm clear {PKG}")
+    set_network(False)
+    launch(scenario + " fresh install offline", extra=EMULATOR_HOST, fallback=True)
+    assert wait_for_labels(["需要联网一次"])
+    if raw.isascii():
+        field = find_node(ui_nodes(), "断网待办草稿")
+        x1, y1, x2, y2 = bounds(field)
+        tap((x1+x2)/2, (y1+y2)/2)
+        for char in raw:
+            sh("input keyevent KEYCODE_" + ("SPACE" if char == " " else char))
+    else:
+        # adb input keyevent cannot compose Chinese. Use the native EditText's
+        # accessibility action, exercising the same TextWatcher and private store.
+        import uiautomator2
+        device = uiautomator2.connect()
+        try:
+            device(description="断网待办草稿").set_text(raw)
+        finally:
+            device.stop_uiautomator()
+    assert find_node(ui_nodes(), "断网待办草稿").get("text") == raw
+    sh(f"am force-stop {PKG}")
+    launch(scenario + " offline draft restart", fallback=True)
+    assert find_node(ui_nodes(save_as=scenario + "-offline-ui"), "断网待办草稿").get("text") == raw
+    (OUT / (scenario + "-offline.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+    set_network(True)
+    assert wait_for_labels([raw.strip(), "每日待办"], 45), "automatic reconnect or draft transfer failed"
+    assert dom(DRAFT_INPUT) == raw, "raw draft changed during handoff"
+
+
+def verify_first_offline_draft():
+    raw = " 761209 "
+    first_offline_input(raw, "apk-fresh")
+    input_value = DRAFT_INPUT
+    with urlopen(HOST + "/__calls", timeout=5) as response:
+        assert not any(c.get("text") == raw.strip() for c in json.load(response)), "draft submitted automatically"
+    assert tap_web("#todo-form button[type=submit]")
+    matches = "Array.from(document.querySelectorAll('#todo-items .daily-todo-text')).filter(n=>n.textContent === '761209').length"
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if dom(matches) == 1 and dom(input_value) == "":
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError("the website did not add the trimmed draft and clear its input")
+    sh(f"am force-stop {PKG}")
+    launch("submitted first offline draft after restart")
+    assert wait_for_labels([raw.strip()]) and dom(matches) == 1 and dom(input_value) == "", "submitted draft refilled"
+    report["first_offline_draft"] = {"entered": raw, "submitted": raw.strip(), "rows_after_restart": 1,
+                                     "field_after_restart": dom(input_value)}
+    save_report()
+
+
+def fixture_calls():
+    with urlopen(HOST + "/__calls", timeout=5) as response:
+        return json.load(response)
+
+
+def native_draft():
+    pref = adb("exec-out", "cat", f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml")
+    return ET.fromstring(pref).findtext("./string[@name='text']", default="")
+
+
+def verify_routed_draft(raw, title, future=False, interrupt=None):
+    scenario = interrupt or ("future" if future else "tomorrow")
+    first_offline_input(raw, scenario)
+    today = date.fromisoformat(dom("document.querySelector('#todo-form').dataset.date"))
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    target_list = "#todo-future-items" if future else "#todo-items"
+    target_route = "/api/v1/unscheduled-todos" if future else "/api/v1/todos"
+    confirm = "#todo-smart .todo-smart-actions button.primary"
+
+    def restart(reason, expected):
+        sh(f"am force-stop {PKG}")
+        launch(scenario + " " + reason)
+        wait_value(lambda: dom(DRAFT_INPUT), expected, reason)
+
+    def propose():
+        assert tap_web("#todo-form button[type=submit]")
+        wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-text')?.textContent"), title, "proposal title")
+        assert dom("document.querySelector('#todo-smart .todo-smart-day').textContent") == (
+            "加到 未来 · 下周" if future else "加到 明天")
+
+    def creates():
+        return [c for c in fixture_calls() if c["path"] == target_route and c["method"] == "POST" and c.get("text") == title]
+
+    propose()
+    assert creates() == [], "reading a sentence created a record"
+    recovered = {}
+    if not interrupt:
+        assert tap_web("#todo-smart .todo-smart-actions button:last-child")
+        restart("after cancelling", raw)
+        recovered["cancelled"] = dom(DRAFT_INPUT)
+        assert creates() == [], "cancelling created a record"
+        propose()
+        # The site accepts a save when its local transaction commits, then syncs
+        # that operation in the background. Fail the actual save before it commits.
+        dom("""(() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function(record, ...args) {
+                if (this.name === "outbox" && record.body?.text === TITLE) {
+                    IDBObjectStore.prototype.put = put;
+                    throw new DOMException("合成保存失败", "QuotaExceededError");
+                }
+                return put.call(this, record, ...args);
+            };
+        })()""".replace("TITLE", json.dumps(title)))
+        assert tap_web(confirm)
+        wait_value(lambda: dom("document.querySelector('#todo-smart .todo-smart-error')?.textContent"),
+                   "合成保存失败", "injected rejection")
+        restart("after rejected save", raw)
+        recovered["save_failed"] = dom(DRAFT_INPUT)
+        assert creates() == [], "failed local transaction created a record"
+        propose()
+    assert tap_web(confirm)
+    if not interrupt:
+        wait_value(lambda: dom(DRAFT_INPUT), "", "website consumed the submitted draft")
+    wait_value(lambda: [c["status"] for c in creates()], [201], "successful create on the fixture")
+    receipts = creates()
+    saved = receipts[-1]
+    if future:
+        week = (today + timedelta(weeks=1)).isocalendar()
+        expected_period = f"{week.year}-W{week.week:02d}"
+        def periods():
+            return [c.get("period") for c in fixture_calls() if c["method"] == "PATCH" and c["status"] == 200
+                    and c["path"] == target_route + "/" + saved["id"] + "/period"]
+        if interrupt:
+            path = target_route + "/" + saved["id"] + "/period"
+            def fault():
+                with urlopen(HOST + "/__period", timeout=5) as response:
+                    return json.load(response).get(title)
+            wait_value(fault, {"path":path, "period":expected_period, "state":interrupt}, "partial save")
+            if interrupt == "rejected":
+                wait_value(lambda: [c["status"] for c in fixture_calls() if c["path"] == path], [400], "rejection")
+            assert native_draft() == raw
+            sh(f"am force-stop {PKG}")
+            if interrupt in ("held", "committed"):
+                with urlopen(HOST + "/__period", data=b"", timeout=5) as response:
+                    response.read()
+            launch(scenario + " after partial save")
+            if interrupt == "committed":
+                # The period was committed but its success reply never reached the APK.
+                wait_value(native_draft, "", "verified server commit on reopen")
+                assert creates() == receipts and dom(DRAFT_INPUT) == ""
+                recovered["cleared_by_readback"] = True
+            else:
+                wait_value(lambda: dom(DRAFT_INPUT), raw, "original text after partial save")
+                hint = "document.getElementById('apk-future-retry')?.textContent"
+                wait_value(lambda: expected_period in (dom(hint) or ""), True, "recovered absolute target week")
+                with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
+                    before_retry = json.load(response)["data"]
+                assert before_retry["text"] == title and not before_retry.get("period"), before_retry
+                recovered.update(raw=dom(DRAFT_INPUT), target=dom(hint), before_retry=before_retry)
+                assert native_draft() == raw and creates() == receipts and not periods()
+                # Both the recovery control and pressing 添加 again must target the same UUID.
+                retry = "#apk-future-retry button" if interrupt == "held" else "#todo-form button[type=submit]"
+                assert tap_web(retry)
+        wait_value(periods, [expected_period], "persisted future period")
+        with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
+            final_row = json.load(response)["data"]
+        assert final_row["period"] == expected_period and final_row["id"] == saved["id"]
+        recovered["verified_server_period"] = final_row["period"]
+    else:
+        assert saved["date"] == tomorrow, saved
+
+    # Read the real preference before killing the process so a blank initial web
+    # field cannot pass while the native port is still about to restore an old draft.
+    wait_value(native_draft, "", "cleared native draft")
+    restart("after successful confirmation", "")
+    navigate = ".todo-page-tab[data-panel=future]" if future else "#todo-date-bar [data-action=todo-next]"
+    assert tap_web(navigate)
+    if not future:
+        wait_value(lambda: dom("document.querySelector('#todo-form').dataset.date"), tomorrow, "selected date")
+    labels = json.dumps(target_list + " .daily-todo-text")
+    id_key = "futureTodoId" if future else "todoId"
+    row_ids = (f"Array.from(document.querySelectorAll({labels})).filter(label => label.textContent.trim() === {json.dumps(title)})"
+               f".map(label => label.control.dataset.{id_key})")
+    wait_value(lambda: dom(row_ids), [saved["id"]], "single persisted row on its destination")
+    assert creates() == receipts, "restart created another record"
+    report.setdefault("routed_drafts", {})[scenario] = {"raw": raw, "title": title, "restored_after_restart": recovered,
+        "destination": expected_period if future else tomorrow,
+        "create_statuses": [c["status"] for c in receipts], "row_ids_after_restart": dom(row_ids), "native_after_save": native_draft()}
+    save_report()
+    return saved["id"]
+
+
+def verify_microphone():
+    sh(f"pm clear {PKG}")
+    adb("emu", "avd", "hostmicon")
+    launch("microphone permission and recording", extra=EMULATOR_HOST)
+    wait_value(lambda: dom("Boolean(navigator.mediaDevices[Symbol.for('haoduoyu.android.voice')])"),
+               True, "site audio connected to Android")
+    button = '#todo-form [data-action="voice-toggle"]'
+    dom("""(() => {
+        const devices = navigator.mediaDevices, open = devices.getUserMedia.bind(devices);
+        window.audioProbe = {opens:0, streams:[], errors:[]};
+        devices.getUserMedia = async (...args) => {
+            audioProbe.opens++;
+            try { const stream = await open(...args); audioProbe.streams.push(stream); return stream; }
+            catch (e) { audioProbe.errors.push(e.name + ": " + e.message); throw e; }
+        };
+    })()""")
+    recording = "Boolean(document.querySelector('#todo-form .is-recording'))"
+    tracks = "audioProbe.streams.flatMap(s => s.getAudioTracks().map(t => t.readyState))"
+    def replies():
+        return [c for c in fixture_calls() if c["path"] == "/api/v1/speech/transcribe"]
+    # Two starts in the very same JS turn, before the Android permission prompt resolves.
+    dom("(() => { const b=document.querySelector(" + json.dumps(button) + "); b.click(); b.click(); })()")
+    grant = None
+    deadline = time.monotonic() + 15
+    while grant is None and time.monotonic() < deadline:
+        grant = next((node for node in ui_nodes(save_as="audio-system-permission")
+                      if node.get("resource-id", "").endswith("permission_allow_foreground_only_button")), None)
+    assert grant is not None, ("expected Android microphone dialog", dom("audioProbe.errors"))
+    l, t, r, b = bounds(grant)
+    tap((l+r)/2, (t+b)/2)
+    for index in (1, 2, 3):
+        if index > 1:
+            assert tap_web(button)
+        wait_value(lambda: dom(recording), True, "WebView recording " + str(index))
+        assert dom(tracks) == ["ended"] * (index - 1) + ["live"], dom("audioProbe.errors")
+        time.sleep(1)
+        if index == 2:
+            sh("input keyevent KEYCODE_HOME")
+            time.sleep(1)
+            sh(f"am start -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        else:
+            assert tap_web(button)
+        wait_value(lambda: dom(tracks), ["ended"] * index, "released every microphone track")
+        wait_value(lambda: len(replies()), index, "one transcription per capture")
+        wait_value(lambda: dom("!document.querySelector('#todo-form .is-transcribing, #todo-form .is-recording')"),
+                   True, "website ready for another recording")
+    evidence = replies()
+    assert dom("audioProbe.opens") == 3 and dom("audioProbe.errors") == []
+    assert "合成语音" in dom(DRAFT_INPUT)
+    assert all(c["status"] == 200 and c["audioBytes"] > 32 and c["publicWrite"] for c in evidence)
+    report["microphone"] = {"opens":3, "tracks_after_stop":dom(tracks), "errors":dom("audioProbe.errors"),
+                            "transcriptions":evidence, "background_during_capture":2, "source":"CI virtual microphone, 440 Hz"}
+    save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -607,83 +938,64 @@ def main():
                         "webview": sh("dumpsys webviewupdate | grep -m1 'Current WebView package'", check=False).strip()}
     save_report()
 
-    # WebView uses Chromium's process locale for native date widgets. Configure the test
-    # phone itself, including the zygote inherited by the WebView renderer.
-    adb("root")
-    adb("wait-for-device")
-    sh("setprop persist.sys.locale zh-CN")
-    adb("reboot")
-    adb("wait-for-device", timeout=120)
-    for _ in range(90):
-        if sh("getprop sys.boot_completed").strip() == "1":
-            break
-        time.sleep(2)
-    sh("svc power stayon true")
-    sh("settings put system screen_off_timeout 1800000")
-    sh("input keyevent KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
-    sh("cmd alarm set-timezone Asia/Shanghai")
+    prepare_phone()
+    root_adb()
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", "-r", args.apk, timeout=240)
     report["font_scale"] = sh("settings get system font_scale", check=False).strip()
-    set_network(False)
-    fit_viewport()
-    sh(f"pm clear {PKG}")
-    sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
-    report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
-    set_network(False)
-    launch("fresh install, offline", extra=EMULATOR_HOST)
-    time.sleep(3)
-    box = webview_box()
-    report["apk_webview_bounds"] = box
-    ui_nodes(save_as="apk-fresh-offline-ui")
-    screencap("fresh-offline", box)
-    # Exercise the real input field across process death, without changing either
-    # screenshot dataset. Clear the synthetic draft before taking the online pair.
-    drafted = fill_web("#todo-text", "apk-draft-209")
-    if drafted:
-        if "apk-draft-209" not in saved_composer_values():
-            fail("实际输入后，本机存储没有草稿")
-        sh(f"am force-stop {PKG}")
-        launch("fresh offline draft after process restart")
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首装断网草稿未在冷启动后恢复")
-
-    # 2. Online: the page reads the synthetic records once and keeps them on the phone.
     set_network(True)
-    sh(f"am force-stop {PKG}")
-    entry = launch("online, after first install")
-    viewport = parse_viewport(entry["viewport"]) or TARGET
-    report["viewport_css"] = list(viewport)
-    if " zh" not in (entry["viewport"] or ""):
-        fail("APK WebView 未使用中文")
-    if viewport != TARGET:
-        fail(f"APK viewport {viewport} is not {TARGET}")
-    seeded = report["fixture"].get("todos", [])
-    if seeded and not wait_for_labels([seeded[0]["text"]], 30):
-        fail("今日首屏没有显示合成待办")
-    time.sleep(2)
-    box = webview_box() or box
-    ui_nodes(save_as="apk-today-ui")
-    if drafted:
-        if dom("document.querySelector('#todo-text')?.value") != "apk-draft-209":
-            fail("首次联网后未保留断网草稿")
-        else:
-            # Fixture cleanup only: the real input and its cold-start recovery were
-            # asserted above. Use the normal input listener to clear this test value.
-            dom("""(() => {const field=document.querySelector('#todo-text'); field.value='';
-                field.dispatchEvent(new Event('input',{bubbles:true})); return field.value;})()""")
-            if "apk-draft-209" in saved_composer_values():
-                fail("清空测试输入后草稿仍在")
-    screencap("today", box)
-
+    fit_viewport()
+    # Run desktop Chromium while the calibrated APK is stopped. Each side then
+    # captures its full sequence without leaving the tested screen idle mid-run.
     steps = [("today", None, ".mobile-nav"),
              ("notes", ".mobile-nav-item[data-nav=notes]", ".mobile-nav-item.active[data-nav=notes]"),
              ("todos-again", ".mobile-nav-item[data-nav=todos]", ".todo-page-tabs"),
              ("future", ".todo-page-tab[data-panel=future]", "#todo-future:not([hidden])"),
              ("notes-again", ".mobile-nav-item[data-nav=notes]", "[data-notes-action=new]"),
              ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
-    points = capture_pwa(viewport, steps)
+    points = capture_pwa(tuple(report["display"]["viewport"]), steps)
+    try:
+        verify_microphone()
+    except Exception as error:
+        # Keep the evidence, then continue so the draft scenarios below still run.
+        (OUT / "microphone-logcat.txt").write_text(adb("logcat", "-d", "-t", "1500", check=False))
+        try:
+            report["microphone_failure"] = dom("""({
+                trace: navigator.mediaDevices[Symbol.for('haoduoyu.android.voice')]?.trace,
+                probe: window.audioProbe && {opens: audioProbe.opens, errors: audioProbe.errors,
+                  tracks: audioProbe.streams.flatMap(s => s.getAudioTracks().map(t => t.readyState))},
+                visibility: document.visibilityState, focus: document.hasFocus(),
+                button: document.querySelector('#todo-form [data-action="voice-toggle"]')?.className,
+                toasts: Array.from(document.querySelectorAll('#toasts > *'), n => n.textContent.trim())})""")
+        except Exception as probe:
+            report["microphone_failure"] = {"unreadable": str(probe)}
+        fail(f"microphone: {error} {report['microphone_failure']}")
+        sh(f"am force-stop {PKG}")
+        launch("after microphone check", extra=EMULATOR_HOST)
+    build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
+    dom("location.assign('/__app_info')")
+    expected_info = {"atStart":True, "version":"5.2.1-preview", "buildTime":build_time, "frozen":True, "protected":True}
+    wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
+    report["app_metadata"] = expected_info
+    save_report()
+    sh(f"pm clear {PKG}")
+    sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
+    report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()
+    launch("fresh install online", extra=EMULATOR_HOST)
+    viewport = tuple(dom("[innerWidth,innerHeight,devicePixelRatio]"))
+    report["viewport_css"] = list(viewport)
+    assert viewport == TARGET and dom("navigator.language").startswith("zh"), (viewport,dom("navigator.language"))
+    wait_for_worker()
+    seeded = report["fixture"].get("todos", [])
+    if seeded and not wait_for_labels([seeded[0]["text"]], 30):
+        fail("今日首屏没有显示合成待办")
+    time.sleep(2)
+    box = webview_box()
+    ui_nodes(save_as="apk-today-ui")
+    wait_for_apk_records("today")
+    screencap("today", box)
+
     top = box[1] if box else 0
     for name in ("notes", "todos-again", "future", "notes-again", "editor"):
         if name not in points:
@@ -709,9 +1021,12 @@ def main():
             report["editor_ime_after_tap"] = keyboard_visible()
             state = dom("""({height:innerHeight, focused:document.activeElement.matches('#notes-active-entry textarea')})""")
             report["apk_editor_after_tap"] = state
-            if state != report.get("pwa_editor_after_tap"):
+            if not report["editor_ime_after_tap"] or not state["focused"] or dom("getComputedStyle(document.querySelector('.mobile-nav')).display") != "none":
                 fail(f"点写一条后编辑器焦点或视口不同：{state}")
+            hide_keyboard()
+            time.sleep(0.6)
         if name not in ("todos-again", "notes-again"):
+            wait_for_apk_records(name)
             ui_nodes(save_as=f"apk-{name}-ui")
             screencap(name, box)
         if name == "editor":
@@ -732,6 +1047,8 @@ def main():
     set_network(False)
     launch("offline, with records on the phone")
     time.sleep(3)
+    assert wait_for_labels([seeded[0]["text"]])
+    assert dom("navigator.serviceWorker.controller?.scriptURL") == HOST + "/sw.js"
     ui_nodes(save_as="apk-today-offline-ui")
     screencap("today-offline", box)
     set_network(True)
@@ -769,16 +1086,7 @@ def main():
     tap_web(".todo-page-tab[data-panel=future]")
     if fill_web("#todo-future-text", "apk-future-209"):
         hide_keyboard()
-        if "apk-future-209" not in saved_composer_values():
-            fail("未来待办草稿没有存入本机")
-        sh(f"am force-stop {PKG}")
-        launch("future draft after process restart")
-        tap_web(".todo-page-tab[data-panel=future]")
-        time.sleep(1)
-        if dom("document.querySelector('#todo-future-text')?.value") != "apk-future-209":
-            fail("未来待办草稿未在冷启动后恢复")
-        else:
-            tap_web("#todo-future-form button[type=submit]")
+        tap_web("#todo-future-form button[type=submit]")
         time.sleep(3)
     if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]"):
         if type_note("apk-note-write-209"):
@@ -805,33 +1113,33 @@ def main():
         if tap_web(f".mobile-nav-item[data-nav={name}]") and not wait_for_labels([subtitle], 12):
             fail(f"底栏没有进入{name}")
 
-    # Start with an empty emulator profile to prove a pre-workspace note survives
-    # both process death and its first verified connection, without sending the note.
-    sh(f"am force-stop {PKG}")
-    sh(f"pm clear {PKG}")
-    set_network(False)
-    launch("first offline note", extra=EMULATOR_HOST)
-    if tap_web(".mobile-nav-item[data-nav=notes]") and tap_web("[data-notes-action=new]") and type_note("first-note-209"):
-        hide_keyboard()
-        time.sleep(2)
-        sh(f"am force-stop {PKG}")
-        launch("first offline note restored")
-        tap_web(".mobile-nav-item[data-nav=notes]")
-        if not recover_note("first-note-209"):
-            fail("首装碎碎念草稿未在断网冷启动后恢复")
-        sh(f"am force-stop {PKG}")
-        set_network(True)
-        launch("first verified note workspace")
-        tap_web(".mobile-nav-item[data-nav=notes]")
-        if not recover_note("first-note-209"):
-            fail("首次联网后未找到原碎碎念草稿")
+    assert tap_web(".mobile-settings-trigger[data-nav=settings]")
+    assert wait_for_labels(["皮肤"])
+    report["skins"] = {}
+    for skin in SKINS:
+        value = json.dumps(skin)
+        dom("(() => {const s=document.querySelector('#workbench-skin');s.value=" + value
+            + ";s.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        time.sleep(0.7)
+        assert dom("(document.documentElement.dataset.skin || 'default')") == skin
+        report["skins"][skin] = dom(SKIN_COLORS)
+        assert report["skins"][skin] == report["pwa_skins"][skin]
+        screencap("skin-" + skin, box)
+        compare("skin-" + skin, "网站皮肤 · " + skin)
     submit_reference_note()
+    verify_first_offline_draft()
+    verify_routed_draft(" 明天买牛奶 ", "买牛奶")
+    future_ids = [verify_routed_draft(" 下周取快递 ", "取快递", future=True),
+                  verify_routed_draft(" 下周取干洗 ", "取干洗", future=True, interrupt="rejected"),
+                  verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held"),
+                  verify_routed_draft(" 下周修雨伞 ", "修雨伞", future=True, interrupt="committed")]
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls
     writes = [c for c in calls if c["agent"] == "apk" and c["method"] not in ("GET", "HEAD")]
     allowed = {
-        ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
+        *(("PATCH", "/api/v1/unscheduled-todos/" + row + "/period") for row in future_ids),
+        ("POST", "/api/v1/speech/transcribe"), ("POST", "/api/v1/todo-carry"), ("POST", "/api/v1/todos"),
         ("POST", "/api/v1/unscheduled-todos"), ("POST", "/api/v1/todo-parse"),
     }
     for call in writes:
@@ -841,7 +1149,7 @@ def main():
         suggest = method == "POST" and path == "/api/v1/note-suggest" and call.get("text") == "apk-note-write-209"
         if not ((method,path) in allowed or note or check or suggest) or not call["publicWrite"] or call["origin"] != HOST:
             fail(f"隔离夹具收到意外写入 {method} {path}")
-    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209"):
+    for value in ("apk-contract-209", "apk-future-209", "apk-note-write-209", "761209"):
         receipts = [c for c in writes if c.get("text") == value and c["path"] != "/api/v1/note-suggest"
                     and c["status"] in (200, 201)]
         if len(receipts) != 1:
@@ -849,7 +1157,7 @@ def main():
     if not row_id or not any(c["method"] == "PATCH" and c["path"].endswith("/" + row_id)
                              and c.get("completed") is True and c["status"] == 200 for c in writes):
         fail("夹具未收到新增待办的勾选")
-    if any(c.get("text") in ("apk-note-draft-209", "first-note-209", "apk-draft-209") for c in writes):
+    if any(c.get("text") in ("apk-note-draft-209", "first-note-209") for c in writes):
         fail("未提交的草稿被写入夹具")
     def note_contract(agent):
         return [(c["method"], re.sub(r"/[0-9a-f-]{36}$", "/{id}", c["path"]), c["status"],
@@ -883,6 +1191,7 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         fail(str(error))
+        (OUT / "runner-exit-info.txt").write_text(sh("dumpsys activity exit-info " + PKG, check=False))
         (OUT / "runner-logcat.txt").write_text(adb("logcat", "-d", "-t", "800", check=False))
         ui_nodes(save_as="runner-last-screen")
         raise

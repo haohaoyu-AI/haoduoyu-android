@@ -10,6 +10,8 @@ android {
         targetSdk 35
         versionCode 25
         versionName '4.0.0-native-preview.18'
+        def buildInstant = System.getenv('HAODUOYU_BUILD_TIME') ?: java.time.Instant.now().toString()
+        buildConfigField 'String', 'BUILD_TIME', groovy.json.JsonOutput.toJson(java.time.Instant.parse(buildInstant).toString())
     }
     buildFeatures { buildConfig true }
     buildTypes {
@@ -24,10 +26,11 @@ android {
         }
         cloudPreview {
             initWith release
-            // A new package: installs next to the Edge PWA, the 3.0.2 app and 5.0.x previews without removing them.
-            applicationIdSuffix '.pwashell'
-            signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', '好多鱼·体验版'
+            // Independent of the signed 5.2.0 trial already in use, as well as the bundled 5.1 app.
+            applicationIdSuffix '.livepwa.preview2'
+            // CI signs the aligned artifact in a separate step after Gradle exits.
+            signingConfig null
+            resValue 'string', 'app_name', '好多鱼·新版'
         }
     }
     compileOptions {
@@ -47,13 +50,14 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("cloudPreview")) { variant ->
         variant.outputs.each { output ->
-            output.versionName.set("5.1.0-preview")
-            output.versionCode.set(50100)
+            output.versionName.set("5.2.1-preview")
+            output.versionCode.set(50201)
         }
     }
 }
 dependencies {
     implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     testImplementation 'junit:junit:4.13.2'

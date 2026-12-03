@@ -1,14 +1,20 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.net.Uri;
+import android.text.InputType;
+import android.view.View;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 
-import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,20 +25,14 @@ import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.InputStream;
 import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.Map;
 
 import static org.junit.Assert.*;
 
-/** The launcher shows the PWA's own files from the package; only API reads and writes reach the website. */
+/** The launcher leaves document, asset, API and service worker requests to the website. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public final class PwaShellActivityTest {
@@ -52,26 +52,13 @@ public final class PwaShellActivityTest {
         };
     }
 
-    private static byte[] bytes(InputStream in) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[16384];
-        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
-        return out.toByteArray();
-    }
-
-    private static String sha256(byte[] value) throws Exception {
-        StringBuilder hex = new StringBuilder();
-        for (byte b : MessageDigest.getInstance("SHA-256").digest(value)) hex.append(String.format("%02x", b));
-        return hex.toString();
-    }
-
     private WebView web() throws Exception {
         Field field = PwaShellActivity.class.getDeclaredField("web");
         field.setAccessible(true);
         return (WebView) field.get(controller.get());
     }
 
-    @Test public void launcherLoadsThePackagedStartPageWithoutABrowser() throws Exception {
+    @Test public void launcherLoadsTheLiveStartPageWithoutABrowser() throws Exception {
         controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
         WebView web = web();
         assertEquals("https://haoduoyu.xyz/?page=todos", Shadows.shadowOf(web).getLastLoadedUrl());
@@ -84,25 +71,9 @@ public final class PwaShellActivityTest {
         assertFalse(settings.supportMultipleWindows());
 
         WebViewClient client = Shadows.shadowOf(web).getWebViewClient();
-        WebResourceResponse page = client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/?page=todos", "GET", true));
-        assertNotNull("The document comes from the APK", page);
-        assertEquals(200, page.getStatusCode());
-        assertEquals("text/html", page.getMimeType());
-        String html = new String(bytes(page.getData()), StandardCharsets.UTF_8);
-        assertTrue(html.contains("name=\"haoduoyu-shell-version\" content=\"21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23\""));
-        assertTrue("Standalone media queries hold before the module runs", html.indexOf("display-mode") < html.indexOf("app.js"));
-
-        WebResourceResponse script = client.shouldInterceptRequest(web,
-                get("https://haoduoyu.xyz/app.js?__shell=21234ec9246aa7c816c11d1bcc311be8f9daf39bcdc5936361365b50ccd69b23", "GET", false));
-        assertEquals("text/javascript", script.getMimeType());
-        assertTrue(new String(bytes(script.getData()), StandardCharsets.UTF_8).contains("firstOffline"));
-
-        String mobile = new String(bytes(client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/mobile.css?__shell=x", "GET", false)).getData()),
-                StandardCharsets.UTF_8);
-        assertFalse(mobile.contains("display-mode"));
-        assertTrue(mobile.contains("@media (pointer: coarse) {\n  html { touch-action: pan-x pan-y; }"));
-
-        assertEquals(404, client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/sw.js", "GET", false)).getStatusCode());
+        for (String path : new String[]{"/", "/app.js", "/skin-init.js", "/mobile.css", "/sw.js"}) {
+            assertNull(path, client.shouldInterceptRequest(web, get("https://haoduoyu.xyz" + path, "GET", path.equals("/"))));
+        }
         assertNull("API reads go to the website", client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/api/v1/auth/me", "GET", false)));
         assertNull("API writes go to the website", client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/api/v1/todos", "POST", false)));
         assertNull(client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/privacy", "GET", true)));
@@ -110,32 +81,77 @@ public final class PwaShellActivityTest {
         assertTrue("Other sites never open inside the app", client.shouldOverrideUrlLoading(web, get("https://example.invalid/", "GET", true)));
     }
 
-    @Test public void syntheticBackendIsIgnoredOutsideTheEmulator() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), PwaShellActivity.class)
-                .putExtra(SyntheticBackend.EXTRA, "http://10.0.2.2:8797");
-        assertFalse(SyntheticBackend.emulator());
-        assertNull(SyntheticBackend.from(RuntimeEnvironment.getApplication(), intent));
-        assertTrue(SyntheticBackend.acceptable("http://10.0.2.2:8797"));
-        assertFalse(SyntheticBackend.acceptable("https://haoduoyu.xyz"));
-        assertFalse(SyntheticBackend.acceptable("http://10.0.2.2:8797/api"));
+    private static final class AudioRequest extends PermissionRequest {
+        final String origin;
+        int grants, denials;
+        AudioRequest(String origin) { this.origin = origin; }
+        @Override public Uri getOrigin() { return Uri.parse(origin); }
+        @Override public String[] getResources() { return new String[]{RESOURCE_AUDIO_CAPTURE}; }
+        @Override public void grant(String[] resources) {
+            assertArrayEquals(getResources(), resources);
+            grants++;
+        }
+        @Override public void deny() { denials++; }
     }
 
-    @Test public void packagedFilesAreTheProductionBuild() throws Exception {
-        File assets = new File("src/main/assets");
-        JSONObject source = new JSONObject(new String(Files.readAllBytes(new File(assets, "pwa-source.json").toPath()), StandardCharsets.UTF_8));
-        assertEquals("b8cfca78af0d5fc25a55df301bb8a93b466877da", source.getString("source_commit"));
-        JSONObject files = source.getJSONObject("files");
-        assertEquals(LocalShell.FILES.size(), files.length());
-        for (Iterator<String> names = files.keys(); names.hasNext(); ) {
-            String name = names.next();
-            assertTrue(name, LocalShell.FILES.contains(name));
-            assertEquals(name, files.getString(name), sha256(Files.readAllBytes(new File(assets, "pwa/" + name).toPath())));
-        }
-        assertEquals("index.html", LocalShell.assetFor("/"));
-        assertEquals("index.html", LocalShell.assetFor(""));
-        assertEquals("app.js", LocalShell.assetFor("/app.js"));
-        assertNull(LocalShell.assetFor("/api/v1/auth/me"));
-        assertNull(LocalShell.assetFor("/sw.js"));
-        assertNull(LocalShell.assetFor("/pwa/app.js"));
+    @Test public void onePermissionDialogGrantsOnlyTheLiveWebsiteRequest() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        PwaShellActivity activity = controller.get();
+        WebChromeClient chrome = web().getWebChromeClient();
+        Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
+        AudioRequest first = new AudioRequest(LiveSite.ORIGIN), second = new AudioRequest(LiveSite.ORIGIN);
+        chrome.onPermissionRequest(first);
+        int code = Shadows.shadowOf(activity).getLastRequestedPermission().requestCode;
+        chrome.onPermissionRequest(second);
+        assertEquals(1, second.denials);
+        assertEquals(0, first.denials);
+        String[] microphone = {Manifest.permission.RECORD_AUDIO};
+        int[] granted = {PackageManager.PERMISSION_GRANTED};
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        assertEquals(1, first.grants);
+        assertEquals(0, second.grants);
+
+        AudioRequest foreign = new AudioRequest("https://example.invalid");
+        chrome.onPermissionRequest(foreign);
+        assertEquals(1, foreign.denials);
+        AudioRequest background = new AudioRequest(LiveSite.ORIGIN);
+        chrome.onPermissionRequest(background);
+        controller.pause().stop();
+        activity.onRequestPermissionsResult(code, microphone, granted);
+        assertEquals(1, background.denials);
+        assertEquals(0, background.grants);
+        controller.restart().start().resume();
+    }
+
+    @Test public void syntheticBackendIsIgnoredOutsideTheEmulator() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), PwaShellActivity.class)
+                .putExtra(SyntheticBackend.EXTRA, "http://127.0.0.1:8797");
+        assertFalse(SyntheticBackend.emulator());
+        assertNull(SyntheticBackend.from(RuntimeEnvironment.getApplication(), intent));
+        assertTrue(SyntheticBackend.acceptable("http://127.0.0.1:8797"));
+        assertFalse(SyntheticBackend.acceptable("https://haoduoyu.xyz"));
+        assertFalse(SyntheticBackend.acceptable("http://127.0.0.1:8797/api"));
+    }
+
+    @Test public void firstOfflineDraftIsDurableBeforeAnyPageLoads() {
+        FirstOfflinePage.DraftStore drafts = new FirstOfflinePage.DraftStore(RuntimeEnvironment.getApplication());
+        assertTrue(drafts.save("首装断网的合成待办"));
+        assertEquals("首装断网的合成待办", new FirstOfflinePage.DraftStore(RuntimeEnvironment.getApplication()).text());
+        assertTrue(drafts.save(""));
+        assertFalse(drafts.pending());
+    }
+
+    @Test public void pastedOfflineDraftFitsTheWebsiteInputAndPreservesOuterSpaces() {
+        Context context = RuntimeEnvironment.getApplication();
+        FirstOfflinePage.DraftStore drafts = new FirstOfflinePage.DraftStore(context);
+        FirstOfflinePage page = new FirstOfflinePage(context, drafts, FirstOfflinePage.Palette.fallback(), () -> {});
+        ArrayList<View> matches = new ArrayList<>();
+        page.view().findViewsWithText(matches, "断网待办草稿", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        EditText input = (EditText) matches.get(0);
+        assertEquals(0, input.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setText(" 买\r\n牛奶 ");
+        assertEquals(" 买 牛奶 ", input.getText().toString());
+        assertEquals(" 买 牛奶 ", drafts.text());
     }
 }

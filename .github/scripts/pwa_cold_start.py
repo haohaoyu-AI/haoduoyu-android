@@ -1,0 +1,236 @@
+"""Compare PR base and head with separate app identities on the same emulator and isolated website."""
+from contextlib import contextmanager
+import argparse
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+import cold_start as metrics
+import pwa_parity as phone
+
+OUT = Path("validation/cold-start")
+BASE_PACKAGE = "xyz.haoduoyu.personal.pwashell"
+PREVIOUS_LIVE_PACKAGE = "xyz.haoduoyu.personal.livepwa"
+HEAD_PACKAGE = phone.PKG
+
+
+def capture(label, online, fallback=False, expected=()):
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(online)
+    result = phone.launch(label, phone.HOST, fallback=fallback, first_frame=True, observe_today=label.startswith("base-"))
+    if phone.report["failures"]:
+        raise RuntimeError(phone.report["failures"])
+    if label.endswith("-first-online"):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with urlopen(phone.HOST + "/__calls", timeout=3) as response:
+                calls = json.load(response)
+            if any(c["method"] == "GET" and c["path"].startswith("/api/v1/todos?") and c["status"] == 200 for c in calls):
+                break
+            time.sleep(0.3)
+        else:
+            raise RuntimeError(f"{label}: website did not read today's empty list: {calls}")
+    if expected:
+        wait_for_records(expected)
+    events = phone.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
+    drawn = re.search(r"Fully drawn .*?PwaShellActivity: \+(?:(\d+)s)?(\d+)ms", events)
+    result.update(fully_drawn_ms=metrics.millis(drawn), sockets=metrics.sockets(metrics.app_uid()),
+                  webview_mappings=metrics.webview_mappings(phone.PKG))
+    phone.ui_nodes(save_as=label)
+    (OUT / (label + "-settled.png")).write_bytes(subprocess.check_output(["adb","exec-out","screencap","-p"]))
+    phone.save_report()
+
+
+def wait_for_records(expected):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        rows = phone.dom("Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent)")
+        if all(item in rows for item in expected):
+            return
+        time.sleep(0.3)
+    raise RuntimeError(f"expected {expected}, saw {rows}")
+
+
+def seed(label):
+    for i in range(3):
+        value = f"cold-{label}-{i}"
+        assert phone.fill_web("#todo-text", value)
+        phone.hide_keyboard()
+        assert phone.tap_web("#todo-form button[type=submit]")
+        wait_for_records([value])
+
+
+@contextmanager
+def empty_workspace(label):
+    dataset = OUT / "empty.json"
+    dataset.write_text(json.dumps({key: [] for key in ("todos_today", "notes_today", "notes_yesterday", "future")}))
+    command = ["node", ".github/scripts/pwa_fixture_server.mjs", "web", "web/public", str(dataset), "8797"]
+    with (OUT / (label + "-fixture.log")).open("w") as log:
+        worker = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(60):
+                if worker.poll() is not None:
+                    raise RuntimeError("fixture exited before becoming ready")
+                try:
+                    with urlopen(phone.HOST + "/__fixture", timeout=2) as response:
+                        assert json.load(response)["todos"] == []
+                    break
+                except URLError:
+                    time.sleep(1)
+            else:
+                raise RuntimeError("fixture did not start")
+            yield
+        finally:
+            if worker.poll() is None:
+                with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+                    (OUT / (label + "-requests.json")).write_bytes(response.read())
+            worker.terminate()
+            worker.wait(timeout=15)
+
+
+def exercise_cached_launches(label):
+    capture(label + "-first-online", True)
+    if label == "head":
+        phone.wait_for_worker()
+    seed(label)
+    records = [f"cold-{label}-{i}" for i in range(3)]
+    capture(label + "-cached-offline", False, expected=records)
+    capture(label + "-cached-online", True, expected=records)
+
+
+def old_draft_values():
+    return phone.dom("""new Promise((resolve, reject) => {
+        const open = indexedDB.open('haoduoyu-apk-composers');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains('meta')) { db.close(); resolve([]); return; }
+            const read = db.transaction('meta').objectStore('meta').getAll();
+            read.onsuccess = () => { db.close(); resolve(read.result.map(row => row.value).filter(Boolean)); };
+            read.onerror = () => reject(read.error);
+        };
+    })""")
+
+
+def verify_coexistence(candidate, previous_live):
+    # Use the bundled app's original first-offline composer UI to create two genuine
+    # local drafts. Keep the radio and the site tunnel off across both installations.
+    old_drafts = {"#todo-text": "cold-old-today-draft", "#todo-future-text": "cold-old-future-draft"}
+    assert phone.fill_web("#todo-text", old_drafts["#todo-text"])
+    phone.hide_keyboard()
+    assert phone.tap_web(".todo-page-tab[data-panel=future]")
+    assert phone.fill_web("#todo-future-text", old_drafts["#todo-future-text"])
+    phone.hide_keyboard()
+    before = old_draft_values()
+    assert set(old_drafts.values()) <= set(before), f"old drafts were not on disk before installation: {before}"
+    phone.sh(f"am force-stop {BASE_PACKAGE}")
+
+    phone.adb("install", previous_live, timeout=240)
+    phone.PKG = metrics.PKG = PREVIOUS_LIVE_PACKAGE
+    capture("previous-live-first-offline", False, fallback=True)
+    field = phone.find_node(phone.ui_nodes(), "断网待办草稿")
+    x1, y1, x2, y2 = phone.bounds(field)
+    phone.tap((x1+x2)/2, (y1+y2)/2)
+    phone.sh("input text current-phone-draft")
+    assert phone.find_node(phone.ui_nodes(), "断网待办草稿").get("text") == "current-phone-draft"
+    phone.sh(f"am force-stop {PREVIOUS_LIVE_PACKAGE}")
+    phone.adb("install", candidate, timeout=240)
+    for installed in (BASE_PACKAGE, PREVIOUS_LIVE_PACKAGE, HEAD_PACKAGE):
+        component = phone.sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                             f"-c android.intent.category.LAUNCHER {installed}").strip().splitlines()[-1]
+        assert component == f"{installed}/{phone.LAUNCHER}", component
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    capture("coinstalled-head-offline", False, fallback=True)
+    field = phone.find_node(phone.ui_nodes(), "断网待办草稿")
+    assert field is not None and field.get("text") in ("", "今天想完成什么？"), "candidate reused an old draft"
+    phone.sh(f"am force-stop {HEAD_PACKAGE}")
+    phone.PKG = metrics.PKG = PREVIOUS_LIVE_PACKAGE
+    capture("previous-live-coinstalled-offline", False, fallback=True)
+    previous = phone.find_node(phone.ui_nodes(save_as="previous-live-preserved"), "断网待办草稿").get("text")
+    assert previous == "current-phone-draft"
+    phone.PKG = metrics.PKG = BASE_PACKAGE
+    capture("base-coinstalled-offline", False)
+    after = old_draft_values()
+    assert sorted(before) == sorted(after), (before, after)
+    assert phone.dom("document.querySelector('#todo-text').value") == old_drafts["#todo-text"]
+    assert phone.tap_web(".todo-page-tab[data-panel=future]")
+    assert phone.dom("document.querySelector('#todo-future-text').value") == old_drafts["#todo-future-text"]
+    phone.ui_nodes(save_as="base-coinstalled-future")
+    phone.report["coexistence"] = {"launchers": [BASE_PACKAGE, PREVIOUS_LIVE_PACKAGE, HEAD_PACKAGE],
+                                   "previous_live_draft_after": previous,
+                                   "old_drafts_before": before, "old_drafts_after": after,
+                                   "both_old_fields_restored": True, "head_offline_draft_empty": True}
+    phone.save_report()
+
+
+def verify_signed_upgrade(earlier, candidate):
+    # All three cold-start packages have already been measured on this disposable emulator.
+    # Start this separate install sequence from the older signed preview2 artifact.
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    phone.adb("uninstall", HEAD_PACKAGE)
+    phone.adb("install", earlier, timeout=240)
+    capture("upgrade-before-first-online", True)
+    phone.wait_for_worker()
+    seed("upgrade")
+    records = [f"cold-upgrade-{i}" for i in range(3)]
+    draft = "upgrade-unsent-note"
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.tap_web("[data-notes-action=new]")
+    assert phone.type_note(draft)
+    phone.hide_keyboard()
+    capture("upgrade-before-cached-offline", False, expected=records)
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
+    assert "uid:" in uid
+    assert "Success" in phone.adb("install", "-r", candidate, timeout=240)
+    capture("upgrade-after-cached-offline", False, expected=records)
+    assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    phone.report["signed_upgrade"] = {"install_replace":"Success", "uid_before_and_after":uid,
+                                     "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
+    phone.save_report()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--upgrade-base", required=True)
+    parser.add_argument("--previous-live", required=True)
+    parser.add_argument("--before", required=True)
+    parser.add_argument("--after", required=True)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    phone.OUT = OUT
+    phone.prepare_phone()
+    # Reading process mappings and sockets needs root again after the locale reboot.
+    phone.root_adb()
+    phone.sh("wm size 720x1600")
+    phone.sh("wm density 320")
+    phone.PKG = metrics.PKG = BASE_PACKAGE
+    with empty_workspace("base"):
+        phone.adb("install", args.before, timeout=240)
+        capture("base-first-offline", False)
+        verify_coexistence(args.after, args.previous_live)
+        exercise_cached_launches("base")
+        with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+            assert all(not (c.get("text") or "").startswith("cold-old-") for c in json.load(response))
+        phone.sh(f"am force-stop {BASE_PACKAGE}")
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    with empty_workspace("head"):
+        assert phone.sh(f"pm clear {HEAD_PACKAGE}").strip() == "Success"
+        capture("head-first-offline", False, fallback=True)
+        exercise_cached_launches("head")
+    with empty_workspace("signed-upgrade"):
+        verify_signed_upgrade(args.upgrade_base, args.after)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        (OUT / "process-exits.txt").write_text(phone.sh("dumpsys activity exit-info " + phone.PKG))
+        (OUT / "last-logcat.txt").write_text(phone.adb("logcat","-d"))
+        phone.ui_nodes(save_as="last-screen")
+        phone.save_report()

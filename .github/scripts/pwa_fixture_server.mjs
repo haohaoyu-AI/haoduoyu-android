@@ -2,11 +2,11 @@
 // (haoduoyu-web at the production commit) on an ephemeral Miniflare D1 with synthetic records,
 // in the site's public-workspace mode like production. Records come from .github/pwa-parity/dataset.json,
 // the dataset the independent PWA baseline (branch claude/pwa-visual-baseline, 90c63fa) also uses,
-// written at the same Beijing clock times. Static files come from the APK's packaged copy
+// written at the same Beijing clock times. Static files come from the website checkout
 // (byte-identical to production, checked by CI), so the browser and the APK show the same front end
 // and the same data. Nothing here contacts the production website.
 //
-// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <packaged pwa dir> <dataset.json> [port]
+// Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <web public dir> <dataset.json> [port]
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -34,7 +34,7 @@ const dataset = JSON.parse(await readFile(datasetPath, 'utf8'));
 const types = {html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
   svg: 'image/svg+xml', webmanifest: 'application/manifest+json', png: 'image/png'};
 const files = new Set(['index.html', 'app.js', 'tokens.css', 'style.css', 'memos.css', 'glass.css', 'workbench.css', 'mobile.css',
-  'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
+  'sw.js', 'skin-init.js', 'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
 const app = await fixture(null, {persist: false, origin});
 const session = await app.login();
 const owner = (await app.request('/api/v1/auth/me', {session})).data.id;
@@ -96,12 +96,68 @@ for (const note of dataset.notes_today) {
 offset = 0;
 
 const calls = [];
+// Deterministic readings for the two device-entered sentences. Successful writes
+// still go through the website Worker and its real isolated database.
+const tomorrow = shift(day, 1);
+const readings = new Map([
+  ['明天买牛奶', {when:'day', date:tomorrow, text:'买牛奶'}],
+  ['下周修雨伞', {when:'next_week', period:periodFor('next_week'), text:'修雨伞'}],
+  ['下周还图书', {when:'next_week', period:periodFor('next_week'), text:'还图书'}],
+  ['下周取干洗', {when:'next_week', period:periodFor('next_week'), text:'取干洗'}],
+  ['下周取快递', {when:'next_week', period:periodFor('next_week'), text:'取快递'}],
+]);
+function draftResponse(method, path, payload) {
+  if (method === 'POST' && path === '/api/v1/todo-parse' && readings.has(payload.text)) {
+    return Response.json({data:{needs_model:true, kind:'once', ...readings.get(payload.text)}});
+  }
+  return null;
+}
+// Fault only the first period PATCH for these two synthetic rows. A held
+// request never commits, even when its client process dies before the reply.
+const firstPatch = new Map(), interrupted = {};
+let release, holdSuccessfulPath;
+async function periodFault(method, path, payload) {
+  if (method === 'POST' && path === '/api/v1/unscheduled-todos' && ['还图书', '取干洗', '修雨伞'].includes(payload.text))
+    firstPatch.set(path + '/' + payload.id + '/period', payload.text);
+  if (method !== 'PATCH' || !firstPatch.has(path)) return null;
+  const title = firstPatch.get(path);
+  firstPatch.delete(path);
+  if (title === '修雨伞') { holdSuccessfulPath = path; return null; }
+  interrupted[title] = {path, period:payload.period, state:title === '还图书' ? 'held' : 'rejected'};
+  if (title === '还图书') await new Promise(resolve => { release = resolve; });
+  return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
+}
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (url.pathname === '/__app_info') {
+      // Earliest page script, on a dedicated probe so production assets remain byte-identical.
+      outgoing.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});
+      outgoing.end(`<!doctype html><html><head><script>
+        const initial = window.HaoduoyuApp;
+        function record(atStart) {
+          const meta = window.HaoduoyuApp;
+          if (!meta) return;
+          Reflect.set(meta, 'version', 'modified');
+          Reflect.set(window, 'HaoduoyuApp', {});
+          window.probeResult = {atStart, version:meta.version, buildTime:meta.buildTime,
+            frozen:Object.isFrozen(meta), protected:!Object.getOwnPropertyDescriptor(window,'HaoduoyuApp').configurable &&
+            window.HaoduoyuApp === meta && meta.version !== 'modified'};
+        }
+        record(Boolean(initial));
+        window.addEventListener('haoduoyu-app-ready', () => record(false));
+      </script></head><body></body></html>`);
+      return;
+    }
     if (url.pathname === '/__fixture') {
       outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify({synthetic: true, origin, ...seeded}));
+      return;
+    }
+    if (url.pathname === '/__period') {
+      if (incoming.method === 'POST') release?.();
+      outgoing.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
+      outgoing.end(JSON.stringify(interrupted));
       return;
     }
     if (url.pathname === '/__calls') {
@@ -117,14 +173,26 @@ const server = createServer(async (incoming, outgoing) => {
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
-      const result = await worker.fetch(new Request(origin + url.pathname + url.search, {method: incoming.method, headers,
-        ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
+      const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
+      const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
+        ? Response.json({data:{text:'合成语音'}}) : null;
+      const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
+        ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
+        new Request(url, {method: incoming.method, headers,
+          ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
-        text: payload.text, completed: payload.completed, fields: Object.keys(payload).sort(),
+        text: payload.text, id:payload.id, date:payload.date, period:payload.period,
+        ...(speech ? {audioBytes:body.length, mime:headers.get('content-type')} : {}),
+        completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
+      if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {
+        holdSuccessfulPath = null;
+        interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};
+        await new Promise(resolve => { release = resolve; });
+      }
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
       outgoing.writeHead(result.status, out);
