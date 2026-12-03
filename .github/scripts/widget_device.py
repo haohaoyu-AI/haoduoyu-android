@@ -33,7 +33,7 @@ def click(node):
     phone.tap((l + r) // 2, (t + b) // 2)
 
 
-def main(apk, tests):
+def main(apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
     phone.PKG = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
@@ -41,8 +41,11 @@ def main(apk, tests):
     phone.sh("wm size 1080x1920")
     phone.sh("wm density 360")
     phone.adb("install", "-r", apk)
+    phone.adb("install", "-r", debug_apk)
     phone.adb("install", "-r", "-t", tests)
-    result = phone.sh(f"am instrument -w {phone.PKG}.test/androidx.test.runner.AndroidJUnitRunner")
+    runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
+                       phone.sh("pm list instrumentation"))[1]
+    result = phone.sh(f"am instrument -w {runner}")
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)

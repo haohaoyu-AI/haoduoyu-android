@@ -65,10 +65,15 @@ jobs:
             native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk.sha256
             native-app/android/app/build/outputs/apk/cloudPreview/build-time.txt
           if-no-files-found: error
+      - name: Build the instrumentation target and tests
+        working-directory: native-app/android
+        run: gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         with:
           name: widget-instrumentation
-          path: native-app/android/app/build/outputs/apk/androidTest/cloudPreview/*.apk
+          path: |
+            native-app/android/app/build/outputs/apk/androidTest/debug/*.apk
+            native-app/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
@@ -261,7 +266,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/*.apk
+          script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
