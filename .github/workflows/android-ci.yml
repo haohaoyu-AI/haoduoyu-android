@@ -29,7 +29,10 @@ jobs:
           gradle-version: '8.9'
       - name: Build the unsigned preview
         working-directory: native-app/android
-        run: gradle --console=plain :app:assembleCloudPreview
+        run: |
+          export HAODUOYU_BUILD_TIME=$(date -u +%FT%TZ)
+          echo "HAODUOYU_BUILD_TIME=$HAODUOYU_BUILD_TIME" >> "$GITHUB_ENV"
+          gradle --console=plain :app:assembleCloudPreview
       - name: Sign and verify the installable preview
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -51,6 +54,7 @@ jobs:
         working-directory: native-app/android/app/build/outputs/apk/cloudPreview
         run: |
           sha256sum app-cloudPreview.apk | tee app-cloudPreview.apk.sha256
+          echo "$HAODUOYU_BUILD_TIME" > build-time.txt
           unzip -Z1 app-cloudPreview.apk > "$RUNNER_TEMP/entries"
           ! grep -E '^assets/(pwa/|(.*/)?(app|sw)\.js$)' "$RUNNER_TEMP/entries"
       - uses: actions/upload-artifact@v4
@@ -59,6 +63,7 @@ jobs:
           path: |
             native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
             native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk.sha256
+            native-app/android/app/build/outputs/apk/cloudPreview/build-time.txt
           if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
@@ -176,7 +181,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          # Use the stock font provider throughout voice input and visual comparison.
+          target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -193,6 +199,9 @@ jobs:
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 50
     runs-on: ubuntu-latest
     env:
@@ -245,6 +254,56 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
+      - name: Find an earlier independently signed CI APK for the upgrade
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          report=validation/cold-start
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          gh run list --workflow android-ci.yml --branch "$BRANCH" --event pull_request --limit 20 \
+            --json databaseId,headSha --jq '.[]|[.databaseId,.headSha]|@tsv' > "$RUNNER_TEMP/pr-runs"
+          while read -r run sha; do
+            [ "$run" -lt "$GITHUB_RUN_ID" ] || continue
+            git merge-base --is-ancestor "$sha" "$CANDIDATE_SHA" || continue
+            git cat-file -e "$sha:.github/scripts/sign_cloud_preview.sh" 2>/dev/null || continue
+            dir="$RUNNER_TEMP/signed-$run"
+            gh run download "$run" -n cloud-preview -D "$dir" >/dev/null 2>&1 || continue
+            apk="$dir/app-cloudPreview.apk"
+            (cd "$dir" && sha256sum -c app-cloudPreview.apk.sha256) || continue
+            "$bt/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "$report/upgrade-base-cert.txt"
+            cmp -s "$report/upgrade-base-cert.txt" "$report/head-cert.txt" || continue
+            "$bt/aapt" dump badging "$apk" | sed -n '1p' > "$report/upgrade-base-package.txt"
+            grep -Fq "name='xyz.haoduoyu.personal.livepwa.preview2'" "$report/upgrade-base-package.txt" || continue
+            cp "$apk" "$RUNNER_TEMP/upgrade-base.apk"
+            echo "CI $run, $sha" > "$report/upgrade-base-source.txt"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          done < "$RUNNER_TEMP/pr-runs"
+      - name: Rebuild an upgrade baseline when archived artifacts have expired
+        if: steps.earlier.outputs.found != 'true'
+        working-directory: native-app/android
+        run: gradle --console=plain :app:assembleCloudPreview
+      - name: Sign the rebuilt upgrade baseline
+        if: steps.earlier.outputs.found != 'true'
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          bash .github/scripts/sign_cloud_preview.sh
+          cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
+          echo "Independent rebuild on cold-start runner" > validation/cold-start/upgrade-base-source.txt
+      - name: Record both signed artifacts used for the upgrade
+        run: |
+          cd "$RUNNER_TEMP"
+          sha256sum upgrade-base.apk candidate/app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-apks.sha256"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs upgrade-base.apk | grep 'certificate SHA-256' > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-base-cert.txt"
+          cmp "$GITHUB_WORKSPACE/validation/cold-start/"{upgrade-base,head}-cert.txt
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
@@ -279,7 +338,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/pwa_cold_start.py --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
+          script: python3 .github/scripts/pwa_cold_start.py --upgrade-base ${{ runner.temp }}/upgrade-base.apk --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

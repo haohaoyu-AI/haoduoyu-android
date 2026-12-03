@@ -130,6 +130,25 @@ async function periodFault(method, path, payload) {
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (url.pathname === '/__app_info') {
+      // Earliest page script, on a dedicated probe so production assets remain byte-identical.
+      outgoing.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});
+      outgoing.end(`<!doctype html><html><head><script>
+        const initial = window.HaoduoyuApp;
+        function record(atStart) {
+          const meta = window.HaoduoyuApp;
+          if (!meta) return;
+          Reflect.set(meta, 'version', 'modified');
+          Reflect.set(window, 'HaoduoyuApp', {});
+          window.probeResult = {atStart, version:meta.version, buildTime:meta.buildTime,
+            frozen:Object.isFrozen(meta), protected:!Object.getOwnPropertyDescriptor(window,'HaoduoyuApp').configurable &&
+            window.HaoduoyuApp === meta && meta.version !== 'modified'};
+        }
+        record(Boolean(initial));
+        window.addEventListener('haoduoyu-app-ready', () => record(false));
+      </script></head><body></body></html>`);
+      return;
+    }
     if (url.pathname === '/__fixture') {
       outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify({synthetic: true, origin, ...seeded}));

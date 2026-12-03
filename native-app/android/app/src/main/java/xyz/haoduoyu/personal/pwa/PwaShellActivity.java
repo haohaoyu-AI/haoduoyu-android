@@ -39,6 +39,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import xyz.haoduoyu.personal.BuildConfig;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
@@ -53,6 +58,7 @@ public final class PwaShellActivity extends Activity {
     private static final int AUDIO_REQUEST = 41;
     private static final int FILE_REQUEST = 42;
     private String readyProbe;
+    private ScriptHandler metadataRegistration;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FirstOfflinePage fallback;
@@ -111,7 +117,9 @@ public final class PwaShellActivity extends Activity {
             return;
         }
         if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
+            boolean wasLoopback = loopbackTest();
             synthetic = SyntheticBackend.from(this, intent);
+            if (wasLoopback != loopbackTest()) installAppMetadata();
             web.loadUrl(pageUrl("todos"));
         }
     }
@@ -197,11 +205,36 @@ public final class PwaShellActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(loopbackTest());
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        installAppMetadata();
         web.setWebViewClient(new ShellClient());
         web.setWebChromeClient(new ShellChrome());
         web.setDownloadListener((url, agent, disposition, mime, length) ->
                 Toast.makeText(this, "此文件请在网页版下载。", Toast.LENGTH_LONG).show());
         if (Build.VERSION.SDK_INT >= 30) root.requestApplyInsets();
+    }
+
+    private String appMetadataScript() {
+        String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+        return "(() => { if (window !== top || location.origin !== " + JSONObject.quote(origin)
+                + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({version:"
+                + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
+                + "}),writable:false,configurable:false});"
+                + "window.dispatchEvent(new Event('haoduoyu-app-ready')); })()";
+    }
+
+    private void installAppMetadata() {
+        if (metadataRegistration != null) { metadataRegistration.remove(); metadataRegistration = null; }
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+                metadataRegistration = WebViewCompat.addDocumentStartJavaScript(web, appMetadataScript(),
+                        Collections.singleton(origin));
+            }
+        } catch (RuntimeException unavailable) {
+            // Older or partially updated WebView providers use the ready event after navigation.
+            Log.i(TAG, "document-start injection unavailable");
+        }
     }
 
     private boolean loopbackTest() { return synthetic != null; }
@@ -424,6 +457,8 @@ public final class PwaShellActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             generation++;
             denyPendingAudio();
+            if (metadataRegistration == null && url != null && shellOrigin(Uri.parse(url)))
+                view.evaluateJavascript(appMetadataScript(), null);
             if (hostPort != null) { hostPort.close(); hostPort = null; }
         }
 
@@ -437,7 +472,10 @@ public final class PwaShellActivity extends Activity {
         }
 
         @Override public void onPageFinished(WebView view, String url) {
-            if (trustedPage()) probeReady(0, generation);
+            if (trustedPage()) {
+                if (metadataRegistration == null) view.evaluateJavascript(appMetadataScript(), null);
+                probeReady(0, generation);
+            }
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -445,6 +483,7 @@ public final class PwaShellActivity extends Activity {
             if (view == web) {
                 root.removeView(web);
                 web.destroy();
+                metadataRegistration = null;
                 web = null;
                 createWebView();
                 web.loadUrl(pageUrl("todos"));

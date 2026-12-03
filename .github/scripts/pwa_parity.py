@@ -950,6 +950,13 @@ def main():
              ("editor", "[data-notes-action=new]", "#notes-active-entry textarea")]
     points = capture_pwa(tuple(report["display"]["viewport"]), steps)
     verify_microphone()
+    build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
+    dom("location.assign('/__app_info')")
+    expected_info = {"atStart":True, "version":"5.2.1-preview", "buildTime":build_time, "frozen":True, "protected":True}
+    wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
+    report["app_metadata"] = expected_info
+    save_report()
     sh(f"pm clear {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --locales zh-CN")
     report["app_locale"] = sh(f"cmd locale get-app-locales {PKG}").strip()

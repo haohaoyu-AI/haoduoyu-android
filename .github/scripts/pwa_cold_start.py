@@ -167,8 +167,36 @@ def verify_coexistence(candidate, previous_live):
     phone.save_report()
 
 
+def verify_signed_upgrade(earlier, candidate):
+    # All three cold-start packages have already been measured on this disposable emulator.
+    # Start this separate install sequence from the older signed preview2 artifact.
+    phone.PKG = metrics.PKG = HEAD_PACKAGE
+    phone.adb("uninstall", HEAD_PACKAGE)
+    phone.adb("install", earlier, timeout=240)
+    capture("upgrade-before-first-online", True)
+    phone.wait_for_worker()
+    seed("upgrade")
+    records = [f"cold-upgrade-{i}" for i in range(3)]
+    draft = "upgrade-unsent-note"
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.tap_web("[data-notes-action=new]")
+    assert phone.type_note(draft)
+    phone.hide_keyboard()
+    capture("upgrade-before-cached-offline", False, expected=records)
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
+    assert "uid:" in uid
+    assert "Success" in phone.adb("install", "-r", candidate, timeout=240)
+    capture("upgrade-after-cached-offline", False, expected=records)
+    assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    phone.report["signed_upgrade"] = {"install_replace":"Success", "uid_before_and_after":uid,
+                                     "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
+    phone.save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--upgrade-base", required=True)
     parser.add_argument("--previous-live", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--after", required=True)
@@ -194,6 +222,8 @@ def main():
         assert phone.sh(f"pm clear {HEAD_PACKAGE}").strip() == "Success"
         capture("head-first-offline", False, fallback=True)
         exercise_cached_launches("head")
+    with empty_workspace("signed-upgrade"):
+        verify_signed_upgrade(args.upgrade_base, args.after)
 
 
 if __name__ == "__main__":
