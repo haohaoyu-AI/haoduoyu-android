@@ -89,6 +89,13 @@ def main():
     phone.OUT = OUT
     metrics.PKG = phone.PKG
     phone.prepare_phone()
+    # On the API 34 CI image, Play Services restarts after the network transition.
+    # Android kills every client of its downloadable-font provider (exit reason 12).
+    # Measure both builds with the image's installed fonts.
+    provider = "com.google.android.gms/.fonts.provider.FontsProvider"
+    disabled = phone.sh("pm disable --user 0 " + provider)
+    if "disabled" not in disabled:
+        raise RuntimeError(f"could not isolate the emulator font provider: {disabled}")
     phone.sh("wm size 720x1600")
     phone.sh("wm density 320")
     for label, apk in (("base", args.before), ("head", args.after)):
