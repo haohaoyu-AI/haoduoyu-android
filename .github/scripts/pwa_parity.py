@@ -196,7 +196,7 @@ def launch(scenario, extra=None, fallback=False, first_frame=False, observe_toda
             break
         # Older base builds report Fully drawn only for a subset of workspace states.
         # For the baseline also accept the actual rendered controls, checking data separately.
-        if observe_today and wait_for_labels(["今天想完成什么？", "添加", "每日待办"], 2):
+        if observe_today and wait_for_labels(["未来待办", "添加", "每日待办"], 2):
             observed = True
             break
         time.sleep(0.5)

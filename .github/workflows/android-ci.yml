@@ -38,6 +38,17 @@ jobs:
           grep -F "package: name='xyz.haoduoyu.personal.livepwa' versionCode='50200' versionName='5.2.0-preview'" "$RUNNER_TEMP/preview-badging.txt"
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'Android Debug'
+      - name: Record APK checksum and verify the website is absent
+        working-directory: native-app/android/app/build/outputs/apk/cloudPreview
+        run: |
+          sha256sum app-cloudPreview.apk | tee app-cloudPreview.apk.sha256
+          unzip -Z1 app-cloudPreview.apk > "$RUNNER_TEMP/entries"
+          ! grep -E '^assets/(pwa/|(.*/)?(app|sw)\.js$)' "$RUNNER_TEMP/entries"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-preview
+          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk*
+          if-no-files-found: error
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
         run: gradle --console=plain :app:testCloudPreviewUnitTest
@@ -84,6 +95,7 @@ jobs:
             validation/launcher/*.png
           if-no-files-found: error
   pwa-parity:
+    needs: preview
     permissions:
       contents: read
       actions: read
@@ -102,35 +114,16 @@ jobs:
           ref: ${{ env.WEB_COMMIT }}
           path: web
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Build the preview APK
-        working-directory: native-app/android
-        run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleCloudPreview
-          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/cloudPreview/app-cloudPreview.apk \
-            > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/cloudPreview/app-cloudPreview.apk | grep 'Android Debug'
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa' versionCode='50200' versionName='5.2.0-preview'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-          grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
-      - name: Record APK checksum and verify the website is absent
-        working-directory: native-app/android/app/build/outputs/apk/cloudPreview
-        run: |
-          sha256sum app-cloudPreview.apk | tee app-cloudPreview.apk.sha256
-          unzip -Z1 app-cloudPreview.apk > "$RUNNER_TEMP/entries"
-          ! grep -E '^assets/(pwa/|(.*/)?(app|sw)\.js$)' "$RUNNER_TEMP/entries"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: cloud-preview
-          path: native-app/android/app/build/outputs/apk/cloudPreview/*.apk*
-          if-no-files-found: error
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/pwa-parity"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/pwa-parity/apk-badging.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -173,7 +166,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/pwa_parity.py --apk native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
+          script: python .github/scripts/pwa_parity.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -184,7 +177,7 @@ jobs:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
-    needs: pwa-parity
+    needs: preview
     timeout-minutes: 50
     runs-on: ubuntu-latest
     env:
