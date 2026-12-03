@@ -819,21 +819,27 @@ def verify_routed_draft(raw, title, future=False, interrupt=None):
                 wait_value(lambda: [c["status"] for c in fixture_calls() if c["path"] == path], [400], "rejection")
             assert native_draft() == raw
             sh(f"am force-stop {PKG}")
-            if interrupt == "held":
+            if interrupt in ("held", "committed"):
                 with urlopen(HOST + "/__period", data=b"", timeout=5) as response:
                     response.read()
             launch(scenario + " after partial save")
-            wait_value(lambda: dom(DRAFT_INPUT), raw, "original text after partial save")
-            hint = "document.getElementById('apk-future-retry')?.textContent"
-            wait_value(lambda: expected_period in (dom(hint) or ""), True, "recovered absolute target week")
-            with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
-                before_retry = json.load(response)["data"]
-            assert before_retry["text"] == title and not before_retry.get("period"), before_retry
-            recovered.update(raw=dom(DRAFT_INPUT), target=dom(hint), before_retry=before_retry)
-            assert native_draft() == raw and creates() == receipts and not periods()
-            # Both the recovery control and pressing 添加 again must target the same UUID.
-            retry = "#apk-future-retry button" if interrupt == "held" else "#todo-form button[type=submit]"
-            assert tap_web(retry)
+            if interrupt == "committed":
+                # The period was committed but its success reply never reached the APK.
+                wait_value(native_draft, "", "verified server commit on reopen")
+                assert creates() == receipts and dom(DRAFT_INPUT) == ""
+                recovered["cleared_by_readback"] = True
+            else:
+                wait_value(lambda: dom(DRAFT_INPUT), raw, "original text after partial save")
+                hint = "document.getElementById('apk-future-retry')?.textContent"
+                wait_value(lambda: expected_period in (dom(hint) or ""), True, "recovered absolute target week")
+                with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
+                    before_retry = json.load(response)["data"]
+                assert before_retry["text"] == title and not before_retry.get("period"), before_retry
+                recovered.update(raw=dom(DRAFT_INPUT), target=dom(hint), before_retry=before_retry)
+                assert native_draft() == raw and creates() == receipts and not periods()
+                # Both the recovery control and pressing 添加 again must target the same UUID.
+                retry = "#apk-future-retry button" if interrupt == "held" else "#todo-form button[type=submit]"
+                assert tap_web(retry)
         wait_value(periods, [expected_period], "persisted future period")
         with urlopen(HOST + target_route + "/" + saved["id"], timeout=5) as response:
             final_row = json.load(response)["data"]
@@ -1043,7 +1049,8 @@ def main():
     verify_routed_draft(" 明天买牛奶 ", "买牛奶")
     future_ids = [verify_routed_draft(" 下周取快递 ", "取快递", future=True),
                   verify_routed_draft(" 下周取干洗 ", "取干洗", future=True, interrupt="rejected"),
-                  verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held")]
+                  verify_routed_draft(" 下周还图书 ", "还图书", future=True, interrupt="held"),
+                  verify_routed_draft(" 下周修雨伞 ", "修雨伞", future=True, interrupt="committed")]
     calls = json.loads(subprocess.run(["curl", "-sf", HOST + "/__calls"], capture_output=True, text=True,
                                       timeout=30).stdout or "[]")
     report["fixture_calls"] = calls

@@ -101,6 +101,7 @@ const calls = [];
 const tomorrow = shift(day, 1);
 const readings = new Map([
   ['明天买牛奶', {when:'day', date:tomorrow, text:'买牛奶'}],
+  ['下周修雨伞', {when:'next_week', period:periodFor('next_week'), text:'修雨伞'}],
   ['下周还图书', {when:'next_week', period:periodFor('next_week'), text:'还图书'}],
   ['下周取干洗', {when:'next_week', period:periodFor('next_week'), text:'取干洗'}],
   ['下周取快递', {when:'next_week', period:periodFor('next_week'), text:'取快递'}],
@@ -114,13 +115,14 @@ function draftResponse(method, path, payload) {
 // Fault only the first period PATCH for these two synthetic rows. A held
 // request never commits, even when its client process dies before the reply.
 const firstPatch = new Map(), interrupted = {};
-let release;
+let release, holdSuccessfulPath;
 async function periodFault(method, path, payload) {
-  if (method === 'POST' && path === '/api/v1/unscheduled-todos' && ['还图书', '取干洗'].includes(payload.text))
+  if (method === 'POST' && path === '/api/v1/unscheduled-todos' && ['还图书', '取干洗', '修雨伞'].includes(payload.text))
     firstPatch.set(path + '/' + payload.id + '/period', payload.text);
   if (method !== 'PATCH' || !firstPatch.has(path)) return null;
   const title = firstPatch.get(path);
   firstPatch.delete(path);
+  if (title === '修雨伞') { holdSuccessfulPath = path; return null; }
   interrupted[title] = {path, period:payload.period, state:title === '还图书' ? 'held' : 'rejected'};
   if (title === '还图书') await new Promise(resolve => { release = resolve; });
   return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
@@ -163,6 +165,11 @@ const server = createServer(async (incoming, outgoing) => {
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
+      if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {
+        holdSuccessfulPath = null;
+        interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};
+        await new Promise(resolve => { release = resolve; });
+      }
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
       outgoing.writeHead(result.status, out);

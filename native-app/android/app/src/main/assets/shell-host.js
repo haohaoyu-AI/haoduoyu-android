@@ -62,7 +62,7 @@
     if (!draft || !draftId) return;
     const key = "android-first-offline-future:" + draftId;
     let field, submitted, proposal, capture, receipt, verifying;
-    let ready = false, consumed = false, retryRequested = false;
+    let ready = false, reading = false, consumed = false, retryRequested = false;
     const confirmedIds = new Set();
     const originalFetch = window.fetch;
     const fetchSite = originalFetch.bind(window);
@@ -181,15 +181,16 @@
         form.after(hint);
       }
       const target = [receipt.label, receipt.change.period, receipt.change.due_date].filter(Boolean).join(" ");
-      const label = (message || "原稿已保留，等待核实时间") + " · " + target + " ";
+      const label = (message || "原稿已保留，等待核实时间") + " · " + receipt.raw + " · " + target + " ";
       if (message || !hint.firstChild.textContent) hint.firstChild.textContent = label;
     }
     function restore() {
       const input = document.querySelector("#todo-text");
-      if (!ready || !draft || !input?.getClientRects().length || (input.value && input.value !== draft)) return;
+      if (!draft || !input?.getClientRects().length) return;
+      if (receipt && consumed) renderRecovery();
+      if (input.value && input.value !== draft) return;
       if (receipt && consumed) {
         input.readOnly = true;
-        renderRecovery();
       } else if (input === field) return;
       field = input;
       if (input.value !== draft) {
@@ -244,10 +245,12 @@
       }
     }
     function interceptRetry(e) {
-      if (!ready || receipt && (field?.value.trim() === receipt.raw.trim() || !field)) {
+      const input = document.querySelector("#todo-text");
+      if (!ready || receipt && input?.value.trim() === receipt.raw.trim()) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (receipt && consumed) void verify(true);
+        if (!ready) void loadReceipt();
+        else if (receipt && consumed) void verify(true);
         return true;
       }
       return false;
@@ -297,17 +300,24 @@
       draft = field.value;
       send({draft, draftId});
     });
-    receiptStore("read").then(stored => {
-      if (stored && stored.raw.trim() === draft.trim()) receipt = stored;
-      ready = true;
-      consumed = Boolean(receipt);
-      restore();
-      if (receipt) void verify(false);
-    }).catch(() => {
-      // Without the website's local database its own create fails without a write.
-      ready = true;
-      restore();
-    });
+    async function loadReceipt() {
+      if (reading) return;
+      reading = true;
+      try {
+        const stored = await receiptStore("read");
+        if (stored && stored.raw.trim() === draft.trim()) receipt = stored;
+        consumed = Boolean(receipt);
+        ready = true;
+        restore();
+        if (receipt) void verify(false);
+      } catch {
+        // A failed read is not proof that there was no earlier create.
+        restore();
+        const status = document.querySelector("#todo-status");
+        if (status) status.textContent = "暂时无法核对本机草稿，请点添加重试。";
+      } finally { reading = false; }
+    }
+    void loadReceipt();
   };
   window.addEventListener("message", receive);
 })()
