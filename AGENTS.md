@@ -7,7 +7,7 @@
 ## 开工前
 
 - 用 Orca 分配的 Git worktree。先看 `git status -sb`、远端工作分支和当前 PR，确认同一页面有没有其他人正在改。
-- 用 rclone 读 Drive 的 `gdrive:Obsidian知识库/AI共享记忆/00-总入口.md`。写代码时，除总入口外只读 `项目/` 和 `共享规则/`，从 `项目/好多鱼/` 找项目状态，跳过 `个人/`。
+- 用 rclone 读 Drive 的 `gdrive:Obsidian知识库/AI共享记忆/00-总入口.md`。写代码时，除总入口外只读 `软件开发/` 和 `AI入口与规则/共享规则/`，从 `软件开发/好多鱼/` 找项目状态，跳过 `个人/`。
 - 涉及字段、写入版本或日期时，在只读参照库 `/var/lib/orca-mobile/projects/haoduoyu-web` 对 main 执行 `git pull --ff-only`，对照实际的 `/api/v1` 路由。业务日期按北京时间。数据边界、平台交互与已知差距见[架构总纲](docs/design-principles.md)和[模块对照表](docs/parity-gap-20261201.md)。
 
 ## 从哪里读代码
@@ -37,4 +37,4 @@
 
 ## 每个阶段结束
 
-在 `gdrive:Obsidian知识库/AI共享记忆/更新日志/` **新建** 阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者用自己的署名。普通阶段记录署名、日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只写版本号、Release 链接和 APK 的 SHA-256。安装包以 GitHub Release 附件为准，不向共享记忆上传 APK 或 MSI。
+在 `gdrive:Obsidian知识库/AI共享记忆/AI入口与规则/更新日志/` **新建** 阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者用自己的署名。普通阶段记录署名、日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只写版本号、Release 链接和 APK 的 SHA-256。安装包以 GitHub Release 附件为准，不向共享记忆上传 APK 或 MSI。
