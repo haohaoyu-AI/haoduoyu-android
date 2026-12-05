@@ -1,5 +1,7 @@
 """Tap the actual launcher RemoteViews and check the fixture and notification shade."""
+import base64
 import json
+import xml.etree.ElementTree as ET
 import re
 import subprocess
 import sys
@@ -34,10 +36,26 @@ def click(node):
     phone.tap((l + r) // 2, (t + b) // 2)
 
 
-def notification_action(title_prefix, action, screenshot=None):
+def shade_nodes(runner):
+    probe = "xyz.haoduoyu.personal.live.NotificationShadeProbe"
+    raw = phone.sh(f"am instrument -w -e class {probe} {runner}")
+    match = re.search(r"INSTRUMENTATION_STATUS: shade=(\S+)", raw)
+    if not match:
+        return []
+
+    def node(item):
+        children = item.pop("children")
+        element = ET.Element("node", item)
+        element.extend(node(child) for child in children)
+        return element
+
+    return list(node(json.loads(base64.b64decode(match[1]))).iter("node"))
+
+
+def notification_action(runner, title_prefix, action, screenshot=None):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
-        nodes = phone.ui_nodes()
+        nodes = shade_nodes(runner)
         # Android can collapse both the app's notification group and its individual child.
         # Search inside the smallest row containing this title before considering its parent.
         for row in reversed(nodes):
@@ -49,7 +67,8 @@ def notification_action(title_prefix, action, screenshot=None):
             control = next((n for n in children if n.get("text") == action), None)
             if control is not None:
                 if screenshot:
-                    snap(screenshot)
+                    (OUT / (screenshot + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+                    ET.ElementTree(nodes[0]).write(OUT / (screenshot + ".xml"), encoding="utf-8")
                 click(control)
                 return
             expand = next((n for n in children if n.get("resource-id") == "android:id/expand_button"
@@ -72,7 +91,7 @@ def main(apk, debug_apk, tests):
     phone.adb("install", "-r", "-t", tests)
     runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
                        phone.sh("pm list instrumentation"))[1]
-    result = phone.sh(f"am instrument -w {runner}")
+    result = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.TodayWidgetDeviceTest {runner}")
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)
@@ -99,8 +118,8 @@ def main(apk, debug_apk, tests):
     row = wait_node(lambda n: n.get("text") == first)
     snap("desktop-before")
     phone.sh("cmd statusbar expand-notifications")
-    notification_action("跨设备合成专注 · 已专注", "暂停", "focus-notification")
-    notification_action("跨设备合成专注 · 已暂停", "结束", "focus-paused")
+    notification_action(runner, "跨设备合成专注 · 已专注", "暂停", "focus-notification")
+    notification_action(runner, "跨设备合成专注 · 已暂停", "结束", "focus-paused")
     def finished():
         with urlopen(phone.HOST + "/api/v1/focus/current") as response:
             return json.load(response)["data"]["session"] is None
@@ -158,7 +177,7 @@ def main(apk, debug_apk, tests):
     click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
     click(wait_node(lambda n: n.get("text") == "开始离线专注"))
     phone.sh("cmd statusbar expand-notifications")
-    notification_action("专注 · 已专注", "结束", "offline-focus")
+    notification_action(runner, "专注 · 已专注", "结束", "offline-focus")
     phone.sh("cmd statusbar collapse")
     phone.set_network(True)
     phone.wait_value(lambda: any(c["path"] == "/api/v1/focus/records" and c["status"] == 200
