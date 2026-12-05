@@ -17,7 +17,12 @@ import static org.junit.Assert.assertNotNull;
 public class NotificationShadeProbe {
     @Test public void snapshot() throws Exception {
         android.app.Instrumentation test = InstrumentationRegistry.getInstrumentation();
-        AccessibilityNodeInfo root = test.getUiAutomation().getRootInActiveWindow();
+        android.app.UiAutomation automation = test.getUiAutomation();
+        android.accessibilityservice.AccessibilityServiceInfo info = automation.getServiceInfo();
+        info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        automation.setServiceInfo(info);
+        AccessibilityNodeInfo root = automation.getRootInActiveWindow();
         assertNotNull(root);
         Bundle status = new Bundle();
         status.putString("shade", Base64.encodeToString(tree(root).toString().getBytes("UTF-8"), Base64.NO_WRAP));
