@@ -27,8 +27,8 @@ public final class TodayWorker extends Worker {
             return;
         }
         work.enqueueUniquePeriodicWork("today-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                new PeriodicWorkRequest.Builder(TodayWorker.class, 30, TimeUnit.MINUTES)
-                        .setInitialDelay(30, TimeUnit.MINUTES).build());
+                new PeriodicWorkRequest.Builder(TodayWorker.class, 15, TimeUnit.MINUTES)
+                        .setInitialDelay(15, TimeUnit.MINUTES).build());
         refresh(c);
     }
 
@@ -36,6 +36,22 @@ public final class TodayWorker extends Worker {
         synchronized (TodayWorker.class) {
             Context c = getApplicationContext();
             String date = TodayData.day(Instant.now());
+            boolean retry = false;
+            try { Focus.sync(c); } catch (IOException | JSONException failure) { retry = true; }
+            try { Focus.refresh(c); } catch (IOException | JSONException unavailable) { /* Keep cached session. */ }
+            if (!Focus.read(c,"focus-command").has("path")) Focus.notify(c);
+            String create = getInputData().getString("create");
+            if (create != null) {
+                try {
+                    TodayData.api(c,"/todos","POST",new JSONObject().put("id",create)
+                            .put("date",getInputData().getString("date")).put("text",getInputData().getString("text")));
+                    String tag = getInputData().getString("tag");
+                    if (!"全部".equals(tag)) TodayData.api(c,"/todo-tags/"+create,"PUT",new JSONObject().put("tag",tag));
+                } catch (TodayData.ApiError error) {
+                    if (error.status >= 500 || error.status == 429) return Result.retry();
+                    return Result.failure();
+                } catch (IOException | JSONException error) { return Result.retry(); }
+            }
             String id = getInputData().getString("id");
             if (id != null && date.equals(getInputData().getString("date"))) {
                 try {
@@ -48,6 +64,20 @@ public final class TodayWorker extends Worker {
             }
             try {
                 JSONArray rows = TodayData.unfinished(TodayData.request(c, "?date=" + date, null), date);
+                if (TodayWidget.ids(c).length > 0) {
+                    try { WidgetTags.refresh(c,rows); } catch (IOException | JSONException unavailable) {
+                        for (int i=0; i<rows.length(); i++) {
+                            JSONObject row = rows.getJSONObject(i);
+                            row.put("tag",Focus.read(c,"cached-labels").optString(row.getString("id")));
+                        }
+                    }
+                    JSONObject labels = new JSONObject();
+                    for (int i=0; i<rows.length(); i++) {
+                        JSONObject row = rows.getJSONObject(i);
+                        labels.put(row.getString("id"),row.optString("tag"));
+                    }
+                    TodayData.prefs(c).edit().putString("cached-labels",labels.toString()).apply();
+                }
                 TodayData.prefs(c).edit().putString("rows", rows.toString()).putString("date", date)
                         .putLong("updated", System.currentTimeMillis()).putBoolean("stale", false).apply();
             } catch (IOException | JSONException offline) {
@@ -55,7 +85,7 @@ public final class TodayWorker extends Worker {
             }
             TodayWidget.draw(c);
             TodaySurfaces.notifyToday(c);
-            return Result.success();
+            return retry ? Result.retry() : Result.success();
         }
     }
 }

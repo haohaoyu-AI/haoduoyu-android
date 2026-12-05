@@ -48,16 +48,30 @@ final class TodayData {
     }
 
     static JSONObject request(Context c, String suffix, JSONObject change) throws IOException, JSONException {
+        return api(c, "/todos" + suffix, change == null ? "GET" : "PATCH", change);
+    }
+
+    static final class ApiError extends IOException {
+        final int status;
+        final String code;
+        ApiError(int status, String code) {
+            super("HTTP " + status + " " + code);
+            this.status = status;
+            this.code = code;
+        }
+    }
+
+    static JSONObject api(Context c, String path, String method, JSONObject change) throws IOException, JSONException {
         SyntheticBackend fixture = SyntheticBackend.from(c, null);
         String base = fixture == null ? LiveSite.ORIGIN : fixture.base();
-        HttpURLConnection http = (HttpURLConnection) new URL(base + "/api/v1/todos" + suffix).openConnection();
+        HttpURLConnection http = (HttpURLConnection) new URL(base + "/api/v1" + path).openConnection();
         try {
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setConnectTimeout(6000);
             http.setReadTimeout(6000);
             if (change != null) {
-                http.setRequestMethod("PATCH");
+                http.setRequestMethod(method);
                 http.setDoOutput(true);
                 http.setRequestProperty("Origin", base);
                 http.setRequestProperty("X-Public-Business", "1");
@@ -66,7 +80,18 @@ final class TodayData {
                     out.write(change.toString().getBytes(StandardCharsets.UTF_8));
                 }
             }
-            if (http.getResponseCode() / 100 != 2) throw new IOException("HTTP " + http.getResponseCode());
+            int status = http.getResponseCode();
+            if (status / 100 != 2) {
+                String code = "";
+                InputStream error = http.getErrorStream();
+                if (error != null) try (BufferedReader in = new BufferedReader(new InputStreamReader(error, StandardCharsets.UTF_8))) {
+                    StringBuilder body = new StringBuilder();
+                    for (String line; (line = in.readLine()) != null;) body.append(line);
+                    JSONObject details = new JSONObject(body.toString()).optJSONObject("error");
+                    if (details != null) code = details.optString("code");
+                } catch (JSONException ignored) { }
+                throw new ApiError(status, code);
+            }
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(http.getInputStream(), StandardCharsets.UTF_8))) {
                 StringBuilder json = new StringBuilder();
                 for (String line; (line = reader.readLine()) != null;) json.append(line);

@@ -19,7 +19,7 @@ public final class TodaySurfaces {
     public static boolean enabled(Context c) { return TodayData.prefs(c).getBoolean("enabled", true); }
 
     static boolean visible(Context c) {
-        return (enabled(c) && c.getSystemService(NotificationManager.class).areNotificationsEnabled())
+        return c.getSystemService(NotificationManager.class).areNotificationsEnabled()
                 || TodayWidget.ids(c).length > 0;
     }
 

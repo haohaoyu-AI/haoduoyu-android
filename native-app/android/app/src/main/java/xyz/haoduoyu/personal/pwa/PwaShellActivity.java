@@ -441,14 +441,23 @@ public final class PwaShellActivity extends Activity {
         if (request != null) request.deny();
     }
 
+    private final Runnable refreshSurfaces = new Runnable() {
+        @Override public void run() {
+            TodayWorker.refresh(PwaShellActivity.this);
+            handler.postDelayed(this, 60000);
+        }
+    };
+
     @Override protected void onResume() {
         super.onResume();
         traceAudio("resume");
         TodaySurfaces.foreground(this);
+        handler.postDelayed(refreshSurfaces, 60000);
         if (web != null) web.onResume();
     }
 
     @Override protected void onPause() {
+        handler.removeCallbacks(refreshSurfaces);
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();

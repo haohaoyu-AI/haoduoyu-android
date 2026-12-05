@@ -45,7 +45,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50202' versionName='5.2.2-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50203' versionName='5.2.3-preview'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -212,7 +212,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: f8b72ba2ff3ed658454743240ae5cc5876b2f798
+      WEB_COMMIT: a4670c28fbce2f7dd51004cd595d69b7bb66d942
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -334,50 +334,23 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
-      - name: Find an earlier independently signed CI APK for the upgrade
-        id: earlier
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref }}
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Build the installed 5.2.2-preview upgrade baseline
         run: |
-          set -euo pipefail
-          report=validation/cold-start
-          bt="$ANDROID_HOME/build-tools/35.0.0"
-          gh run list --workflow android-ci.yml --branch "$BRANCH" --event pull_request --limit 20 \
-            --json databaseId,headSha --jq '.[]|[.databaseId,.headSha]|@tsv' > "$RUNNER_TEMP/pr-runs"
-          while read -r run sha; do
-            [ "$run" -lt "$GITHUB_RUN_ID" ] || continue
-            git merge-base --is-ancestor "$sha" "$CANDIDATE_SHA" || continue
-            git cat-file -e "$sha:.github/scripts/sign_cloud_preview.sh" 2>/dev/null || continue
-            dir="$RUNNER_TEMP/signed-$run"
-            gh run download "$run" -n cloud-preview -D "$dir" >/dev/null 2>&1 || continue
-            apk="$dir/app-cloudPreview.apk"
-            (cd "$dir" && sha256sum -c app-cloudPreview.apk.sha256) || continue
-            "$bt/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' > "$report/upgrade-base-cert.txt"
-            cmp -s "$report/upgrade-base-cert.txt" "$report/head-cert.txt" || continue
-            "$bt/aapt" dump badging "$apk" | sed -n '1p' > "$report/upgrade-base-package.txt"
-            grep -Fq "name='xyz.haoduoyu.personal.livepwa.preview2'" "$report/upgrade-base-package.txt" || continue
-            cp "$apk" "$RUNNER_TEMP/upgrade-base.apk"
-            echo "CI $run, $sha" > "$report/upgrade-base-source.txt"
-            echo "found=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          done < "$RUNNER_TEMP/pr-runs"
-      - name: Rebuild an upgrade baseline when archived artifacts have expired
-        if: steps.earlier.outputs.found != 'true'
-        working-directory: native-app/android
-        run: gradle --console=plain :app:assembleCloudPreview
-      - name: Sign the rebuilt upgrade baseline
-        if: steps.earlier.outputs.found != 'true'
+          git worktree add "$RUNNER_TEMP/installed" b1d54c6
+          cd "$RUNNER_TEMP/installed/native-app/android"
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleCloudPreview
+      - name: Sign the installed upgrade baseline
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          cd "$RUNNER_TEMP/installed"
           bash .github/scripts/sign_cloud_preview.sh
           cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
-          echo "Independent rebuild on cold-start runner" > validation/cold-start/upgrade-base-source.txt
+          echo "5.2.2-preview b1d54c6" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-source.txt
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"

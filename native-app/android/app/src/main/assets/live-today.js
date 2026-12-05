@@ -11,10 +11,16 @@
         const url = new URL(input.url || input, location.href);
         const method = (init?.method || input.method || "GET").toUpperCase();
         if (response.ok && url.origin === location.origin && url.pathname.startsWith("/api/v1/") &&
-            url.pathname.includes("todo") && method !== "GET" && method !== "HEAD") refresh();
+            (/todo|focus|widget-settings/.test(url.pathname)) && method !== "GET" && method !== "HEAD") refresh();
         return response;
     };
     const settings = () => {
+        const label = document.querySelector(".mobile-build-info");
+        const app = window.HaoduoyuApp;
+        if (label && app?.buildTime && label.textContent.includes(app.version) && !label.textContent.includes("构建于")) {
+            const time = new Date(app.buildTime).toLocaleString("sv-SE", {timeZone: "Asia/Shanghai"});
+            label.textContent = label.textContent.replace(app.version, app.version + " 构建于 " + time);
+        }
         const entry = document.querySelector("#offline-settings-entry");
         if (!entry || document.querySelector("#android-today-settings")) return;
         const section = document.createElement("section");

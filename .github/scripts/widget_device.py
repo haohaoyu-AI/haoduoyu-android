@@ -5,7 +5,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from uuid import uuid4
 
 import pwa_parity as phone
 
@@ -49,6 +50,11 @@ def main(apk, debug_apk, tests):
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)
+    focus_id = str(uuid4())
+    with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
+                         data=json.dumps({"id":focus_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),
+                         headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
+        pass
     phone.launch("widget", extra=phone.HOST)
     assert not phone.report["failures"]
     phone.dom("document.querySelector('[data-nav=settings]').click()")
@@ -62,6 +68,9 @@ def main(apk, debug_apk, tests):
     row = wait_node(lambda n: n.get("text") == first)
     snap("desktop-before")
     phone.sh("cmd statusbar expand-notifications")
+    wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
+    snap("focus-notification")
+    # Capture both persistent notifications.
     wait_node(lambda n: "今日待办 · 3" in n.get("text", ""))
     if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in phone.ui_nodes()):
         buttons = [n for n in phone.ui_nodes() if "expand_button" in n.get("resource-id", "")]
