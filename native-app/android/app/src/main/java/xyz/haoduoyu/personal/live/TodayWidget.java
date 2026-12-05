@@ -54,6 +54,7 @@ public final class TodayWidget extends AppWidgetProvider {
             view.setPendingIntentTemplate(R.id.live_list, PendingIntent.getBroadcast(c, 0,
                     new Intent(c, TodayWidget.class).setAction(CHECK), flags));
             view.setTextViewText(R.id.live_focus, "今日专注 " + Focus.today(c));
+            view.setOnClickPendingIntent(R.id.live_focus, entry(c,"focus"));
             view.setOnClickPendingIntent(R.id.live_add, entry(c,"add"));
             view.removeAllViews(R.id.live_tags);
             java.util.List<String> tags = WidgetTags.names(c);

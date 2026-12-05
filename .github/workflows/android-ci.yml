@@ -237,6 +237,7 @@ jobs:
       - name: Start the website's Worker on synthetic records
         working-directory: web
         run: |
+          if [ -L node_modules ]; then unlink node_modules; fi
           npm ci --no-audit --no-fund
           node scripts/build.mjs
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \

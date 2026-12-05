@@ -13,7 +13,14 @@ public final class WidgetEntry extends Activity {
         AlertDialog.Builder dialog = new AlertDialog.Builder(this);
         if ("more".equals(getIntent().getAction())) {
             String[] tags = WidgetTags.names(this).toArray(new String[0]);
-            dialog.setTitle("选择标签").setItems(tags,(d,i) -> WidgetTags.select(this,tags[i]));
+            dialog.setTitle("选择标签").setSingleChoiceItems(tags,Arrays.asList(tags).indexOf(WidgetTags.selected(this)),(d,i) -> {
+                WidgetTags.select(this,tags[i]);
+                d.dismiss();
+            });
+        } else if ("focus".equals(getIntent().getAction())) {
+            dialog.setTitle("今日专注 " + Focus.today(this))
+                    .setMessage("断网时可在本机计时，通过通知暂停或结束，联网后自动补交。")
+                    .setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));
         } else {
             String tag = WidgetTags.selected(this);
             EditText input = new EditText(this);
@@ -29,8 +36,6 @@ public final class WidgetEntry extends Activity {
                             .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                             .setInputData(data).build());
                 }
-            }).setNeutralButton("离线专注",(d,b) -> {
-                try { Focus.offline(this); } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
             });
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
         }

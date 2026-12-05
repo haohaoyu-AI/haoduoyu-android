@@ -59,6 +59,9 @@ def main(apk, debug_apk, tests):
         pass
     phone.launch("widget", extra=phone.HOST)
     assert not phone.report["failures"]
+    phone.wait_value(lambda: phone.dom("document.querySelector('.mobile-build-info')?.textContent.includes('构建于')"),
+                     True, "build timestamp visible")
+    snap("app-version-time")
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
     phone.dom("document.querySelector('#android-today-settings button').click()")
@@ -140,6 +143,20 @@ def main(apk, debug_apk, tests):
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
     assert any(n.get("text") == "今日待办 · 1" for n in phone.ui_nodes())
     snap("desktop-offline")
+    click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
+    click(wait_node(lambda n: n.get("text") == "开始离线专注"))
+    phone.sh("cmd statusbar expand-notifications")
+    title = wait_node(lambda n: n.get("text","").startswith("专注 · 已专注"))
+    snap("offline-focus")
+    nodes = phone.ui_nodes()
+    if not any(n.get("text") == "结束" for n in nodes):
+        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
+        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
+    click(wait_node(lambda n: n.get("text") == "结束"))
+    phone.sh("cmd statusbar collapse")
+    phone.set_network(True)
+    phone.wait_value(lambda: any(c["path"] == "/api/v1/focus/records" and c["status"] == 200
+                                 for c in phone.fixture_calls()), True, "offline focus submitted")
 
 
 if __name__ == "__main__":
