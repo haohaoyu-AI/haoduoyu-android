@@ -24,8 +24,25 @@ public class SurfaceRecoveryTest {
         String id = UUID.randomUUID().toString();
         TodayData.api(c,"/focus/sessions","POST",new JSONObject().put("id",id).put("planned_minutes",1));
         Focus.refresh(c);
+        InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(c.getPackageName(),
+                android.Manifest.permission.POST_NOTIFICATIONS);
+        Focus.notify(c);
+        long deadline = SystemClock.elapsedRealtime()+5000;
+        while (!Focus.remoteNoticeVisible(c) && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(50);
+        assertTrue(Focus.remoteNoticeVisible(c));
         Focus.offline(c);
         assertFalse(Focus.read(c,"local-focus").has("id"));
+        String snapshot = prefs.getString("focus","");
+        JSONObject expired = new JSONObject(snapshot);
+        expired.getJSONObject("session").put("focused_seconds",60);
+        prefs.edit().putString("focus",expired.toString()).commit();
+        Focus.offline(c);
+        assertTrue(Focus.read(c,"local-focus").has("id"));
+        prefs.edit().remove("local-focus").putString("focus",snapshot).putBoolean("enabled",false).commit();
+        Focus.notify(c);
+        Focus.offline(c);
+        assertTrue(Focus.read(c,"local-focus").has("id"));
+        prefs.edit().remove("local-focus").putBoolean("enabled",true).commit();
         Intent action = new Intent().putExtra("id",id).putExtra("version",1L);
         assertTrue(Focus.recordCommand(c,action.putExtra("operation","pause")));
         assertTrue(Focus.recordCommand(c,action.putExtra("operation","finish")));
@@ -41,6 +58,8 @@ public class SurfaceRecoveryTest {
         assertFalse(Focus.sync(c));
         assertFalse(prefs.contains("record-bad"));
         assertTrue(prefs.contains("rejected-record-bad"));
+        assertFalse(Focus.takeFeedback(c).isEmpty());
+        assertTrue(Focus.takeFeedback(c).isEmpty());
         assertFalse(prefs.contains("record-"+good));
         assertFalse(prefs.contains("focus-command"));
         assertEquals("finished",TodayData.api(c,"/focus/sessions/"+id,"GET",null).getString("status"));
@@ -54,6 +73,10 @@ public class SurfaceRecoveryTest {
         JSONObject draft = Focus.read(c,WidgetTodoWorker.FAILED+rejected);
         assertFalse(draft.getBoolean("created"));
         assertEquals("保留这段原文",draft.getString("text"));
+        prefs.edit().putBoolean("widget-todo-created-"+rejected,true).commit();
+        WidgetTodoWorker.clearDraft(c,rejected);
+        assertFalse(prefs.contains(WidgetTodoWorker.FAILED+rejected));
+        assertFalse(prefs.contains("widget-todo-created-"+rejected));
 
         String todo = UUID.randomUUID().toString();
         Data.Builder input = new Data.Builder().putString("create",todo).putString("date",TodayData.day(Instant.now()))

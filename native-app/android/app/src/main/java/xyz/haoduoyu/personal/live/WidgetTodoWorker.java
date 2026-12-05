@@ -18,6 +18,10 @@ public final class WidgetTodoWorker extends Worker {
                         .setConstraints(FocusWorker.ONLINE).build());
     }
 
+    static void clearDraft(Context c,String id) {
+        TodayData.prefs(c).edit().remove(FAILED+id).remove("widget-todo-created-"+id).commit();
+    }
+
     @Override public Result doWork() { return submit(getApplicationContext(),getInputData()); }
 
     static Result submit(Context c, Data data) {
@@ -33,7 +37,7 @@ public final class WidgetTodoWorker extends Worker {
                 prefs.edit().putBoolean(checkpoint,true).commit();
             }
             if (!"全部".equals(tag)) TodayData.api(c,"/todo-tags/"+id,"PUT",new JSONObject().put("tag",tag));
-            prefs.edit().remove(FAILED+id).remove(checkpoint).commit();
+            clearDraft(c,id);
             return Result.success();
         } catch (TodayData.ApiError e) {
             if (e.retryable()) return Result.retry();

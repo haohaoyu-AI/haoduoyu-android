@@ -36,7 +36,7 @@ final class Focus {
                         && s.getLong("remaining_seconds") == 0) {
                     // The observer only reads. Submit the deadline through the same durable,
                     // version-checked command path as a tap on Finish.
-                    command(c,new Intent().putExtra("operation","finish").putExtra("id",s.getString("id"))
+                    command(c,new Intent().putExtra("automatic",true).putExtra("operation","finish").putExtra("id",s.getString("id"))
                             .putExtra("version",s.getLong("version")));
                 }
             }
@@ -71,13 +71,33 @@ final class Focus {
                 ? duration(day.optLong("total_seconds")) : "—";
     }
 
+    private static boolean expired(Context c, JSONObject session, JSONObject snapshot) {
+        return "running".equals(session.optString("status")) && !session.isNull("planned_seconds")
+                && seconds(c,session,snapshot) >= session.optLong("planned_seconds");
+    }
+
+    static synchronized boolean remoteNoticeVisible(Context c) {
+        JSONObject snapshot = read(c,"focus"), session = snapshot.optJSONObject("session");
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (session == null || expired(c,session,snapshot) || !TodaySurfaces.enabled(c) || !nm.areNotificationsEnabled())
+            return false;
+        NotificationChannel channel = nm.getNotificationChannel("focus");
+        if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
+        for (android.service.notification.StatusBarNotification notice : nm.getActiveNotifications())
+            if (notice.getId() == NOTICE) return true;
+        return false;
+    }
+
+    static synchronized String takeFeedback(Context c) {
+        SharedPreferences prefs = TodayData.prefs(c);
+        String message = prefs.getString("focus-feedback","");
+        if (!message.isEmpty()) prefs.edit().remove("focus-feedback").commit();
+        return message;
+    }
+
     static synchronized void offline(Context c) throws JSONException {
-        if (!c.getSystemService(NotificationManager.class).areNotificationsEnabled()) {
-            TodaySurfaces.message(c,"请先允许专注通知，再开始离线专注");
-            return;
-        }
         if (read(c, "local-focus").has("id")) { notify(c); return; }
-        if (read(c,"focus").optJSONObject("session") != null) {
+        if (remoteNoticeVisible(c)) {
             TodaySurfaces.message(c,"已有跨设备专注，请在通知栏继续或结束");
             return;
         }
@@ -102,7 +122,8 @@ final class Focus {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         JSONObject current = read(c,"focus"), local = read(c,"local-focus");
         JSONObject s = local.has("id") ? local : current.optJSONObject("session");
-        if (s == null || !nm.areNotificationsEnabled() || (!local.has("id") && !TodaySurfaces.enabled(c))) {
+        if (s == null || !nm.areNotificationsEnabled() || (!local.has("id")
+                && (!TodaySurfaces.enabled(c) || expired(c,s,current)))) {
             nm.cancel(NOTICE);
             return;
         }
@@ -177,6 +198,7 @@ final class Focus {
             if ("finish".equals(op) && s.isNull("planned_seconds")) body.put("end_at",Instant.ofEpochMilli(now).toString());
             JSONObject cmd = new JSONObject().put("path","/focus/sessions/"+Uri.encode(id)+"/"+op).put("body",body)
                     .put("seconds",seconds(c,s,current));
+            if (i.getBooleanExtra("automatic",false)) cmd.put("automatic",true);
             if (pending.has("path")) cmd = pending.put("finish",cmd);
             TodayData.prefs(c).edit().putString("focus-command",cmd.toString()).commit();
         }
@@ -204,7 +226,7 @@ final class Focus {
     }
 
     static boolean sync(Context c) throws IOException, JSONException {
-        boolean retry = false;
+        boolean retry = false, reconcileDeadline = false;
         JSONObject cmd;
         while ((cmd = read(c,"focus-command")).has("path")) {
             try {
@@ -213,7 +235,10 @@ final class Focus {
             } catch (TodayData.ApiError e) {
                 if (e.retryable()) { retry = true; break; }
                 acknowledge(c,cmd,null);
-                TodaySurfaces.message(c,"专注操作未生效，正在读取网站状态");
+                // The sync worker reads /focus/current after draining the queue.
+                if (!(e.status == 409 && cmd.optBoolean("automatic")))
+                    TodaySurfaces.message(c,"专注操作未生效，正在读取网站状态");
+                else reconcileDeadline = true;
             } catch (IOException e) { retry = true; break; }
         }
         SharedPreferences prefs = TodayData.prefs(c);
@@ -225,12 +250,13 @@ final class Focus {
                 SharedPreferences.Editor edit = prefs.edit().remove(key);
                 if (!overlap) edit.putString("rejected-"+key,prefs.getString(key,"{}"));
                 String message = overlap ? "该时段与网站专注重叠，已跳过" : "网站拒绝了一个专注时段，原记录已保存在本机";
-                edit.putString("focus-feedback",message).commit();
+                synchronized (Focus.class) { edit.putString("focus-feedback",message).commit(); }
                 TodaySurfaces.message(c,message);
                 continue;
             } catch (IOException | JSONException e) { retry = true; continue; }
             prefs.edit().remove(key).commit();
         }
+        if (reconcileDeadline && !TodaySurfaces.visible(c)) refresh(c);
         return retry;
     }
 }

@@ -27,7 +27,7 @@
         const section = document.createElement("section");
         section.id = "android-today-settings";
         section.className = "card panel";
-        section.innerHTML = '<h2>今日待办</h2><label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label> <button type="button" class="btn text">添加桌面挂件</button> <button type="button" class="btn text" data-focus>开始离线专注</button>';
+        section.innerHTML = '<h2>今日待办</h2><label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label> <button type="button" class="btn text">添加桌面挂件</button> <button type="button" class="btn text" data-focus>离线专注</button>';
         const toggle = section.querySelector("input");
         toggle.checked = enabled;
         toggle.onchange = () => { enabled = toggle.checked; send({todayEnabled: enabled}); };

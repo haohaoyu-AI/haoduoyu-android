@@ -24,11 +24,28 @@ public final class WidgetEntry extends Activity {
                             .putExtra("failed",keys[i])));
         } else if ("focus".equals(getIntent().getAction())) {
             dialog.setTitle("今日专注 " + Focus.today(this));
-            boolean active = Focus.read(this,"focus").optJSONObject("session") != null;
-            String message = active ? "已有跨设备专注，请在通知栏继续或结束。" : "断网时可在本机计时，通过通知暂停或结束，联网后自动补交。";
-            String feedback = TodayData.prefs(this).getString("focus-feedback","");
-            dialog.setMessage(feedback.isEmpty() ? message : message + "\n" + feedback);
-            if (!active) dialog.setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));
+            JSONObject local = Focus.read(this,"local-focus");
+            boolean active = Focus.remoteNoticeVisible(this);
+            String message;
+            if (local.has("id")) {
+                boolean running = "running".equals(local.optString("status"));
+                message = "本机已专注 " + Focus.duration(Focus.seconds(this,local,local));
+                dialog.setPositiveButton("结束",(d,b) -> localAction(local,"finish"))
+                        .setNeutralButton(running ? "暂停" : "继续",(d,b) -> localAction(local,running ? "pause" : "resume"));
+            } else if (active) {
+                message = "已有跨设备专注，请在通知栏继续或结束。";
+            } else {
+                message = "断网时可在本机计时，可回到这里暂停或结束，联网后自动补交。";
+                dialog.setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));
+            }
+            dialog.setMessage(message);
+            AlertDialog focusDialog = dialog.setNegativeButton("关闭",null).setOnDismissListener(d -> finish()).create();
+            focusDialog.setOnShowListener(d -> {
+                String feedback = Focus.takeFeedback(this);
+                if (!feedback.isEmpty()) focusDialog.setMessage(message + "\n" + feedback);
+            });
+            focusDialog.show();
+            return;
         } else {
             List<String> failures = new ArrayList<>();
             for (String key : TodayData.prefs(this).getAll().keySet())
@@ -52,7 +69,9 @@ public final class WidgetEntry extends Activity {
                 String date = draft.optString("date",TodayData.day(java.time.Instant.now()));
                 WidgetTodoWorker.enqueue(this,id,date,text,tag);
             });
-            if (key == null && !failures.isEmpty()) {
+            if (draft.has("create")) {
+                dialog.setNeutralButton("放弃此条",(d,b) -> WidgetTodoWorker.clearDraft(this,draft.optString("create")));
+            } else if (key == null && !failures.isEmpty()) {
                 dialog.setNeutralButton("处理失败记录 (" + failures.size() + ")",(d,b) -> {
                     String[] labels = new String[failures.size()];
                     for (int i=0; i<labels.length; i++) labels[i] = Focus.read(this,failures.get(i)).optString("text");
@@ -64,5 +83,12 @@ public final class WidgetEntry extends Activity {
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
         }
         dialog.setNegativeButton("取消",null).setOnDismissListener(d -> finish()).show();
+    }
+
+    private void localAction(JSONObject session,String op) {
+        try {
+            Focus.command(this,new android.content.Intent().putExtra("operation",op).putExtra("id",session.getString("id"))
+                    .putExtra("version",session.getLong("version")));
+        } catch (org.json.JSONException invalid) { throw new IllegalStateException(invalid); }
     }
 }
