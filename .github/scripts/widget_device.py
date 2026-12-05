@@ -160,6 +160,7 @@ def main(apk, debug_apk, tests):
     field = wait_node(lambda n: n.get("class") == "android.widget.EditText")
     click(field)
     phone.sh("input text widget-tag-test")
+    wait_node(lambda n: n.get("class") == "android.widget.EditText" and n.get("text") == "widget-tag-test")
     click(wait_node(lambda n: n.get("text") == "添加"))
     wait_node(lambda n: n.get("text") == "widget-tag-test")
     snap("widget-tagged-todo")
@@ -188,5 +189,6 @@ if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
     finally:
+        (OUT / "synthetic-requests.json").write_text(json.dumps(phone.fixture_calls(), ensure_ascii=False))
         snap("last-screen")
         (OUT / "logcat.txt").write_text(phone.adb("logcat", "-d", "-t", "2000"))

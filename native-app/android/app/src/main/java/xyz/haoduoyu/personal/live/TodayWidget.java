@@ -34,7 +34,8 @@ public final class TodayWidget extends AppWidgetProvider {
     @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, android.os.Bundle options) { draw(c); }
 
     static PendingIntent entry(Context c, String action) {
-        return PendingIntent.getActivity(c,0,new Intent(c,WidgetEntry.class).setAction(action),PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getActivity(c,0,new Intent(c,WidgetEntry.class).setAction(action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK),PendingIntent.FLAG_IMMUTABLE);
     }
 
     static void draw(Context c) {
