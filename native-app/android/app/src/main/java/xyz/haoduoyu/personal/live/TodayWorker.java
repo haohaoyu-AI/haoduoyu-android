@@ -48,7 +48,12 @@ public final class TodayWorker extends Worker {
             String create = getInputData().getString("create");
             if (create != null) return WidgetTodoWorker.submit(c,getInputData());
             if (getInputData().getString("id") == null) {
-                if (!TodaySurfaces.visible(c)) return Result.success();
+                if (!TodaySurfaces.visible(c)) {
+                    // Android settings may revoke notifications without opening the app.
+                    WorkManager.getInstance(c).cancelUniqueWork("today-periodic");
+                    FocusWorker.stopObserver(c);
+                    return Result.success();
+                }
                 FocusWorker.refresh(c);
             }
             String id = getInputData().getString("id");
