@@ -34,6 +34,32 @@ def click(node):
     phone.tap((l + r) // 2, (t + b) // 2)
 
 
+def notification_action(title_prefix, action, screenshot=None):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        nodes = phone.ui_nodes()
+        # Android can collapse both the app's notification group and its individual child.
+        # Search inside the smallest row containing this title before considering its parent.
+        for row in reversed(nodes):
+            if not row.get("resource-id", "").endswith("/expandableNotificationRow"):
+                continue
+            children = list(row.iter("node"))
+            if not any(n.get("text", "").startswith(title_prefix) for n in children):
+                continue
+            control = next((n for n in children if n.get("text") == action), None)
+            if control is not None:
+                if screenshot:
+                    snap(screenshot)
+                click(control)
+                return
+            expand = next((n for n in children if n.get("resource-id") == "android:id/expand_button"
+                           and n.get("content-desc") == "展开"), None)
+            if expand is not None:
+                click(expand)
+                break
+    raise AssertionError(f"Notification action missing: {title_prefix}, {action}")
+
+
 def main(apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
@@ -73,22 +99,8 @@ def main(apk, debug_apk, tests):
     row = wait_node(lambda n: n.get("text") == first)
     snap("desktop-before")
     phone.sh("cmd statusbar expand-notifications")
-    wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
-    snap("focus-notification")
-    title = wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
-    nodes = phone.ui_nodes()
-    if not any(n.get("text") == "暂停" for n in nodes):
-        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
-        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
-    click(wait_node(lambda n: n.get("text") == "暂停"))
-    wait_node(lambda n: "跨设备合成专注 · 已暂停" in n.get("text", ""))
-    snap("focus-paused")
-    title = wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
-    nodes = phone.ui_nodes()
-    if not any(n.get("text") == "结束" for n in nodes):
-        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
-        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
-    click(wait_node(lambda n: n.get("text") == "结束"))
+    notification_action("跨设备合成专注 · 已专注", "暂停", "focus-notification")
+    notification_action("跨设备合成专注 · 已暂停", "结束", "focus-paused")
     def finished():
         with urlopen(phone.HOST + "/api/v1/focus/current") as response:
             return json.load(response)["data"]["session"] is None
@@ -146,13 +158,7 @@ def main(apk, debug_apk, tests):
     click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
     click(wait_node(lambda n: n.get("text") == "开始离线专注"))
     phone.sh("cmd statusbar expand-notifications")
-    title = wait_node(lambda n: n.get("text","").startswith("专注 · 已专注"))
-    snap("offline-focus")
-    nodes = phone.ui_nodes()
-    if not any(n.get("text") == "结束" for n in nodes):
-        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
-        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
-    click(wait_node(lambda n: n.get("text") == "结束"))
+    notification_action("专注 · 已专注", "结束", "offline-focus")
     phone.sh("cmd statusbar collapse")
     phone.set_network(True)
     phone.wait_value(lambda: any(c["path"] == "/api/v1/focus/records" and c["status"] == 200
