@@ -39,6 +39,11 @@ public final class TodaySurfaces {
         foreground(activity);
     }
 
+    public static void offlineFocus(Activity activity) {
+        try { Focus.offline(activity); }
+        catch (org.json.JSONException invalid) { throw new IllegalStateException(invalid); }
+    }
+
     public static void pin(Activity activity) {
         AppWidgetManager manager = AppWidgetManager.getInstance(activity);
         if (manager.isRequestPinAppWidgetSupported())

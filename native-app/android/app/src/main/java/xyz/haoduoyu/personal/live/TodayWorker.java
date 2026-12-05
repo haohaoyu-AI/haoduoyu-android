@@ -26,7 +26,7 @@ public final class TodayWorker extends Worker {
             work.cancelUniqueWork("today-periodic");
             return;
         }
-        work.enqueueUniquePeriodicWork("today-periodic", ExistingPeriodicWorkPolicy.KEEP,
+        work.enqueueUniquePeriodicWork("today-periodic", ExistingPeriodicWorkPolicy.UPDATE,
                 new PeriodicWorkRequest.Builder(TodayWorker.class, 15, TimeUnit.MINUTES)
                         .setInitialDelay(15, TimeUnit.MINUTES).build());
         refresh(c);
@@ -38,8 +38,8 @@ public final class TodayWorker extends Worker {
             String date = TodayData.day(Instant.now());
             boolean retry = false;
             try { Focus.sync(c); } catch (IOException | JSONException failure) { retry = true; }
-            try { Focus.refresh(c); } catch (IOException | JSONException unavailable) { /* Keep cached session. */ }
-            if (!Focus.read(c,"focus-command").has("path")) Focus.notify(c);
+            try { Focus.refresh(c,getInputData().getBoolean("observer",false)); } catch (IOException | JSONException unavailable) { /* Keep cached session. */ }
+            Focus.notify(c);
             String create = getInputData().getString("create");
             if (create != null) {
                 try {
@@ -66,9 +66,10 @@ public final class TodayWorker extends Worker {
                 JSONArray rows = TodayData.unfinished(TodayData.request(c, "?date=" + date, null), date);
                 if (TodayWidget.ids(c).length > 0) {
                     try { WidgetTags.refresh(c,rows); } catch (IOException | JSONException unavailable) {
+                        JSONObject cached = Focus.read(c,"cached-labels");
                         for (int i=0; i<rows.length(); i++) {
                             JSONObject row = rows.getJSONObject(i);
-                            row.put("tag",Focus.read(c,"cached-labels").optString(row.getString("id")));
+                            row.put("tag",cached.optString(row.getString("id")));
                         }
                     }
                     JSONObject labels = new JSONObject();

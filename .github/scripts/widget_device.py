@@ -50,9 +50,11 @@ def main(apk, debug_apk, tests):
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)
+    with urlopen(phone.HOST + "/__fixture") as fixture:
+        todo_id = json.load(fixture)["todos"][0]["id"]
     focus_id = str(uuid4())
     with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
-                         data=json.dumps({"id":focus_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),
+                         data=json.dumps({"id":focus_id, "todo_id":todo_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),
                          headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
         pass
     phone.launch("widget", extra=phone.HOST)
@@ -70,7 +72,25 @@ def main(apk, debug_apk, tests):
     phone.sh("cmd statusbar expand-notifications")
     wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
     snap("focus-notification")
-    # Capture both persistent notifications.
+    title = wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
+    nodes = phone.ui_nodes()
+    if not any(n.get("text") == "暂停" for n in nodes):
+        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
+        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
+    click(wait_node(lambda n: n.get("text") == "暂停"))
+    wait_node(lambda n: "跨设备合成专注 · 已暂停" in n.get("text", ""))
+    snap("focus-paused")
+    title = wait_node(lambda n: "跨设备合成专注" in n.get("text", ""))
+    nodes = phone.ui_nodes()
+    if not any(n.get("text") == "结束" for n in nodes):
+        buttons = [n for n in nodes if "expand_button" in n.get("resource-id", "")]
+        click(min(buttons, key=lambda n: abs(phone.bounds(n)[1] - phone.bounds(title)[1])))
+    click(wait_node(lambda n: n.get("text") == "结束"))
+    def finished():
+        with urlopen(phone.HOST + "/api/v1/focus/current") as response:
+            return json.load(response)["data"]["session"] is None
+    phone.wait_value(finished, True, "remote focus ended")
+
     wait_node(lambda n: "今日待办 · 3" in n.get("text", ""))
     if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in phone.ui_nodes()):
         buttons = [n for n in phone.ui_nodes() if "expand_button" in n.get("resource-id", "")]
@@ -96,12 +116,29 @@ def main(apk, debug_apk, tests):
     assert phone.tap_web("#todo-form button[type=submit]")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 3")
+    # Select a configured tag, add from the widget, and verify the server-side association.
+    nodes = phone.ui_nodes()
+    if not any(n.get("text") == "工作" for n in nodes):
+        click(wait_node(lambda n: n.get("text") == "更多"))
+    click(wait_node(lambda n: n.get("text") == "工作"))
+    wait_node(lambda n: n.get("text") == "今日待办 · 0")
+    click(wait_node(lambda n: n.get("text") == "＋待办"))
+    field = wait_node(lambda n: n.get("class") == "android.widget.EditText")
+    click(field)
+    phone.sh("input text widget-tag-test")
+    click(wait_node(lambda n: n.get("text") == "添加"))
+    wait_node(lambda n: n.get("text") == "widget-tag-test")
+    snap("widget-tagged-todo")
+    with urlopen(phone.HOST + "/api/v1/todos") as response:
+        added = next(i for i in json.load(response)["data"]["items"] if i["text"] == "widget-tag-test")
+    with urlopen(phone.HOST + "/api/v1/todo-tags?ids=" + added["id"]) as response:
+        assert json.load(response)["data"]["tags"][added["id"]] == "工作"
     # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
     phone.set_network(False)
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 3"))
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
-    assert any(n.get("text") == "今日待办 · 3" for n in phone.ui_nodes())
+    assert any(n.get("text") == "今日待办 · 1" for n in phone.ui_nodes())
     snap("desktop-offline")
 
 
