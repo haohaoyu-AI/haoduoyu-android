@@ -444,7 +444,7 @@ public final class PwaShellActivity extends Activity {
 
     private final Runnable refreshSurfaces = new Runnable() {
         @Override public void run() {
-            TodayWorker.refresh(PwaShellActivity.this);
+            xyz.haoduoyu.personal.live.FocusWorker.discover(PwaShellActivity.this);
             handler.postDelayed(this, 60000);
         }
     };

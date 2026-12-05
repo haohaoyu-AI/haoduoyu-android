@@ -19,8 +19,13 @@ public final class TodaySurfaces {
     public static boolean enabled(Context c) { return TodayData.prefs(c).getBoolean("enabled", true); }
 
     static boolean visible(Context c) {
-        return c.getSystemService(NotificationManager.class).areNotificationsEnabled()
+        return (enabled(c) && c.getSystemService(NotificationManager.class).areNotificationsEnabled())
                 || TodayWidget.ids(c).length > 0;
+    }
+
+    static void message(Context c, String text) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(c,text,android.widget.Toast.LENGTH_LONG).show());
     }
 
     public static void foreground(Activity activity) {
@@ -35,6 +40,7 @@ public final class TodaySurfaces {
 
     public static void enable(Activity activity, boolean value) {
         TodayData.prefs(activity).edit().putBoolean("enabled", value).apply();
+        Focus.notify(activity);
         if (!value) activity.getSystemService(NotificationManager.class).cancel(NOTICE);
         foreground(activity);
     }

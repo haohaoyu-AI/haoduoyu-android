@@ -19,33 +19,47 @@ final class Focus {
         catch (JSONException invalid) { return new JSONObject(); }
     }
 
-    static void refresh(Context c, boolean observer) throws IOException, JSONException {
+    static void refresh(Context c) throws IOException, JSONException {
         JSONObject current = TodayData.api(c, "/focus/current", "GET", null);
-        current.put("received", System.currentTimeMillis());
-        TodayData.prefs(c).edit().putString("focus", current.toString()).apply();
-        JSONObject session = current.optJSONObject("session");
-        if (session != null && !session.isNull("remaining_seconds") && "running".equals(session.optString("status"))
-                && session.getLong("remaining_seconds") == 0) {
+        JSONObject s = current.optJSONObject("session");
+        if (s != null && "running".equals(s.optString("status")) && !s.isNull("remaining_seconds")
+                && s.getLong("remaining_seconds") == 0 && !read(c,"focus-command").has("path")) {
             try {
-                TodayData.api(c,"/focus/sessions/" + Uri.encode(session.getString("id")) + "/finish","POST",
-                        new JSONObject().put("version",session.getLong("version")).put("device","安卓"));
-            } catch (TodayData.ApiError conflict) {
-                if (conflict.status != 409) throw conflict;
-            }
+                TodayData.api(c,"/focus/sessions/" + Uri.encode(s.getString("id")) + "/finish","POST",
+                        new JSONObject().put("version",s.getLong("version")).put("device","安卓"));
+            } catch (TodayData.ApiError conflict) { if (conflict.status != 409) throw conflict; }
             current = TodayData.api(c, "/focus/current", "GET", null);
-            current.put("received",System.currentTimeMillis());
-            TodayData.prefs(c).edit().putString("focus",current.toString()).apply();
         }
-        session = current.optJSONObject("session");
-        if (session != null) {
-            long delay = session.isNull("remaining_seconds") || !"running".equals(session.optString("status"))
-                    ? 60 : Math.max(1, Math.min(60,session.optLong("remaining_seconds")));
-            WorkManager.getInstance(c).enqueueUniqueWork("focus-observer",
-                    observer ? ExistingWorkPolicy.APPEND_OR_REPLACE : ExistingWorkPolicy.KEEP,
-                    new OneTimeWorkRequest.Builder(TodayWorker.class)
-                    .setInputData(new Data.Builder().putBoolean("observer",true).build())
-                    .setInitialDelay(delay,java.util.concurrent.TimeUnit.SECONDS).build());
+        synchronized (Focus.class) {
+            // Keep the snapshot used by an unacknowledged notification action.
+            if (!read(c,"focus-command").has("path")) {
+                JSONObject old = read(c,"focus"), previous = old.optJSONObject("session");
+                JSONObject fresh = current.optJSONObject("session");
+                if (old.has("ackedFrom") && previous != null && fresh != null &&
+                        previous.optString("id").equals(fresh.optString("id")) && previous.optLong("version")==fresh.optLong("version"))
+                    current.put("ackedFrom",old.getLong("ackedFrom"));
+                stamp(c,current);
+                TodayData.prefs(c).edit().putString("focus",current.toString()).apply();
+            }
         }
+    }
+
+    private static void stamp(Context c, JSONObject timer) throws JSONException {
+        timer.put("received",System.currentTimeMillis()).put("elapsed",android.os.SystemClock.elapsedRealtime())
+                .put("boot",android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1));
+    }
+
+    static long seconds(Context c, JSONObject s, JSONObject anchor) {
+        long limit = s.isNull("planned_seconds") ? 86400 : s.optLong("planned_seconds");
+        long total = s.optLong("focused_seconds");
+        if ("running".equals(s.optString("status"))) {
+            long delta = System.currentTimeMillis() - anchor.optLong("received",anchor.optLong("started",System.currentTimeMillis()));
+            if (anchor.has("elapsed") && anchor.optInt("boot") ==
+                    android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1))
+                delta = android.os.SystemClock.elapsedRealtime() - anchor.optLong("elapsed");
+            total += Math.max(0,delta) / 1000;
+        }
+        return Math.min(limit,total);
     }
 
     static String duration(long seconds) {
@@ -58,15 +72,20 @@ final class Focus {
                 ? duration(day.optLong("total_seconds")) : "—";
     }
 
-    static void offline(Context c) throws JSONException {
+    static synchronized void offline(Context c) throws JSONException {
         if (!c.getSystemService(NotificationManager.class).areNotificationsEnabled()) {
             android.widget.Toast.makeText(c,"请先允许专注通知，再开始离线专注",android.widget.Toast.LENGTH_LONG).show();
             return;
         }
         if (read(c, "local-focus").has("id")) { notify(c); return; }
+        if (read(c,"focus").optJSONObject("session") != null) {
+            TodaySurfaces.message(c,"已有跨设备专注，请在通知栏继续或结束");
+            return;
+        }
         long now = System.currentTimeMillis();
         JSONObject local = new JSONObject().put("id", UUID.randomUUID().toString()).put("status", "running")
                 .put("started", now).put("version", 1);
+        stamp(c,local);
         TodayData.prefs(c).edit().putString("local-focus", local.toString()).commit();
         notify(c);
     }
@@ -80,89 +99,137 @@ final class Focus {
         return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    static void notify(Context c) {
+    static synchronized void notify(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        JSONObject current = read(c, "focus"), local = read(c, "local-focus");
+        JSONObject current = read(c,"focus"), local = read(c,"local-focus");
         JSONObject s = local.has("id") ? local : current.optJSONObject("session");
-        if (s == null || !nm.areNotificationsEnabled()) { nm.cancel(NOTICE); return; }
-        JSONObject pending = read(c,"focus-command");
-        boolean waiting = !local.has("id") && pending.has("path");
-        if (waiting && pending.optString("path").endsWith("/finish")) { nm.cancel(NOTICE); return; }
-        boolean running = !waiting && "running".equals(s.optString("status"));
-        long now = System.currentTimeMillis();
-        long start = local.has("id") ? local.optLong("started") : current.optLong("received", now);
-        long limit = s.isNull("planned_seconds") ? 86400 : s.optLong("planned_seconds");
-        long seconds = Math.min(limit, s.optLong("focused_seconds") + (running ? Math.max(0, now-start)/1000 : 0));
-        String title = s.isNull("todo_text") ? "专注" : s.optString("todo_text");
-        nm.createNotificationChannel(new NotificationChannel("focus", "专注计时", NotificationManager.IMPORTANCE_LOW));
-        Notification.Builder b = new Notification.Builder(c, "focus").setSmallIcon(R.drawable.ic_todo)
-                .setContentTitle(title + (running ? " · 已专注 " : " · 已暂停 ") + duration(seconds))
-                .setWhen(now - seconds * 1000).setUsesChronometer(running && seconds < limit)
-                .setShowWhen(running && seconds < limit).setOnlyAlertOnce(true).setOngoing(true)
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(TodaySurfaces.open(c));
-        if (waiting) {
-            b.setContentText("等待联网同步");
-            nm.notify(NOTICE,b.build());
+        if (s == null || !nm.areNotificationsEnabled() || (!local.has("id") && !TodaySurfaces.enabled(c))) {
+            nm.cancel(NOTICE);
             return;
         }
-        if (running) b.addAction(0, "暂停", action(c,s,"pause"));
-        else b.addAction(0, "继续", action(c,s,"resume"));
+        JSONObject cmd = read(c,"focus-command");
+        boolean waiting = !local.has("id") && cmd.has("path");
+        if (waiting && (cmd.optString("path").endsWith("/finish") || cmd.has("finish"))) { nm.cancel(NOTICE); return; }
+        boolean running = "running".equals(s.optString("status")) && !waiting;
+        boolean timed = !s.isNull("planned_seconds");
+        long limit = timed ? s.optLong("planned_seconds") : 86400;
+        long elapsed = waiting ? cmd.optLong("seconds",s.optLong("focused_seconds")) :
+                seconds(c,s,local.has("id") ? local : current);
+        long remaining = Math.max(0,limit-elapsed);
+        String title = s.isNull("todo_text") ? "" : s.optString("todo_text").trim();
+        if (title.isEmpty() && !s.isNull("label")) title = s.optString("label").trim();
+        if (title.isEmpty()) title = "专注";
+        nm.createNotificationChannel(new NotificationChannel("focus","专注计时",NotificationManager.IMPORTANCE_LOW));
+        boolean ticking = running && remaining > 0;
+        String state = running ? (timed ? "剩余时间" : "已专注") : "已暂停";
+        if (waiting && cmd.optString("path").endsWith("/resume")) state = "待继续";
+        Notification.Builder b = new Notification.Builder(c,"focus").setSmallIcon(R.drawable.ic_todo)
+                .setContentTitle(title + " · " + state).setOnlyAlertOnce(true).setOngoing(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(TodaySurfaces.open(c))
+                .setShowWhen(ticking).setUsesChronometer(ticking).setChronometerCountDown(timed);
+        if (ticking) {
+            b.setWhen(System.currentTimeMillis() + (timed ? remaining : -elapsed) * 1000);
+            // Android removes the running clock at its budget even in Doze or without network.
+            if (!local.has("id")) b.setTimeoutAfter(remaining * 1000);
+        } else b.setContentText((timed ? "剩余 " + duration(remaining) : "已专注 " + duration(elapsed))
+                + (waiting ? " · 等待联网同步" : ""));
+        if (!waiting) b.addAction(0,running ? "暂停" : "继续",action(c,s,running ? "pause" : "resume"));
         b.addAction(0,"结束",action(c,s,"finish"));
         nm.notify(NOTICE,b.build());
     }
 
     static void command(Context c, Intent i) throws JSONException {
+        if (recordCommand(c,i)) FocusWorker.sync(c);
+    }
+
+    static synchronized boolean recordCommand(Context c, Intent i) throws JSONException {
         String op = i.getStringExtra("operation"), id = i.getStringExtra("id");
-        JSONObject local = read(c, "local-focus");
-        long version = i.getLongExtra("version", -1), now = System.currentTimeMillis();
+        if (!("finish".equals(op) || "pause".equals(op) || "resume".equals(op))) return false;
+        JSONObject local = read(c,"local-focus");
+        long version = i.getLongExtra("version",-1), now = System.currentTimeMillis();
         if (local.optString("id").equals(id)) {
-            if (local.optLong("version") != version) return;
+            if (local.optLong("version") != version && !("finish".equals(op) && local.optLong("version")==version+1)) return false;
             SharedPreferences.Editor edit = TodayData.prefs(c).edit();
             if ("running".equals(local.optString("status"))) {
-                long start = local.getLong("started");
-                long seconds = Math.min(86400 - local.optLong("focused_seconds"), Math.max(0, now - start)/1000);
-                if (seconds > 0) {
+                long total = seconds(c,local,local);
+                long segment = total - local.optLong("focused_seconds");
+                if (segment > 0) {
                     String recordId = UUID.randomUUID().toString();
-                    JSONObject record = new JSONObject().put("id",recordId).put("started_at",Instant.ofEpochMilli(start).toString())
-                            .put("ended_at",Instant.ofEpochMilli(start+seconds*1000).toString()).put("focused_seconds",seconds).put("device","安卓");
-                    edit.putString("record-" + recordId, record.toString());
+                    JSONObject record = new JSONObject().put("id",recordId)
+                            .put("started_at",Instant.ofEpochMilli(now-segment*1000).toString())
+                            .put("ended_at",Instant.ofEpochMilli(now).toString()).put("focused_seconds",segment).put("device","安卓");
+                    edit.putString("record-"+recordId,record.toString());
                 }
-                local.put("focused_seconds",local.optLong("focused_seconds") + seconds);
+                local.put("focused_seconds",total);
             }
-            local.put("status","resume".equals(op) ? "running" : "paused").put("started",now).put("version",version+1);
+            stamp(c,local);
+            local.put("status","resume".equals(op) ? "running" : "paused").put("started",now).put("version",local.optLong("version")+1);
             if ("finish".equals(op)) edit.remove("local-focus");
             else edit.putString("local-focus",local.toString());
             edit.commit();
-            notify(c);
         } else {
-            JSONObject s = read(c,"focus").optJSONObject("session");
-            if (s == null || !s.optString("id").equals(id) || s.optLong("version") != version) return;
-            JSONObject body = new JSONObject().put("version",version).put("device","安卓");
+            JSONObject current = read(c,"focus"), s = current.optJSONObject("session");
+            if (s == null || !s.optString("id").equals(id)) return false;
+            if (version != s.optLong("version") && !("finish".equals(op) && current.optLong("ackedFrom",-2)==version)) return false;
+            JSONObject pending = read(c,"focus-command");
+            if (pending.has("path") && (!"finish".equals(op) || pending.optString("path").endsWith("/finish") || pending.has("finish"))) return false;
+            JSONObject body = new JSONObject().put("version",s.getLong("version")).put("device","安卓");
             if ("finish".equals(op) && s.isNull("planned_seconds")) body.put("end_at",Instant.ofEpochMilli(now).toString());
-            JSONObject cmd = new JSONObject().put("path","/focus/sessions/"+Uri.encode(id)+"/"+op).put("body",body);
+            JSONObject cmd = new JSONObject().put("path","/focus/sessions/"+Uri.encode(id)+"/"+op).put("body",body)
+                    .put("seconds",seconds(c,s,current));
+            if (pending.has("path")) cmd = pending.put("finish",cmd);
             TodayData.prefs(c).edit().putString("focus-command",cmd.toString()).commit();
-            notify(c);
         }
-        enqueueSync(c);
+        notify(c);
+        return true;
     }
 
-    static void enqueueSync(Context c) {
-        WorkManager.getInstance(c).enqueue(new OneTimeWorkRequest.Builder(TodayWorker.class)
-                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build());
+    private static synchronized void acknowledge(Context c, JSONObject command, JSONObject result) throws JSONException {
+        SharedPreferences.Editor edit = TodayData.prefs(c).edit();
+        JSONObject pending = read(c,"focus-command"), next = pending.optJSONObject("finish");
+        JSONObject current = read(c,"focus");
+        if (result == null || "finished".equals(result.optString("status"))) {
+            current.put("session",JSONObject.NULL);
+            next = null;
+        } else {
+            current.put("session",result).put("ackedFrom",command.getJSONObject("body").getLong("version"));
+            if (next != null) next.getJSONObject("body").put("version",result.getLong("version"));
+        }
+        stamp(c,current);
+        edit.putString("focus",current.toString());
+        if (next == null) edit.remove("focus-command");
+        else edit.putString("focus-command",next.toString());
+        edit.commit();
+        notify(c);
     }
 
-    static void sync(Context c) throws IOException, JSONException {
+    static boolean sync(Context c) throws IOException, JSONException {
+        boolean retry = false;
+        JSONObject cmd;
+        while ((cmd = read(c,"focus-command")).has("path")) {
+            try {
+                JSONObject session = TodayData.api(c,cmd.getString("path"),"POST",cmd.getJSONObject("body"));
+                acknowledge(c,cmd,session);
+            } catch (TodayData.ApiError e) {
+                if (e.retryable()) { retry = true; break; }
+                acknowledge(c,cmd,null);
+                TodaySurfaces.message(c,"专注操作未生效，正在读取网站状态");
+            } catch (IOException e) { retry = true; break; }
+        }
         SharedPreferences prefs = TodayData.prefs(c);
-        JSONObject cmd = read(c,"focus-command");
-        if (cmd.has("path")) {
-            try { TodayData.api(c,cmd.getString("path"),"POST",cmd.getJSONObject("body")); }
-            catch (TodayData.ApiError e) { if (e.status != 409 && e.status != 404) throw e; }
-            prefs.edit().remove("focus-command").commit();
-        }
         for (String key : prefs.getAll().keySet()) if (key.startsWith("record-")) {
             try { TodayData.api(c,"/focus/records","POST",read(c,key)); }
-            catch (TodayData.ApiError e) { if (e.status != 409 || !"FOCUS_OVERLAP".equals(e.code)) throw e; }
+            catch (TodayData.ApiError e) {
+                if (e.retryable()) { retry = true; continue; }
+                boolean overlap = e.status == 409 && "FOCUS_OVERLAP".equals(e.code);
+                SharedPreferences.Editor edit = prefs.edit().remove(key);
+                if (!overlap) edit.putString("rejected-"+key,prefs.getString(key,"{}"));
+                edit.commit();
+                TodaySurfaces.message(c,overlap ? "该时段与网站专注重叠，已跳过" : "网站拒绝了一个专注时段，原记录已保存在本机");
+                continue;
+            } catch (IOException | JSONException e) { retry = true; continue; }
             prefs.edit().remove(key).commit();
         }
+        return retry;
     }
 }

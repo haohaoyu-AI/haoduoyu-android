@@ -54,6 +54,7 @@ final class TodayData {
     static final class ApiError extends IOException {
         final int status;
         final String code;
+        boolean retryable() { return status == 408 || status == 425 || status == 429 || status >= 500; }
         ApiError(int status, String code) {
             super("HTTP " + status + " " + code);
             this.status = status;

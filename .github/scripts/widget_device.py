@@ -95,6 +95,12 @@ def main(apk, debug_apk, tests):
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)
+    recovery = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.SurfaceRecoveryTest {runner}")
+    (OUT / "surface-recovery.txt").write_text(recovery)
+    assert "OK (1 test)" in recovery, recovery
+    calls = phone.fixture_calls()
+    created = [c for c in calls if c["method"] == "POST" and c.get("text") == "widget-recovery-test"]
+    assert len(created) == 1, created
     with urlopen(phone.HOST + "/__fixture") as fixture:
         todo_id = json.load(fixture)["todos"][0]["id"]
     focus_id = str(uuid4())
@@ -118,7 +124,7 @@ def main(apk, debug_apk, tests):
     row = wait_node(lambda n: n.get("text") == first)
     snap("desktop-before")
     phone.sh("cmd statusbar expand-notifications")
-    notification_action(runner, "跨设备合成专注 · 已专注", "暂停", "focus-notification")
+    notification_action(runner, "跨设备合成专注 · 剩余时间", "暂停", "focus-notification")
     notification_action(runner, "跨设备合成专注 · 已暂停", "结束", "focus-paused")
     def finished():
         with urlopen(phone.HOST + "/api/v1/focus/current") as response:
@@ -181,8 +187,8 @@ def main(apk, debug_apk, tests):
     notification_action(runner, "专注 · 已专注", "结束", "offline-focus")
     phone.sh("cmd statusbar collapse")
     phone.set_network(True)
-    phone.wait_value(lambda: any(c["path"] == "/api/v1/focus/records" and c["status"] == 200
-                                 for c in phone.fixture_calls()), True, "offline focus submitted")
+    phone.wait_value(lambda: sum(c["path"] == "/api/v1/focus/records" and c["status"] == 200
+                                 for c in phone.fixture_calls()) == 2, True, "offline focus submitted")
 
 
 if __name__ == "__main__":

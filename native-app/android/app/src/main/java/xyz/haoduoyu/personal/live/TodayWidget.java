@@ -38,6 +38,14 @@ public final class TodayWidget extends AppWidgetProvider {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK),PendingIntent.FLAG_IMMUTABLE);
     }
 
+    static void updateFocus(Context c) {
+        int[] ids = ids(c);
+        if (ids.length == 0) return;
+        RemoteViews view = new RemoteViews(c.getPackageName(),R.layout.live_today_widget);
+        view.setTextViewText(R.id.live_focus,"今日专注 " + Focus.today(c));
+        AppWidgetManager.getInstance(c).partiallyUpdateAppWidget(ids,view);
+    }
+
     static void draw(Context c) {
         int[] ids = ids(c);
         if (ids.length == 0) return;
@@ -75,7 +83,12 @@ public final class TodayWidget extends AppWidgetProvider {
                 chip.setOnClickPendingIntent(R.id.live_tag, more ? entry(c,"more") :
                         PendingIntent.getBroadcast(c,0,select,PendingIntent.FLAG_IMMUTABLE));
                 view.addView(R.id.live_tags,chip);
-                if (more) break;
+                if (more) {
+                    String selected = WidgetTags.selected(c);
+                    if (tags.indexOf(selected) >= index) view.setTextViewText(R.id.live_heading,
+                            TodaySurfaces.heading(c,WidgetTags.filtered(c).length()) + " · " + selected);
+                    break;
+                }
                 width -= needed;
             }
             manager.updateAppWidget(widget, view);
