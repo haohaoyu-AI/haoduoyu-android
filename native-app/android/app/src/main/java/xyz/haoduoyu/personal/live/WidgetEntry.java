@@ -23,9 +23,12 @@ public final class WidgetEntry extends Activity {
                     startActivity(new android.content.Intent(this,WidgetEntry.class).setAction("retry")
                             .putExtra("failed",keys[i])));
         } else if ("focus".equals(getIntent().getAction())) {
-            dialog.setTitle("今日专注 " + Focus.today(this))
-                    .setMessage("断网时可在本机计时，通过通知暂停或结束，联网后自动补交。")
-                    .setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));
+            dialog.setTitle("今日专注 " + Focus.today(this));
+            boolean active = Focus.read(this,"focus").optJSONObject("session") != null;
+            String message = active ? "已有跨设备专注，请在通知栏继续或结束。" : "断网时可在本机计时，通过通知暂停或结束，联网后自动补交。";
+            String feedback = TodayData.prefs(this).getString("focus-feedback","");
+            dialog.setMessage(feedback.isEmpty() ? message : message + "\n" + feedback);
+            if (!active) dialog.setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));
         } else {
             List<String> failures = new ArrayList<>();
             for (String key : TodayData.prefs(this).getAll().keySet())

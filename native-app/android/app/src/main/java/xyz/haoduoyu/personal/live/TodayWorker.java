@@ -25,7 +25,7 @@ public final class TodayWorker extends Worker {
         WorkManager work = WorkManager.getInstance(c);
         // Restore durable work if the process died between saving it and scheduling WorkManager.
         if (TodayData.prefs(c).getAll().keySet().stream().anyMatch(k -> k.startsWith("record-") || k.equals("focus-command")))
-            FocusWorker.sync(c);
+            FocusWorker.recoverSync(c);
         if (!TodaySurfaces.visible(c)) {
             FocusWorker.stopObserver(c);
             work.cancelUniqueWork("today-periodic");

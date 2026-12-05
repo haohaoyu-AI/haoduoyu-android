@@ -32,8 +32,13 @@ public final class FocusWorker extends Worker {
     }
 
     static void sync(Context c) {
-        // Append also covers a new command arriving just as the running worker completes.
-        WorkManager.getInstance(c).enqueueUniqueWork(SYNC,ExistingWorkPolicy.APPEND_OR_REPLACE,request(SYNC,0));
+        // A newly persisted action needs a successor even during the previous worker's last
+        // instruction. Replacing coalesces rapid taps; NETWORK orders any in-flight response.
+        WorkManager.getInstance(c).enqueueUniqueWork(SYNC,ExistingWorkPolicy.REPLACE,request(SYNC,0));
+    }
+
+    static void recoverSync(Context c) {
+        WorkManager.getInstance(c).enqueueUniqueWork(SYNC,ExistingWorkPolicy.KEEP,request(SYNC,0));
     }
 
     static void stopObserver(Context c) {
@@ -58,7 +63,7 @@ public final class FocusWorker extends Worker {
             try {
                 Focus.refresh(c);
                 JSONObject s = Focus.read(c,"focus").optJSONObject("session");
-                if (s == null || !TodaySurfaces.visible(c)) stopObserver(c);
+                if (s == null || Focus.read(c,"focus-command").has("path") || !TodaySurfaces.visible(c)) stopObserver(c);
                 else {
                     long delay = "paused".equals(s.optString("status")) ? 900 : 60;
                     if ("running".equals(s.optString("status")) && !s.isNull("remaining_seconds"))

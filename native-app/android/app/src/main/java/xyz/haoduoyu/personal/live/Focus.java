@@ -22,14 +22,6 @@ final class Focus {
     static void refresh(Context c) throws IOException, JSONException {
         JSONObject current = TodayData.api(c, "/focus/current", "GET", null);
         JSONObject s = current.optJSONObject("session");
-        if (s != null && "running".equals(s.optString("status")) && !s.isNull("remaining_seconds")
-                && s.getLong("remaining_seconds") == 0 && !read(c,"focus-command").has("path")) {
-            try {
-                TodayData.api(c,"/focus/sessions/" + Uri.encode(s.getString("id")) + "/finish","POST",
-                        new JSONObject().put("version",s.getLong("version")).put("device","安卓"));
-            } catch (TodayData.ApiError conflict) { if (conflict.status != 409) throw conflict; }
-            current = TodayData.api(c, "/focus/current", "GET", null);
-        }
         synchronized (Focus.class) {
             // Keep the snapshot used by an unacknowledged notification action.
             if (!read(c,"focus-command").has("path")) {
@@ -40,6 +32,13 @@ final class Focus {
                     current.put("ackedFrom",old.getLong("ackedFrom"));
                 stamp(c,current);
                 TodayData.prefs(c).edit().putString("focus",current.toString()).apply();
+                if (s != null && "running".equals(s.optString("status")) && !s.isNull("remaining_seconds")
+                        && s.getLong("remaining_seconds") == 0) {
+                    // The observer only reads. Submit the deadline through the same durable,
+                    // version-checked command path as a tap on Finish.
+                    command(c,new Intent().putExtra("operation","finish").putExtra("id",s.getString("id"))
+                            .putExtra("version",s.getLong("version")));
+                }
             }
         }
     }
@@ -224,8 +223,9 @@ final class Focus {
                 boolean overlap = e.status == 409 && "FOCUS_OVERLAP".equals(e.code);
                 SharedPreferences.Editor edit = prefs.edit().remove(key);
                 if (!overlap) edit.putString("rejected-"+key,prefs.getString(key,"{}"));
-                edit.commit();
-                TodaySurfaces.message(c,overlap ? "该时段与网站专注重叠，已跳过" : "网站拒绝了一个专注时段，原记录已保存在本机");
+                String message = overlap ? "该时段与网站专注重叠，已跳过" : "网站拒绝了一个专注时段，原记录已保存在本机";
+                edit.putString("focus-feedback",message).commit();
+                TodaySurfaces.message(c,message);
                 continue;
             } catch (IOException | JSONException e) { retry = true; continue; }
             prefs.edit().remove(key).commit();
