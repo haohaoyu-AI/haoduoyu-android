@@ -47,6 +47,14 @@ public class SurfaceRecoveryTest {
         assertEquals(60,TodayData.api(c,"/focus/sessions/"+good,"GET",null).getInt("focused_seconds"));
         assertNull(Focus.read(c,"focus").optJSONObject("session"));
 
+        String rejected = UUID.randomUUID().toString();
+        Data badInput = new Data.Builder().putString("create",rejected).putString("date","invalid-date")
+                .putString("text","保留这段原文").putString("tag","全部").build();
+        assertEquals(Result.failure(),WidgetTodoWorker.submit(c,badInput));
+        JSONObject draft = Focus.read(c,WidgetTodoWorker.FAILED+rejected);
+        assertFalse(draft.getBoolean("created"));
+        assertEquals("保留这段原文",draft.getString("text"));
+
         String todo = UUID.randomUUID().toString();
         Data.Builder input = new Data.Builder().putString("create",todo).putString("date",TodayData.day(Instant.now()))
                 .putString("text","widget-recovery-test").putString("tag","不存在的标签");
@@ -62,5 +70,7 @@ public class SurfaceRecoveryTest {
         assertTrue(Focus.seconds(c,timer,timer)>=12);
         timer.put("planned_seconds",10);
         assertEquals(10,Focus.seconds(c,timer,timer));
+        prefs.edit().putBoolean("enabled",false).commit();
+        assertFalse(TodaySurfaces.visible(c));
     }
 }

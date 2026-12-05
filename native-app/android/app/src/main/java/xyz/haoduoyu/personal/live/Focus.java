@@ -73,7 +73,7 @@ final class Focus {
 
     static synchronized void offline(Context c) throws JSONException {
         if (!c.getSystemService(NotificationManager.class).areNotificationsEnabled()) {
-            android.widget.Toast.makeText(c,"请先允许专注通知，再开始离线专注",android.widget.Toast.LENGTH_LONG).show();
+            TodaySurfaces.message(c,"请先允许专注通知，再开始离线专注");
             return;
         }
         if (read(c, "local-focus").has("id")) { notify(c); return; }
@@ -154,9 +154,10 @@ final class Focus {
                 long segment = total - local.optLong("focused_seconds");
                 if (segment > 0) {
                     String recordId = UUID.randomUUID().toString();
+                    long start = local.getLong("started");
                     JSONObject record = new JSONObject().put("id",recordId)
-                            .put("started_at",Instant.ofEpochMilli(now-segment*1000).toString())
-                            .put("ended_at",Instant.ofEpochMilli(now).toString()).put("focused_seconds",segment).put("device","安卓");
+                            .put("started_at",Instant.ofEpochMilli(start).toString())
+                            .put("ended_at",Instant.ofEpochMilli(start+segment*1000).toString()).put("focused_seconds",segment).put("device","安卓");
                     edit.putString("record-"+recordId,record.toString());
                 }
                 local.put("focused_seconds",total);
