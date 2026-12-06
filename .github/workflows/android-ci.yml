@@ -354,9 +354,13 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
-      - name: Build the installed 5.2.2-preview upgrade baseline
+      - name: Build the installed upgrade baseline
+        env:
+          # PR checks cover 5.2.2. For the published asset, upgrade the final 5.2.3 preview.
+          INSTALLED_SHA: ${{ github.event_name == 'workflow_dispatch' && '1c23b19382efd75adba717cfeb87a5f95f490b7a' || 'b1d54c6' }}
         run: |
-          git worktree add "$RUNNER_TEMP/installed" b1d54c6
+          git worktree add "$RUNNER_TEMP/installed" "$INSTALLED_SHA"
+          git -C "$RUNNER_TEMP/installed" rev-parse HEAD > validation/cold-start/upgrade-base-source.txt
           cd "$RUNNER_TEMP/installed/native-app/android"
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleCloudPreview
@@ -370,7 +374,7 @@ jobs:
           cd "$RUNNER_TEMP/installed"
           bash .github/scripts/sign_cloud_preview.sh
           cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
-          echo "5.2.2-preview b1d54c6" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-source.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/upgrade-base.apk" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-badging.txt
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"
