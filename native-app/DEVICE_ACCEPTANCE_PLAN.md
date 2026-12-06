@@ -1,5 +1,9 @@
 # Android 候选版真机验收准备
 
+当前正式版为 **5.2.3**（versionCode **50204**）。从 [v5.2.3 Release](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.2.3) 下载固定签名的 `haoduoyu-android-5.2.3.apk`，可直接覆盖安装 5.2.2-preview 和 5.2.3-preview，保留本机草稿。 正式包由 v 标签触发 Android Release 流水线发布。
+
+以下为旧候选包的设备验收记录。
+
 ## 2026-11-14 接续记录
 
 r26 对接协调方核实的生产源码 `b05613792693d88a1b081e511eaf95cca08d5459`、Worker 版本 `a9c883c8-8f35-4dd1-afeb-f129422d33e4`。本轮只在家机重建源码并使用合成资料，生产接口请求为零。Worker 的 38 项快照和续传测试通过，r26 与同一 Worker 的双向同步和断线恢复联调通过。

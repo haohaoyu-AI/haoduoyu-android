@@ -15,7 +15,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | `native-app/android/` | Gradle 根工程。JDK 17、Gradle 8.9、Android SDK 35。应用支持 Android 8.0（API 26）及以上。 |
-| `native-app/android/app/build.gradle` | 应用 ID、各构建类型、依赖及版本。体验版的版本取 `cloudPreview` 输出。 |
+| `native-app/android/app/build.gradle` | 应用 ID、各构建类型、依赖及版本。所有构建类型共用 `defaultConfig` 的版本名和编号。 |
 | `native-app/android/app/src/main/java/xyz/haoduoyu/personal/` | 原生 Java、Android Views、Material 3 和 RecyclerView。今日待办从 NativeWorkbenchActivity 进入，日报与复盘在 `modules/`，SQLite、副本和同步队列在 `offline/`。 |
 | `native-app/android/app/src/main/res/` | 深浅色、尺寸、图标、小部件布局；桌面入口在同级的 AndroidManifest.xml 注册。 |
 | `native-app/android/app/src/test/`、`native-app/verification/` | JUnit、Robolectric 原生视图回归与截图，以及合成契约样例、历史验证记录。 |

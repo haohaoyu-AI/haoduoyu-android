@@ -9,8 +9,8 @@ android {
         applicationId 'xyz.haoduoyu.personal'
         minSdk 26
         targetSdk 35
-        versionCode 25
-        versionName '4.0.0-native-preview.18'
+        versionCode 50204
+        versionName '5.2.3'
         def buildInstant = System.getenv('HAODUOYU_BUILD_TIME') ?: java.time.Instant.now().toString()
         buildConfigField 'String', 'BUILD_TIME', groovy.json.JsonOutput.toJson(java.time.Instant.parse(buildInstant).toString())
         def releaseTime = System.getenv('HAODUOYU_RELEASE_TIME')
@@ -20,7 +20,6 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix '.nativepreview'
-            versionNameSuffix '-debug'
             resValue 'string', 'app_name', '好多鱼原生·候选'
         }
         release {
@@ -47,14 +46,6 @@ android {
             maxHeapSize = '1536m'
             systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
             systemProperty 'review.contract', rootProject.file('../verification/modules-read-contracts.synthetic.json').absolutePath
-        }
-    }
-}
-androidComponents {
-    onVariants(selector().withBuildType("cloudPreview")) { variant ->
-        variant.outputs.each { output ->
-            output.versionName.set("5.2.3")
-            output.versionCode.set(50204)
         }
     }
 }
