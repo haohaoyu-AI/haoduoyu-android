@@ -12,7 +12,8 @@ public final class TodayWorker extends Worker {
 
     public static void refresh(Context c) {
         if (TodaySurfaces.visible(c))
-            WorkManager.getInstance(c).enqueue(new OneTimeWorkRequest.Builder(TodayWorker.class).build());
+            WorkManager.getInstance(c).enqueueUniqueWork("today-refresh",ExistingWorkPolicy.KEEP,
+                    new OneTimeWorkRequest.Builder(TodayWorker.class).build());
     }
 
     static void complete(Context c, String id, String date, long version) {
@@ -22,13 +23,17 @@ public final class TodayWorker extends Worker {
 
     public static void schedule(Context c) {
         WorkManager work = WorkManager.getInstance(c);
+        // Restore durable work if the process died between saving it and scheduling WorkManager.
+        if (TodayData.prefs(c).getAll().keySet().stream().anyMatch(k -> k.startsWith("record-") || k.equals("focus-command")))
+            FocusWorker.recoverSync(c);
         if (!TodaySurfaces.visible(c)) {
+            FocusWorker.stopObserver(c);
             work.cancelUniqueWork("today-periodic");
             return;
         }
-        work.enqueueUniquePeriodicWork("today-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                new PeriodicWorkRequest.Builder(TodayWorker.class, 30, TimeUnit.MINUTES)
-                        .setInitialDelay(30, TimeUnit.MINUTES).build());
+        work.enqueueUniquePeriodicWork("today-periodic", ExistingPeriodicWorkPolicy.UPDATE,
+                new PeriodicWorkRequest.Builder(TodayWorker.class, 15, TimeUnit.MINUTES)
+                        .setConstraints(FocusWorker.ONLINE).setInitialDelay(15, TimeUnit.MINUTES).build());
         refresh(c);
     }
 
@@ -36,6 +41,21 @@ public final class TodayWorker extends Worker {
         synchronized (TodayWorker.class) {
             Context c = getApplicationContext();
             String date = TodayData.day(Instant.now());
+            if (getInputData().getBoolean("observer",false)) {
+                FocusWorker.refresh(c);
+                return Result.success();
+            }
+            String create = getInputData().getString("create");
+            if (create != null) return WidgetTodoWorker.submit(c,getInputData());
+            if (getInputData().getString("id") == null) {
+                if (!TodaySurfaces.visible(c)) {
+                    // Android settings may revoke notifications without opening the app.
+                    WorkManager.getInstance(c).cancelUniqueWork("today-periodic");
+                    FocusWorker.stopObserver(c);
+                    return Result.success();
+                }
+                FocusWorker.refresh(c);
+            }
             String id = getInputData().getString("id");
             if (id != null && date.equals(getInputData().getString("date"))) {
                 try {
@@ -46,16 +66,36 @@ public final class TodayWorker extends Worker {
                             android.widget.Toast.makeText(c, "未能勾选，请查看最新待办后重试", android.widget.Toast.LENGTH_SHORT).show());
                 }
             }
-            try {
-                JSONArray rows = TodayData.unfinished(TodayData.request(c, "?date=" + date, null), date);
-                TodayData.prefs(c).edit().putString("rows", rows.toString()).putString("date", date)
-                        .putLong("updated", System.currentTimeMillis()).putBoolean("stale", false).apply();
-            } catch (IOException | JSONException offline) {
-                TodayData.prefs(c).edit().putBoolean("stale", true).apply();
-            }
-            TodayWidget.draw(c);
-            TodaySurfaces.notifyToday(c);
+            refreshRows(c);
             return Result.success();
         }
+    }
+
+    static synchronized void refreshRows(Context c) {
+        String date = TodayData.day(Instant.now());
+        try {
+            JSONArray rows = TodayData.unfinished(TodayData.request(c, "?date=" + date, null), date);
+            if (TodayWidget.ids(c).length > 0) {
+                try { WidgetTags.refresh(c,rows); } catch (IOException | JSONException unavailable) {
+                    JSONObject cached = Focus.read(c,"cached-labels");
+                    for (int i=0; i<rows.length(); i++) {
+                        JSONObject row = rows.getJSONObject(i);
+                        row.put("tag",cached.optString(row.getString("id")));
+                    }
+                }
+                JSONObject labels = new JSONObject();
+                for (int i=0; i<rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    labels.put(row.getString("id"),row.optString("tag"));
+                }
+                TodayData.prefs(c).edit().putString("cached-labels",labels.toString()).apply();
+            }
+            TodayData.prefs(c).edit().putString("rows", rows.toString()).putString("date", date)
+                    .putLong("updated", System.currentTimeMillis()).putBoolean("stale", false).apply();
+        } catch (IOException | JSONException offline) {
+            TodayData.prefs(c).edit().putBoolean("stale", true).apply();
+        }
+        TodayWidget.draw(c);
+        TodaySurfaces.notifyToday(c);
     }
 }

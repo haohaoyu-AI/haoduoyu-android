@@ -71,6 +71,7 @@
         <activity android:name=".modules.AuditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
         <activity android:name=".modules.TodoMonthActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
         <activity android:name=".modules.TodoFeaturesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
+        <activity android:name=".live.WidgetEntry" android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Light.Dialog.Alert" android:exported="false"/>
         <receiver android:name=".live.TodayWidget" android:exported="false" android:label="今日待办">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/live_today_widget"/>

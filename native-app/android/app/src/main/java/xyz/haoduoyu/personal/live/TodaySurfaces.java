@@ -23,6 +23,11 @@ public final class TodaySurfaces {
                 || TodayWidget.ids(c).length > 0;
     }
 
+    static void message(Context c, String text) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(c,text,android.widget.Toast.LENGTH_LONG).show());
+    }
+
     public static void foreground(Activity activity) {
         TodayWorker.schedule(activity);
         if (enabled(activity) && Build.VERSION.SDK_INT >= 33 &&
@@ -35,8 +40,14 @@ public final class TodaySurfaces {
 
     public static void enable(Activity activity, boolean value) {
         TodayData.prefs(activity).edit().putBoolean("enabled", value).apply();
+        Focus.notify(activity);
         if (!value) activity.getSystemService(NotificationManager.class).cancel(NOTICE);
         foreground(activity);
+    }
+
+    public static void offlineFocus(Activity activity) {
+        try { Focus.offline(activity); }
+        catch (org.json.JSONException invalid) { throw new IllegalStateException(invalid); }
     }
 
     public static void pin(Activity activity) {

@@ -13,7 +13,7 @@ public final class TodayList extends RemoteViewsService {
             @Override public void onCreate() { onDataSetChanged(); }
             @Override public void onDataSetChanged() {
                 synchronized (TodayWorker.class) {
-                    rows = TodayData.rows(TodayList.this);
+                    rows = WidgetTags.filtered(TodayList.this);
                     date = TodayData.prefs(TodayList.this).getString("date", "");
                 }
             }

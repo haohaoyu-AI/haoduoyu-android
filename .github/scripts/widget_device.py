@@ -1,11 +1,14 @@
 """Tap the actual launcher RemoteViews and check the fixture and notification shade."""
+import base64
 import json
+import xml.etree.ElementTree as ET
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from uuid import uuid4
 
 import pwa_parity as phone
 
@@ -33,6 +36,49 @@ def click(node):
     phone.tap((l + r) // 2, (t + b) // 2)
 
 
+def shade_nodes(runner):
+    probe = "xyz.haoduoyu.personal.live.NotificationShadeProbe"
+    raw = phone.sh(f"am instrument -w -e class {probe} {runner}")
+    match = re.search(r"INSTRUMENTATION_STATUS: shade=(\S+)", raw)
+    if not match:
+        return []
+
+    def node(item):
+        children = item.pop("children")
+        element = ET.Element("node", item)
+        element.extend(node(child) for child in children)
+        return element
+
+    return list(node(json.loads(base64.b64decode(match[1]))).iter("node"))
+
+
+def notification_action(runner, title_prefix, action, screenshot=None):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        nodes = shade_nodes(runner)
+        # Android can collapse both the app's notification group and its individual child.
+        # Search inside the smallest row containing this title before considering its parent.
+        for row in reversed(nodes):
+            if not row.get("resource-id", "").endswith("/expandableNotificationRow"):
+                continue
+            children = list(row.iter("node"))
+            if not any(n.get("text", "").startswith(title_prefix) for n in children):
+                continue
+            control = next((n for n in children if n.get("text") == action), None)
+            if control is not None:
+                if screenshot:
+                    (OUT / (screenshot + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+                    ET.ElementTree(nodes[0]).write(OUT / (screenshot + ".xml"), encoding="utf-8")
+                click(control)
+                return
+            expand = next((n for n in children if n.get("resource-id") == "android:id/expand_button"
+                           and n.get("content-desc") == "展开"), None)
+            if expand is not None:
+                click(expand)
+                break
+    raise AssertionError(f"Notification action missing: {title_prefix}, {action}")
+
+
 def main(apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
@@ -45,12 +91,28 @@ def main(apk, debug_apk, tests):
     phone.adb("install", "-r", "-t", tests)
     runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
                        phone.sh("pm list instrumentation"))[1]
-    result = phone.sh(f"am instrument -w {runner}")
+    result = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.TodayWidgetDeviceTest {runner}")
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
     phone.set_network(True)
+    recovery = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.SurfaceRecoveryTest {runner}")
+    (OUT / "surface-recovery.txt").write_text(recovery)
+    assert "OK (1 test)" in recovery, recovery
+    calls = phone.fixture_calls()
+    created = [c for c in calls if c["method"] == "POST" and c.get("text") == "widget-recovery-test"]
+    assert len(created) == 1, created
+    with urlopen(phone.HOST + "/__fixture") as fixture:
+        todo_id = json.load(fixture)["todos"][0]["id"]
+    focus_id = str(uuid4())
+    with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
+                         data=json.dumps({"id":focus_id, "todo_id":todo_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),
+                         headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
+        pass
     phone.launch("widget", extra=phone.HOST)
     assert not phone.report["failures"]
+    phone.wait_value(lambda: phone.dom("document.querySelector('.mobile-build-info')?.textContent.includes('构建于')"),
+                     True, "build timestamp visible")
+    snap("app-version-time")
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
     phone.dom("document.querySelector('#android-today-settings button').click()")
@@ -62,6 +124,13 @@ def main(apk, debug_apk, tests):
     row = wait_node(lambda n: n.get("text") == first)
     snap("desktop-before")
     phone.sh("cmd statusbar expand-notifications")
+    notification_action(runner, "跨设备合成专注 · 剩余时间", "暂停", "focus-notification")
+    notification_action(runner, "跨设备合成专注 · 已暂停", "结束", "focus-paused")
+    def finished():
+        with urlopen(phone.HOST + "/api/v1/focus/current") as response:
+            return json.load(response)["data"]["session"] is None
+    phone.wait_value(finished, True, "remote focus ended")
+
     wait_node(lambda n: "今日待办 · 3" in n.get("text", ""))
     if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in phone.ui_nodes()):
         buttons = [n for n in phone.ui_nodes() if "expand_button" in n.get("resource-id", "")]
@@ -87,18 +156,45 @@ def main(apk, debug_apk, tests):
     assert phone.tap_web("#todo-form button[type=submit]")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 3")
+    # Select a configured tag, add from the widget, and verify the server-side association.
+    nodes = phone.ui_nodes()
+    if not any(n.get("text") == "工作" for n in nodes):
+        click(wait_node(lambda n: n.get("text") == "更多"))
+    click(wait_node(lambda n: n.get("text") == "工作"))
+    wait_node(lambda n: n.get("text") == "今日待办 · 0")
+    click(wait_node(lambda n: n.get("text") == "＋待办"))
+    field = wait_node(lambda n: n.get("class") == "android.widget.EditText")
+    click(field)
+    phone.sh("input text widget-tag-test")
+    wait_node(lambda n: n.get("class") == "android.widget.EditText" and n.get("text") == "widget-tag-test")
+    click(wait_node(lambda n: n.get("text") == "添加"))
+    wait_node(lambda n: n.get("text") == "widget-tag-test")
+    snap("widget-tagged-todo")
+    with urlopen(phone.HOST + "/api/v1/todos") as response:
+        added = next(i for i in json.load(response)["data"]["items"] if i["text"] == "widget-tag-test")
+    with urlopen(phone.HOST + "/api/v1/todo-tags?ids=" + added["id"]) as response:
+        assert json.load(response)["data"]["tags"][added["id"]] == "工作"
     # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
     phone.set_network(False)
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 3"))
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
-    assert any(n.get("text") == "今日待办 · 3" for n in phone.ui_nodes())
+    assert any(n.get("text") == "今日待办 · 1" for n in phone.ui_nodes())
     snap("desktop-offline")
+    click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
+    click(wait_node(lambda n: n.get("text") == "开始离线专注"))
+    phone.sh("cmd statusbar expand-notifications")
+    notification_action(runner, "专注 · 已专注", "结束", "offline-focus")
+    phone.sh("cmd statusbar collapse")
+    phone.set_network(True)
+    phone.wait_value(lambda: sum(c["path"] == "/api/v1/focus/records" and c["status"] == 200
+                                 for c in phone.fixture_calls()) == 2, True, "offline focus submitted")
 
 
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
     finally:
+        (OUT / "synthetic-requests.json").write_text(json.dumps(phone.fixture_calls(), ensure_ascii=False))
         snap("last-screen")
         (OUT / "logcat.txt").write_text(phone.adb("logcat", "-d", "-t", "2000"))

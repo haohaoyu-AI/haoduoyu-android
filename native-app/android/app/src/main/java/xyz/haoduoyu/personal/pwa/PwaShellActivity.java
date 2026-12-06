@@ -312,6 +312,8 @@ public final class PwaShellActivity extends Activity {
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
                     if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
+                    if (data.optBoolean("offlineFocus")) startActivity(new Intent(PwaShellActivity.this,
+                            xyz.haoduoyu.personal.live.WidgetEntry.class).setAction("focus"));
                     if (data.optBoolean("todayPin")) TodaySurfaces.pin(PwaShellActivity.this);
                     if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {
                         if (drafts.save(data.getString("draft")) && data.getString("draft").isEmpty())
@@ -441,14 +443,23 @@ public final class PwaShellActivity extends Activity {
         if (request != null) request.deny();
     }
 
+    private final Runnable refreshSurfaces = new Runnable() {
+        @Override public void run() {
+            xyz.haoduoyu.personal.live.FocusWorker.discover(PwaShellActivity.this);
+            handler.postDelayed(this, 60000);
+        }
+    };
+
     @Override protected void onResume() {
         super.onResume();
         traceAudio("resume");
         TodaySurfaces.foreground(this);
+        handler.postDelayed(refreshSurfaces, 60000);
         if (web != null) web.onResume();
     }
 
     @Override protected void onPause() {
+        handler.removeCallbacks(refreshSurfaces);
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
