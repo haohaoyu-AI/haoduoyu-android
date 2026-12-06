@@ -3,6 +3,12 @@ name: Android Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish
+        required: true
+        type: string
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -14,26 +20,34 @@ on:
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    outputs:
-      apk: ${{ steps.package.outputs.apk }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Embed the release tag time
-        if: github.ref_type == 'tag'
+        if: env.RELEASE_TAG != ''
         run: |
-          stamp=$(git for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
-          echo "HAODUOYU_RELEASE_TIME=$(date -u -d "@$stamp" +%FT%TZ)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.-]*$ ]]
+          # Checkout may replace its local tag with a lightweight ref to the commit.
+          git fetch --no-tags origin "+refs/tags/$RELEASE_TAG:refs/release/selected"
+          test "$(git rev-parse 'refs/release/selected^{commit}')" = "$(git rev-parse HEAD)"
+          stamp=$(git for-each-ref --format='%(creatordate:unix)' refs/release/selected)
+          released=$(date -u -d "@$stamp" +%FT%TZ)
+          echo "HAODUOYU_RELEASE_TIME=$released" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -54,7 +68,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash .github/scripts/sign_cloud_preview.sh
       - name: Check APK identity and prepare the assets and release notes
-        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -79,8 +92,8 @@ jobs:
           version = package[1]
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
               sys.exit(f"Unexpected APK version: {version}")
-          if env["GITHUB_REF_TYPE"] == "tag" and env["GITHUB_REF_NAME"] != f"v{version}":
-              sys.exit(f"Tag {env['GITHUB_REF_NAME']} does not match APK version {version}")
+          if env["RELEASE_TAG"] and env["RELEASE_TAG"] != f"v{version}":
+              sys.exit(f"Tag {env['RELEASE_TAG']} does not match APK version {version}")
 
           changelog = Path("CHANGELOG.md").read_text()
           heading = rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}[ \t]*$"
@@ -90,7 +103,7 @@ jobs:
           notes = re.split(r"^## ", changelog[headings[0].end():], maxsplit=1, flags=re.MULTILINE)[0].strip()
           if not notes or not Path("docs/install-preview.md").is_file():
               sys.exit("Missing release notes or installation guide")
-          guide = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/blob/{env['GITHUB_SHA']}/docs/install-preview.md"
+          guide = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/blob/{env['RELEASE_TAG'] or env['GITHUB_SHA']}/docs/install-preview.md"
           if env.get("HAODUOYU_RELEASE_TIME"):
               from datetime import datetime
               from zoneinfo import ZoneInfo
@@ -101,8 +114,6 @@ jobs:
           (bundle / "notes.md").write_text(f"{notes}\n\n[OPPO 下载、安装和回退说明]({guide})\n")
           asset = f"haoduoyu-android-{version}.apk"
           shutil.copyfile(sys.argv[1], bundle / asset)
-          with open(env["GITHUB_OUTPUT"], "a") as output:
-              print(f"apk={asset}", file=output)
           PY
           cd bundle
           sha256sum -- *.apk > SHA256SUMS.txt
@@ -115,7 +126,7 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || github.event_name == 'workflow_dispatch'
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -131,11 +142,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          APK: ${{ needs.package.outputs.apk }}
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
+          TAG="$RELEASE_TAG"
+          APK="haoduoyu-android-${TAG#v}.apk"
+          test -s "$APK"
           prerelease=false
           flags=()
           if [[ "$TAG" == *-preview* ]]; then
@@ -144,13 +156,13 @@ jobs:
           fi
           if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
             if [[ "$draft" == false ]]; then
-              # A retry must keep the published debug-signed binary and its original checksum.
+              # A retry must keep the published signed binary and its original checksum.
               gh release download "$TAG" -p "$APK" -p SHA256SUMS.txt -D published
               (cd published && sha256sum --check SHA256SUMS.txt)
               exit 0
             fi
           else
-            gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft \
+            gh release create "$TAG" --verify-tag --draft \
               --prerelease="$prerelease" --title "好多鱼 Android ${TAG#v}" --notes-file notes.md
           fi
           gh release upload "$TAG" "$APK" SHA256SUMS.txt --clobber
