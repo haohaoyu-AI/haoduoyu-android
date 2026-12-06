@@ -2,6 +2,11 @@ name: Android CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to verify
+        required: true
+        type: string
 concurrency:
   group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -282,7 +287,7 @@ jobs:
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
-    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'))
+    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     permissions:
       contents: read
       actions: read
@@ -310,16 +315,23 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9][0-9A-Za-z.-]*$ ]]
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/release/selected"
+          stamp=$(git for-each-ref --format='%(creatordate:unix)' refs/release/selected)
+          released=$(date -u -d "@$stamp" +%FT%TZ)
+          echo "EXPECTED_RELEASE_TIME=$released" >> "$GITHUB_ENV"
+          echo "EXPECTED_RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "PUBLISHED_COMMIT=$(git rev-parse 'refs/release/selected^{commit}')" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/candidate"
           cd "$RUNNER_TEMP/candidate"
-          apk="haoduoyu-android-${GITHUB_REF_NAME#v}.apk"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p "$apk" -p SHA256SUMS.txt
+          apk="haoduoyu-android-${TAG#v}.apk"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$apk" -p SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           mv "$apk" app-cloudPreview.apk
           sha256sum app-cloudPreview.apk > app-cloudPreview.apk.sha256
-          stamp=$(git -C "$GITHUB_WORKSPACE" for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
-          echo "EXPECTED_RELEASE_TIME=$(date -u -d "@$stamp" +%FT%TZ)" >> "$GITHUB_ENV"
       - name: Build the PR base and verify both installable packages
         env:
           # The coexistence scenario installs the last bundled PWA under its old package ID.
@@ -353,7 +365,7 @@ jobs:
             echo "Expected independently signed packages for the coexistence test" >&2
             exit 1
           fi
-          echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
+          echo "base $BASE_SHA, head ${PUBLISHED_COMMIT:-$HEAD_SHA}" > validation/cold-start/builds.txt
       - name: Build the installed upgrade baseline
         env:
           # PR checks cover 5.2.2. For the published asset, upgrade the final 5.2.3 preview.

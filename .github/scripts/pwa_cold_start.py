@@ -193,7 +193,7 @@ def verify_signed_upgrade(earlier, candidate):
     release_time = os.environ.get("EXPECTED_RELEASE_TIME")
     if release_time:
         assert phone.dom("window.HaoduoyuApp.releaseTime") == release_time
-        assert phone.dom("window.HaoduoyuApp.version") == os.environ["GITHUB_REF_NAME"].removeprefix("v")
+        assert phone.dom("window.HaoduoyuApp.version") == os.environ["EXPECTED_RELEASE_VERSION"]
         phone.report["published_apk_release_time"] = release_time
     phone.report["signed_upgrade"] = {"install_replace":"Success", "uid_before_and_after":uid,
                                      "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
