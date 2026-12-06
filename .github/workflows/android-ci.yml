@@ -1,6 +1,7 @@
 name: Android CI
 on:
   pull_request:
+  workflow_dispatch:
 concurrency:
   group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -8,6 +9,7 @@ permissions:
   contents: read
 jobs:
   preview:
+    if: github.event_name == 'pull_request'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -31,6 +33,7 @@ jobs:
         working-directory: native-app/android
         run: |
           export HAODUOYU_BUILD_TIME=$(date -u +%FT%TZ)
+          export HAODUOYU_RELEASE_TIME="$HAODUOYU_BUILD_TIME"
           echo "HAODUOYU_BUILD_TIME=$HAODUOYU_BUILD_TIME" >> "$GITHUB_ENV"
           gradle --console=plain :app:assembleCloudPreview
       - name: Sign and verify the installable preview
@@ -45,7 +48,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50203' versionName='5.2.3-preview'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50204' versionName='5.2.3'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -279,6 +282,7 @@ jobs:
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
+    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'))
     permissions:
       contents: read
       actions: read
@@ -298,14 +302,29 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request'
         with:
           name: cloud-preview
           path: ${{ runner.temp }}/candidate
+      - name: Fetch the published APK for the installed-data upgrade check
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          apk="haoduoyu-android-${GITHUB_REF_NAME#v}.apk"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p "$apk" -p SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          mv "$apk" app-cloudPreview.apk
+          sha256sum app-cloudPreview.apk > app-cloudPreview.apk.sha256
+          stamp=$(git -C "$GITHUB_WORKSPACE" for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
+          echo "EXPECTED_RELEASE_TIME=$(date -u -d "@$stamp" +%FT%TZ)" >> "$GITHUB_ENV"
       - name: Build the PR base and verify both installable packages
         env:
           # The coexistence scenario installs the last bundled PWA under its old package ID.
           BASE_SHA: 280cb142acfd2befeaf9c0d4168bab8ecbf08832
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
@@ -335,9 +354,13 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head $HEAD_SHA" > validation/cold-start/builds.txt
-      - name: Build the installed 5.2.2-preview upgrade baseline
+      - name: Build the installed upgrade baseline
+        env:
+          # PR checks cover 5.2.2. For the published asset, upgrade the final 5.2.3 preview.
+          INSTALLED_SHA: ${{ github.event_name == 'workflow_dispatch' && '1c23b19382efd75adba717cfeb87a5f95f490b7a' || 'b1d54c6' }}
         run: |
-          git worktree add "$RUNNER_TEMP/installed" b1d54c6
+          git worktree add "$RUNNER_TEMP/installed" "$INSTALLED_SHA"
+          git -C "$RUNNER_TEMP/installed" rev-parse HEAD > validation/cold-start/upgrade-base-source.txt
           cd "$RUNNER_TEMP/installed/native-app/android"
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleCloudPreview
@@ -351,7 +374,7 @@ jobs:
           cd "$RUNNER_TEMP/installed"
           bash .github/scripts/sign_cloud_preview.sh
           cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
-          echo "5.2.2-preview b1d54c6" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-source.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/upgrade-base.apk" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-badging.txt
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"
@@ -400,6 +423,7 @@ jobs:
           path: validation/cold-start/
           if-no-files-found: error
   baseline:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

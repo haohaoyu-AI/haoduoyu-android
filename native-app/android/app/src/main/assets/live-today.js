@@ -17,10 +17,11 @@
     const settings = () => {
         const label = document.querySelector(".mobile-build-info");
         const app = window.HaoduoyuApp;
-        if (label && app?.buildTime && label.textContent.includes(app.version) && !label.textContent.includes("构建于")) {
-            const time = new Date(app.buildTime).toLocaleString("sv-SE", {timeZone: "Asia/Shanghai"});
+        const stamp = app?.releaseTime ? "发布于" : "构建于";
+        if (label && app?.buildTime && label.textContent.includes(app.version) && !label.textContent.includes(stamp)) {
+            const time = new Date(app.releaseTime || app.buildTime).toLocaleString("sv-SE", {timeZone: "Asia/Shanghai"});
             label.style.whiteSpace = "normal";
-            label.textContent = label.textContent.replace(app.version, app.version + " 构建于 " + time);
+            label.textContent = label.textContent.replace(app.version, app.version + " " + stamp + " " + time + "（北京时间）");
         }
         const entry = document.querySelector("#offline-settings-entry");
         if (!entry || document.querySelector("#android-today-settings")) return;

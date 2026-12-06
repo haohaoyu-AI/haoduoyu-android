@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -110,8 +112,12 @@ def main(apk, debug_apk, tests):
         pass
     phone.launch("widget", extra=phone.HOST)
     assert not phone.report["failures"]
-    phone.wait_value(lambda: phone.dom("document.querySelector('.mobile-build-info')?.textContent.includes('构建于')"),
-                     True, "build timestamp visible")
+    timestamp = (Path(apk).parent / "build-time.txt").read_text().strip()
+    local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
+    version_label = f"5.2.3 发布于 {local:%Y-%m-%d %H:%M:%S}（北京时间）"
+    phone.wait_value(lambda: phone.dom("document.querySelector('.mobile-build-info')?.textContent.includes("
+                                      + json.dumps(version_label) + ")"),
+                     True, "release timestamp visible")
     snap("app-version-time")
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")

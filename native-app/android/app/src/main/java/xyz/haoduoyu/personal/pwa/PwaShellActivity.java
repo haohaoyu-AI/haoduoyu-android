@@ -228,6 +228,7 @@ public final class PwaShellActivity extends Activity {
                 + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
                 + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
+                + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
                 + "window.dispatchEvent(new Event('haoduoyu-app-ready')); })()";
     }

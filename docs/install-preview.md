@@ -1,5 +1,9 @@
 # 在 OPPO 上试用好多鱼
 
+## 安装 5.2.3 正式版
+
+从 [5.2.3 正式版下载页](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.2.3) 下载附件 `haoduoyu-android-5.2.3.apk`，在手机上打开并选择安装或更新。已装固定签名「好多鱼·新版」的手机直接覆盖安装即可。打开后，左上角会显示 `5.2.3` 和北京时间的发布时间。
+
 ## 5.2.1-preview 线上网站体验包（PR #9）
 
 在 [PR #9 的 Android CI](https://github.com/haohaoyu-AI/haoduoyu-android/pull/9/checks) 下载 `cloud-preview`，解压后用同目录的 SHA-256 核对 APK。安装后点新图标「好多鱼·新版」，联网进入网站的今日页。在设置的「今日待办」里可选默认、夜航、白描或杏笺。APK 和 Edge 各自保存设备偏好。
