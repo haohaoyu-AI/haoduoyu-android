@@ -27,7 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Embed the release tag time
+        if: github.ref_type == 'tag'
+        run: |
+          stamp=$(git for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
+          echo "HAODUOYU_RELEASE_TIME=$(date -u -d "@$stamp" +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -85,6 +91,12 @@ jobs:
           if not notes or not Path("docs/install-preview.md").is_file():
               sys.exit("Missing release notes or installation guide")
           guide = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/blob/{env['GITHUB_SHA']}/docs/install-preview.md"
+          if env.get("HAODUOYU_RELEASE_TIME"):
+              from datetime import datetime
+              from zoneinfo import ZoneInfo
+              released = datetime.fromisoformat(env["HAODUOYU_RELEASE_TIME"].replace("Z", "+00:00"))
+              formatted = released.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
+              notes += f"\n\n正式标签时间（北京时间）{formatted}"
           bundle = Path("bundle")
           (bundle / "notes.md").write_text(f"{notes}\n\n[OPPO 下载、安装和回退说明]({guide})\n")
           asset = f"haoduoyu-android-{version}.apk"

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import argparse
 import json
+import os
 import re
 import subprocess
 import time
@@ -189,6 +190,11 @@ def verify_signed_upgrade(earlier, candidate):
     capture("upgrade-after-cached-offline", False, expected=records)
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    release_time = os.environ.get("EXPECTED_RELEASE_TIME")
+    if release_time:
+        assert phone.dom("window.HaoduoyuApp.releaseTime") == release_time
+        assert phone.dom("window.HaoduoyuApp.version") == os.environ["GITHUB_REF_NAME"].removeprefix("v")
+        phone.report["published_apk_release_time"] = release_time
     phone.report["signed_upgrade"] = {"install_replace":"Success", "uid_before_and_after":uid,
                                      "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
     phone.save_report()
