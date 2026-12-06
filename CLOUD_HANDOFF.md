@@ -1,12 +1,19 @@
-# Android cloud continuation handoff
+# 好多鱼 Android 云端交接
 
-This is the current third native Android checkpoint, not a PWA or WebView replacement and not the older preview2 source. Import into a NEW independent cloud directory; do not mount or modify the Windows desktop tree.
+当前正式版为 **5.2.3**（versionCode **50204**）。从 [v5.2.3 Release](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.2.3) 下载固定签名的 `haoduoyu-android-5.2.3.apk`，可直接覆盖安装 5.2.2-preview 和 5.2.3-preview，保留本机草稿。
 
-## Identity and Git
+## 发版
+
+每次发版，在同一 PR 更新 `native-app/android/app/build.gradle` 的版本名和编号、两份 README、CLOUD_HANDOFF.md、CLOUD_CHECKPOINT.json、DEVICE_ACCEPTANCE_PLAN.md 和 CHANGELOG.md。versionCode 只增不减，下一版必须大于 50204。PR 检查通过并经主人批准后，打对应的 v 标签，由 Android Release 流水线签名并发布 APK。
+
+## 历史记录 · 2026-11-08 原始移交
+
+以下为当时的工程、签名和验证记录。
+
 Original source: C:\Users\Thinkpad\Documents\Codex\2026-11-04\task-2\native-app.
 The workspace, native-app, and android directories are NOT Git repositories. There is no APP remote, branch or last commit, and no Git clean/dirty claim can be made. All app work exists as unversioned local files. SOURCE_MANIFEST.json is the content identity of this transfer. Website commit e01b58c90a90dc025a7d9d72a496a2b21127c79c is only a historical backend contract reference, NOT the APP revision.
 
-Current app: xyz.haoduoyu.personal, 4.0.0-native-preview.3, versionCode 9. Default launcher is NativeWorkbenchActivity. The legacy explicit web/recovery entry is retained for compatibility; do not replace the native app with a web wrapper.
+App at the time of transfer: xyz.haoduoyu.personal, 4.0.0-native-preview.3, versionCode 9. Default launcher is NativeWorkbenchActivity. The legacy explicit web/recovery entry is retained for compatibility; do not replace the native app with a web wrapper.
 
 ## What is implemented
 Native todos, notes and memos with SQLite/outbox/conflict/draft protection; undated future items and atomic date transitions; v3 multi-label selection, registry and safe unknown-result handling; reusable todo templates and completed-item display preferences; unified notes and cross-category month history; native reminders, review and AI-report reading.

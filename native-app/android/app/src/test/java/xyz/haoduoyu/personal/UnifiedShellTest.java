@@ -83,10 +83,11 @@ public final class UnifiedShellTest {
         assertFalse(context.getDatabasePath("haoduoyu-offline.db").exists());
         JobScheduler jobs=(JobScheduler)context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         assertNull(jobs.getPendingJob(27260));assertNull(jobs.getPendingJob(27261));
+        assertEquals("5.2.3", BuildConfig.VERSION_NAME);
+        assertEquals(50204, BuildConfig.VERSION_CODE);
         if ("cloudPreview".equals(BuildConfig.BUILD_TYPE)) {
-            assertEquals("5.2.3",BuildConfig.VERSION_NAME); assertEquals(50204,BuildConfig.VERSION_CODE);
-            assertEquals("xyz.haoduoyu.personal.livepwa.preview2",BuildConfig.APPLICATION_ID);
-        } else assertTrue(BuildConfig.VERSION_NAME.startsWith("4.0.0-native-preview.1"));assertTrue("Native releases must upgrade the old code 7", BuildConfig.VERSION_CODE > 7);
+            assertEquals("xyz.haoduoyu.personal.livepwa.preview2", BuildConfig.APPLICATION_ID);
+        }
     }
     @Test public void fixedNativeEventsAreNotEvaluatedWhenTheCurrentTopLevelDocumentIsForeign() throws Exception {
         controller=Robolectric.buildActivity(MainActivity.class, new Intent(RuntimeEnvironment.getApplication(), MainActivity.class)

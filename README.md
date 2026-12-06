@@ -2,9 +2,13 @@
 
 好多鱼工作台的原生 Android 客户端，可在手机上管理待办、记碎碎念、整理想法、查看日报和内容复盘。
 
-**[下载 5.0.0-preview 体验版](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.0.0-preview)**。在 Assets（附件）下点 APK，可与旧 3.0.2 同时安装。[OPPO 安装和回退说明](docs/install-preview.md) · [版本更新日志](CHANGELOG.md)
+当前正式版为 **5.2.3**（versionCode **50204**）。从 [v5.2.3 Release](https://github.com/haohaoyu-AI/haoduoyu-android/releases/tag/v5.2.3) 下载固定签名的 `haoduoyu-android-5.2.3.apk`，可直接覆盖安装 5.2.2-preview 和 5.2.3-preview，保留本机草稿。 [OPPO 安装说明](docs/install-preview.md)
 
 开发者和 AI 从[仓库协作说明](AGENTS.md)开始。Android 工程在 `native-app/android/`。[架构与设计总纲](docs/design-principles.md) · [网页功能对照](docs/parity-gap-20261201.md)
+
+## 发版
+
+每次发版，在同一 PR 更新 `native-app/android/app/build.gradle` 的版本名和编号、两份 README、CLOUD_HANDOFF.md、CLOUD_CHECKPOINT.json、DEVICE_ACCEPTANCE_PLAN.md 和 CHANGELOG.md。versionCode 只增不减，下一版必须大于 50204。PR 检查通过并经主人批准后，打对应的 v 标签，由 Android Release 流水线签名并发布 APK。
 
 ## 源码来历
 
