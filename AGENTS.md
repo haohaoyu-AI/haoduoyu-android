@@ -26,7 +26,7 @@
 - **只在 GitHub Actions 构建和运行测试。** 本机可读改源码、检查差异、提交、推分支、用 `gh` 看日志或下载成品。本机不装 JDK、Android SDK，不运行 Gradle、模拟器、单测或截图测试。
 - **Android CI**（`.github/workflows/android-ci.yml`）随 PR 运行。在 `native-app/android/` 执行 `gradle :app:assembleCloudPreview` 和 `gradle :app:testCloudPreviewUnitTest`，校验 APK 的包名、版本与固定签名，生成合成截图。用 `gh pr checks` 看检查项，失败时用 `gh run view <run-id> --log-failed` 查原因。APK 在 `cloud-preview`，新截图在 `android-visual-after`。
 - **冷启动实测**（同一工作流的 `cold-start` 作业）在 Android 14 模拟器上，实测 PR base 和本分支。每个包依次全新安装，断网、联网各冷启动一次；再经快记写入三条合成待办，断网、联网各冷启动一次；同包名时用同一调试签名验证原地升级；轻量版与旧包并存时，使用不同签名，并验证安装新包后仍可从旧图标找回两类待办草稿。产物 `android-cold-start` 含首帧和稳定后的截图、界面树、TotalTime 与 Fully drawn 耗时、应用套接字数和 WebView 映射数。轻量版脚本在 `.github/scripts/pwa_cold_start.py`，写入仅走隔离测试网站。
-- **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签；含 `-preview` 的标签创建预发布。Release 附件包含固定签名的体验 APK 和 SHA-256 文件。
+- **Android Release**（`.github/workflows/release.yml`）处理 `v*` 标签。先在 CHANGELOG 写好与 APK 实际版本一致的条目，等 PR 全绿。经主人批准才推相应标签，也可以在 Actions 里手动运行 Android Release 并填版本标签（如 `v5.2.4`），标签不存在时会在 main 最新提交上自动创建（AI 会话推不了标签时用这个）；含 `-preview` 的标签创建预发布。Release 附件包含固定签名的体验 APK 和 SHA-256 文件。
 
 ## 分支、签名和数据
 
