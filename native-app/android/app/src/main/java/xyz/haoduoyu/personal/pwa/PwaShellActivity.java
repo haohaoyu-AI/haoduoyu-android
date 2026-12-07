@@ -107,7 +107,9 @@ public final class PwaShellActivity extends Activity {
         }
         voice = new NativeRecording(handler, getCacheDir(), reply -> {
             if (!trustedPage()) return;
-            web.evaluateJavascript("window.__haoduoyuNativeRecord && window.__haoduoyuNativeRecord(" + reply + ")", null);
+            String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+            web.evaluateJavascript("location.origin === " + JSONObject.quote(origin)
+                    + " && window.__haoduoyuNativeRecord && window.__haoduoyuNativeRecord(" + reply + ")", null);
             String event = reply.optString("event");
             if ("finished".equals(event) || "canceled".equals(event)) handler.post(this::warmVoice);
         });
@@ -233,6 +235,14 @@ public final class PwaShellActivity extends Activity {
         String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
         return "(() => { if (window !== top || location.origin !== " + JSONObject.quote(origin)
                 + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
+                // The website can show its button before the readiness probe transfers the private port.
+                + "const pending = [], type = 'haoduoyu:native-record';"
+                + "const buffer = e => { if (pending.length < 64) pending.push(e.detail); };"
+                + "window.addEventListener(type, buffer);"
+                + "window.addEventListener('haoduoyu:native-record-connected', () => {"
+                + "window.removeEventListener(type,buffer);"
+                + "for (const detail of pending) window.dispatchEvent(new CustomEvent(type,{detail}));"
+                + "},{once:true});"
                 + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:true,version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)

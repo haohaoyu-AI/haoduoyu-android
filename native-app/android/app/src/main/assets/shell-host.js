@@ -10,6 +10,7 @@
       const {type, action, id, maxMs} = detail;
       send({type, action, id, maxMs});
     });
+    window.dispatchEvent(new Event("haoduoyu:native-record-connected"));
     attachShellAudio(port, send);
     const root = document.documentElement;
     const colors = () => send({
