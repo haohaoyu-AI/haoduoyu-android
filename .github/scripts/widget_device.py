@@ -114,10 +114,11 @@ def main(apk, debug_apk, tests):
     assert not phone.report["failures"]
     timestamp = (Path(apk).parent / "build-time.txt").read_text().strip()
     local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
-    version_label = f"5.2.3 发布于 {local:%Y-%m-%d %H:%M:%S}（北京时间）"
-    phone.wait_value(lambda: phone.dom("document.querySelector('.mobile-build-info')?.textContent.includes("
-                                      + json.dumps(version_label) + ")"),
-                     True, "release timestamp visible")
+    # 5.2.4: the App no longer appends "发布于 …（北京时间）"; the website alone writes the label.
+    assert local.year >= 2026
+    phone.wait_value(lambda: phone.dom("(t => t.includes('5.2.4') && !t.includes('发布于') && !t.includes('构建于'))"
+                                      "(document.querySelector('.mobile-build-info')?.textContent || '')"),
+                     True, "version label without release time")
     snap("app-version-time")
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
