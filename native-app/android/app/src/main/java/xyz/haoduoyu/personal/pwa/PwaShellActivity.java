@@ -64,6 +64,7 @@ public final class PwaShellActivity extends Activity {
     private static final int FILE_REQUEST = 42;
     private String readyProbe;
     private ScriptHandler metadataRegistration;
+    private boolean voicePortInstalled;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FirstOfflinePage fallback;
@@ -110,8 +111,7 @@ public final class PwaShellActivity extends Activity {
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
-        File clips = new File(getCacheDir(), loopbackTest() ? "voice-fixture" : "voice-site");
-        voice = new NativeRecording(handler, clips, this::recordEvent);
+        openVoiceStore();
         buildLayout();
         drafts = new FirstOfflinePage.DraftStore(this);
         fallback = new FirstOfflinePage(this, drafts, FirstOfflinePage.Palette.fallback(), retry::run);
@@ -136,9 +136,18 @@ public final class PwaShellActivity extends Activity {
         if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
             boolean wasLoopback = loopbackTest();
             synthetic = SyntheticBackend.from(this, intent);
-            if (wasLoopback != loopbackTest()) installAppMetadata();
+            if (wasLoopback != loopbackTest()) {
+                leaveVoiceDocument();
+                openVoiceStore();
+                installAppMetadata();
+            }
             web.loadUrl(pageUrl("todos"));
         }
+    }
+
+    private void openVoiceStore() {
+        File clips = new File(getCacheDir(), loopbackTest() ? "voice-fixture" : "voice-site");
+        voice = new NativeRecording(handler, clips, this::recordEvent);
     }
 
     private void buildLayout() {
@@ -252,6 +261,7 @@ public final class PwaShellActivity extends Activity {
         try {
             String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                if (voicePortInstalled) WebViewCompat.removeWebMessageListener(web, "HaoduoyuVoicePort");
                 WebViewCompat.addWebMessageListener(web, "HaoduoyuVoicePort", Collections.singleton(origin),
                         (view, message, source, mainFrame, reply) -> {
                             if (view != web || !mainFrame || !shellOrigin(source) || !trustedPage()) return;
@@ -260,6 +270,7 @@ public final class PwaShellActivity extends Activity {
                                 if ("native-record".equals(data.optString("type"))) handleNativeRecord(data);
                             } catch (JSONException ignored) { }
                         });
+                voicePortInstalled = true;
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 metadataRegistration = WebViewCompat.addDocumentStartJavaScript(web, appMetadataScript(),
@@ -326,7 +337,6 @@ public final class PwaShellActivity extends Activity {
 
     private void connectPage() {
         if (hostPort != null) return;
-        warmVoice();
         WebMessagePort[] ports = web.createWebMessageChannel();
         int load = generation;
         hostPort = ports[0];
@@ -473,7 +483,7 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
-        if (hostPort != null) warmVoice();
+        warmVoice();
     }
 
     @Override protected void onStop() {
@@ -526,6 +536,7 @@ public final class PwaShellActivity extends Activity {
 
     private final Runnable refreshSurfaces = new Runnable() {
         @Override public void run() {
+            voice.pruneExpired();
             xyz.haoduoyu.personal.live.FocusWorker.discover(PwaShellActivity.this);
             handler.postDelayed(this, 60000);
         }
@@ -637,6 +648,7 @@ public final class PwaShellActivity extends Activity {
         @Override public void onPageFinished(WebView view, String url) {
             if (trustedPage()) {
                 if (metadataRegistration == null) view.evaluateJavascript(appMetadataScript(), null);
+                warmVoice();
                 resumeVoiceDelivery();
                 probeReady(0, generation);
             }
@@ -651,6 +663,7 @@ public final class PwaShellActivity extends Activity {
                 root.removeView(web);
                 web.destroy();
                 metadataRegistration = null;
+                voicePortInstalled = false;
                 web = null;
                 createWebView();
                 web.loadUrl(pageUrl("todos"));

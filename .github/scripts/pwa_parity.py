@@ -966,6 +966,29 @@ def verify_native_record():
     }""")
     wait_value(lambda: dom("window.recovered"), ["ci-voice", "background", clip["durationMs"], clip["bytes"]],
                "same clip delivered after process death")
+    # Exercise the actual encoder and the automatic ten-minute cutoff, including the MP4 container.
+    dom("""(() => {
+        window.longClip = {};
+        const send = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
+          {detail:{type:'native-record', action, id:'ci-ten-minutes', maxMs:600000}}));
+        window.__haoduoyuNativeRecord = e => {
+            if (e.id !== 'ci-ten-minutes') return;
+            longClip.event = e.event;
+            if (e.event === 'finished') {
+                Object.assign(longClip, {durationMs:e.durationMs, reason:e.reason, bytes:atob(e.base64).length});
+                send('ack');
+            }
+        };
+        send('start');
+    })()""")
+    wait_value(lambda: dom("longClip.event"), "started", "ten-minute capture started")
+    deadline = time.monotonic() + 630
+    while time.monotonic() < deadline and dom("longClip.event") == "started":
+        time.sleep(10)
+    full = dom("longClip")
+    assert full["event"] == "finished" and full["reason"] == "max", full
+    assert 599000 <= full["durationMs"] <= 600000 and 128 < full["bytes"] < 3000000, full
+    report["native_record_full_length"] = full
     report["native_record"] = clip
     save_report()
 

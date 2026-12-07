@@ -161,6 +161,8 @@ final class NativeRecording {
         deliverNext();
     }
 
+    void pruneExpired() { pending.prune(); }
+
     boolean hasPending() {
         pending.prune();
         return !pending.clips.isEmpty();
