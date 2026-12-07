@@ -28,6 +28,7 @@ public class NativeRecordingTest {
 
     @Before public void setup() {
         voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add);
+        voice.resumeDelivery();
     }
     @After public void close() { voice.leaveDocument(); }
 
@@ -55,20 +56,65 @@ public class NativeRecordingTest {
         assertEquals("AQID", reply.getString("base64"));
         assertEquals("m4a", reply.getString("ext"));
         assertEquals("audio/mp4", reply.getString("mime"));
-        assertEquals(0, cache.getRoot().list().length);
+        assertTrue(voice.hasPending());
     }
 
     @Test public void stopReturnsRecording() throws Exception {
         started();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
         command("other", "stop", true);
         command("a", "stop", true);
         finished("stop");
+        command("other", "ack", true);
+        assertTrue(voice.hasPending());
+        command("a", "ack", true);
+        command("a", "ack", true);
+        assertFalse(voice.hasPending());
+        assertEquals(0, cache.getRoot().list().length);
     }
 
     @Test public void backgroundReturnsRecording() throws Exception {
         started();
+        voice.pauseDelivery();
         voice.background();
+        assertTrue(voice.hasPending());
+        assertEquals(1, events.size());
+        voice.resumeDelivery();
         finished("background");
+    }
+
+    @Test public void unacknowledgedBackgroundClipSurvivesProcessRestart() throws Exception {
+        started();
+        voice.pauseDelivery();
+        voice.background();
+        voice.leaveDocument();
+        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add);
+        voice.resumeDelivery();
+        voice.resumeDelivery();
+        finished("background");
+        assertEquals(2, events.size());
+        command("a", "ack", true);
+        assertFalse(voice.hasPending());
+    }
+
+    @Test public void unacknowledgedClipExpiresAfterOneDay() throws Exception {
+        started();
+        voice.pauseDelivery();
+        voice.background();
+        for (java.io.File entry : cache.getRoot().listFiles())
+            assertTrue(entry.setLastModified(System.currentTimeMillis() - PendingRecordings.RETENTION_MS - 1));
+        voice.resumeDelivery();
+        assertFalse(voice.hasPending());
+        assertEquals(0, cache.getRoot().list().length);
+    }
+
+    @Test public void stopBeforeSixHundredMillisecondsReportsShort() throws Exception {
+        started();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(599));
+        command("a", "stop", true);
+        assertEquals("short", events.get(1).getString("code"));
+        assertFalse(voice.hasPending());
+        assertEquals(0, cache.getRoot().list().length);
     }
 
     @Test public void capsDurationAtTenMinutes() throws Exception {

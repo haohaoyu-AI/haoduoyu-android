@@ -3,19 +3,21 @@ package xyz.haoduoyu.personal.pwa;
 import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.SystemClock;
-import android.util.Base64;
+import java.util.HashSet;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.function.Consumer;
 
 /** One foreground recording. All control operations run on the activity's main looper. */
 final class NativeRecording {
     static final int MAX_MS = 600000;
     private final Handler handler;
-    private final File cache;
+    private final PendingRecordings pending;
+    private final HashSet<String> sent = new HashSet<>();
+    private boolean deliveryReady, encoding;
+    private int deliveryEpoch;
     private final Consumer<JSONObject> deliver;
     private final Runnable limit = () -> finish("max");
     private MediaRecorder recorder;
@@ -24,11 +26,10 @@ final class NativeRecording {
     private boolean recording;
     private int maxMs;
     private long began;
-    private int document;
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver) {
         this.handler = handler;
-        this.cache = cache;
+        this.pending = new PendingRecordings(cache);
         this.deliver = deliver;
     }
 
@@ -52,13 +53,13 @@ final class NativeRecording {
     }
 
     private void prepare() throws IOException {
-        file = File.createTempFile("voice-", ".m4a", cache);
+        file = pending.temporary();
         recorder = new MediaRecorder();
         recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
         recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
         recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
         recorder.setAudioChannels(1);
-        recorder.setAudioSamplingRate(44100);
+        recorder.setAudioSamplingRate(16000);
         recorder.setAudioEncodingBitRate(32000);
         recorder.setOutputFile(file.getAbsolutePath());
         recorder.setOnErrorListener((source, what, extra) -> {
@@ -74,8 +75,13 @@ final class NativeRecording {
         String key = data.optString("id");
         if (key.isEmpty()) return;
         String action = data.optString("action");
+        if ("ack".equals(action)) {
+            pending.acknowledge(key);
+            sent.remove(key);
+            return;
+        }
         if ("start".equals(action)) {
-            if (id != null) {
+            if (id != null || pending.clips.containsKey(key)) {
                 deliver.accept(error(key, "busy", "已有录音正在进行"));
             } else if (!foreground) {
                 deliver.accept(error(key, "permission", "请在应用内开始录音"));
@@ -121,7 +127,7 @@ final class NativeRecording {
     }
 
     void leaveDocument() {
-        document++;
+        pauseDelivery();
         clear();
     }
 
@@ -136,29 +142,62 @@ final class NativeRecording {
         if (!recording) { cancel(); return; }
         String key = id;
         long duration = Math.min(maxMs, SystemClock.elapsedRealtime() - began);
-        File completed = file;
+        if ("stop".equals(reason) && duration < 600) {
+            clear();
+            deliver.accept(error(key, "short", "说得太短了，请再试一次"));
+            return;
+        }
         try {
             recorder.stop();
-            file = null; // Encoding takes ownership of the closed recording.
-        } catch (RuntimeException failed) {
+            pending.keep(file, event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
+                    "durationMs", duration, "reason", reason));
+            file = null; // Owned by the pending store until an ack or expiry.
+        } catch (IOException | RuntimeException failed) {
             clear();
             deliver.accept(error(key, "io", "未能保存录音"));
             return;
         }
         clear();
-        int owner = document;
-        new Thread(() -> {
-            JSONObject result;
-            try {
-                String audio = Base64.encodeToString(Files.readAllBytes(completed.toPath()), Base64.NO_WRAP);
-                result = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
-                        "base64", audio, "durationMs", duration, "reason", reason);
-            } catch (IOException failed) {
-                result = error(key, "io", "无法读取录音");
-            } finally { completed.delete(); }
-            JSONObject reply = result;
-            handler.post(() -> { if (owner == document) deliver.accept(reply); });
-        }, "native-record-encode").start();
+        deliverNext();
+    }
+
+    boolean hasPending() {
+        pending.prune();
+        return !pending.clips.isEmpty();
+    }
+
+    void pauseDelivery() {
+        deliveryEpoch++;
+        deliveryReady = false;
+        sent.clear();
+    }
+
+    void resumeDelivery() {
+        deliveryReady = true;
+        pending.prune();
+        deliverNext();
+    }
+
+    private void deliverNext() {
+        if (!deliveryReady || encoding) return;
+        for (PendingRecordings.Clip clip : pending.clips.values()) {
+            String key = clip.metadata.optString("id");
+            if (!sent.add(key)) continue;
+            int owner = deliveryEpoch;
+            encoding = true;
+            new Thread(() -> {
+                JSONObject result;
+                try { result = clip.reply(); }
+                catch (IOException | JSONException failed) { result = error(key, "io", "无法读取录音"); }
+                JSONObject reply = result;
+                handler.post(() -> {
+                    encoding = false;
+                    if (owner == deliveryEpoch && pending.clips.get(key) == clip) deliver.accept(reply);
+                    deliverNext();
+                });
+            }, "native-record-encode").start();
+            return;
+        }
     }
 
     private void clear() {

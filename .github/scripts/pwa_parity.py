@@ -926,6 +926,10 @@ def verify_microphone():
 
 
 def verify_native_record():
+    # This document never satisfies shell-ready.js, including after its 15-second timeout.
+    dom("location.assign('/__app_info')")
+    wait_value(lambda: dom("location.pathname"), "/__app_info", "standalone document")
+    time.sleep(16)
     assert dom("window.HaoduoyuApp.nativeRecord") is True
     dom("""(() => {
         window.nativeProbe = {};
@@ -945,11 +949,23 @@ def verify_native_record():
     })()""")
     wait_value(lambda: dom("nativeProbe.event"), "started", "Android started recording")
     time.sleep(1)
-    dom("nativeCommand('stop')")
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(1)
+    sh(f"am start -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
     wait_value(lambda: dom("nativeProbe.event"), "finished", "Android returned the clip")
     clip = dom("nativeProbe")
-    assert clip["reason"] == "stop" and clip["mime"] == "audio/mp4" and clip["ext"] == "m4a", clip
+    assert clip["reason"] == "background" and clip["mime"] == "audio/mp4" and clip["ext"] == "m4a", clip
     assert clip["header"] == "ftyp" and clip["bytes"] > 128 and clip["durationMs"] > 500, clip
+    # Lose the page before it acknowledges, then recover the same bytes on restart.
+    sh(f"am force-stop {PKG}")
+    launch("recover unacknowledged audio", extra=EMULATOR_HOST)
+    dom("""window.__haoduoyuNativeRecord = e => {
+        window.recovered = [e.id, e.reason, e.durationMs, atob(e.base64).length];
+        window.dispatchEvent(new CustomEvent('haoduoyu:native-record', {
+            detail:{type:'native-record', action:'ack', id:e.id}}));
+    }""")
+    wait_value(lambda: dom("window.recovered"), ["ci-voice", "background", clip["durationMs"], clip["bytes"]],
+               "same clip delivered after process death")
     report["native_record"] = clip
     save_report()
 
