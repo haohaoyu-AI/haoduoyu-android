@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Expanded 今日待办 notification: up to five rows, each tap completes that todo (5.2.4). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <LinearLayout android:id="@+id/live_notice_rows" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical"/>
+    <TextView android:id="@+id/live_notice_more" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="2dp" android:visibility="gone"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Info"/>
+</LinearLayout>

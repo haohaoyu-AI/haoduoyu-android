@@ -15,25 +15,19 @@
         return response;
     };
     const settings = () => {
-        const label = document.querySelector(".mobile-build-info");
-        const app = window.HaoduoyuApp;
-        const stamp = app?.releaseTime ? "发布于" : "构建于";
-        if (label && app?.buildTime && label.textContent.includes(app.version) && !label.textContent.includes(stamp)) {
-            const time = new Date(app.releaseTime || app.buildTime).toLocaleString("sv-SE", {timeZone: "Asia/Shanghai"});
-            label.style.whiteSpace = "normal";
-            label.textContent = label.textContent.replace(app.version, app.version + " " + stamp + " " + time + "（北京时间）");
-        }
+        // 5.2.4: the website alone writes the top-left label (just "5.2.3 · 12-07 09:36"); the App no longer appends its release time.
         const entry = document.querySelector("#offline-settings-entry");
         if (!entry || document.querySelector("#android-today-settings")) return;
         const section = document.createElement("section");
         section.id = "android-today-settings";
         section.className = "card panel";
-        section.innerHTML = '<h2>今日待办</h2><label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label> <button type="button" class="btn text">添加桌面挂件</button> <button type="button" class="btn text" data-focus>离线专注</button>';
+        section.innerHTML = '<h2>今日待办</h2><label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label> <button type="button" class="btn text">添加桌面挂件</button> <button type="button" class="btn text" data-focus>离线专注</button> <button type="button" class="btn text" data-update>检查 App 更新</button>';
         const toggle = section.querySelector("input");
         toggle.checked = enabled;
         toggle.onchange = () => { enabled = toggle.checked; send({todayEnabled: enabled}); };
         section.querySelector("button").onclick = () => send({todayPin: true});
         section.querySelector("[data-focus]").onclick = () => send({offlineFocus: true});
+        section.querySelector("[data-update]").onclick = () => send({checkUpdate: true});
         entry.closest("section").after(section);
     };
     settings();

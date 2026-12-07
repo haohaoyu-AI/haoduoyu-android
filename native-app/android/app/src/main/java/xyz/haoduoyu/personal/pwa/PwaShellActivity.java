@@ -316,6 +316,7 @@ public final class PwaShellActivity extends Activity {
                     if (data.optBoolean("offlineFocus")) startActivity(new Intent(PwaShellActivity.this,
                             xyz.haoduoyu.personal.live.WidgetEntry.class).setAction("focus"));
                     if (data.optBoolean("todayPin")) TodaySurfaces.pin(PwaShellActivity.this);
+                    if (data.optBoolean("checkUpdate")) AppUpdate.checkNow(PwaShellActivity.this);
                     if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {
                         if (drafts.save(data.getString("draft")) && data.getString("draft").isEmpty())
                             port.postMessage(new WebMessage("cleared"));
@@ -455,6 +456,10 @@ public final class PwaShellActivity extends Activity {
         super.onResume();
         traceAudio("resume");
         TodaySurfaces.foreground(this);
+        if (!loopbackTest()) {
+            AppUpdate.install(this);
+            AppUpdate.checkQuietly(this);
+        }
         handler.postDelayed(refreshSurfaces, 60000);
         if (web != null) web.onResume();
     }
