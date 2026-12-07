@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50205' versionName='5.2.4'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50206' versionName='5.2.5'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done

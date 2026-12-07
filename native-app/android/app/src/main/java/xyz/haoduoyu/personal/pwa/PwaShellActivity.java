@@ -80,6 +80,7 @@ public final class PwaShellActivity extends Activity {
     private FrameLayout root;
     private View navStrip;
     private SyntheticBackend synthetic;
+    private NativeRecording voice;
     private PermissionRequest pendingAudio;
     private boolean audioPromptOpen, started;
     private WebMessagePort audioPermissionPort;
@@ -104,6 +105,12 @@ public final class PwaShellActivity extends Activity {
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
+        voice = new NativeRecording(handler, getCacheDir(), reply -> {
+            if (!trustedPage()) return;
+            web.evaluateJavascript("window.__haoduoyuNativeRecord && window.__haoduoyuNativeRecord(" + reply + ")", null);
+            String event = reply.optString("event");
+            if ("finished".equals(event) || "canceled".equals(event)) handler.post(this::warmVoice);
+        });
         buildLayout();
         drafts = new FirstOfflinePage.DraftStore(this);
         fallback = new FirstOfflinePage(this, drafts, FirstOfflinePage.Palette.fallback(), retry::run);
@@ -226,7 +233,7 @@ public final class PwaShellActivity extends Activity {
         String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
         return "(() => { if (window !== top || location.origin !== " + JSONObject.quote(origin)
                 + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({version:"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:true,version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
@@ -302,6 +309,7 @@ public final class PwaShellActivity extends Activity {
 
     private void connectPage() {
         if (hostPort != null) return;
+        warmVoice();
         WebMessagePort[] ports = web.createWebMessageChannel();
         int load = generation;
         hostPort = ports[0];
@@ -310,6 +318,10 @@ public final class PwaShellActivity extends Activity {
                 if (load != generation || !trustedPage()) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
+                    if ("native-record".equals(data.optString("type"))) {
+                        handleNativeRecord(data);
+                        return;
+                    }
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
                     if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
@@ -348,6 +360,7 @@ public final class PwaShellActivity extends Activity {
 
     private void showFallback() {
         generation++;
+        voice.leaveDocument();
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         fallback.show(root, online());
         handler.removeCallbacks(retry);
@@ -396,10 +409,27 @@ public final class PwaShellActivity extends Activity {
         super.onBackPressed();
     }
 
-    @Override protected void onStart() { super.onStart(); started = true; }
+    private boolean hasMicrophone() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void warmVoice() {
+        if (started && trustedPage() && hasMicrophone()) voice.warm();
+    }
+
+    void handleNativeRecord(JSONObject data) {
+        if (trustedPage()) voice.command(data, started, hasMicrophone(), this::requestMicrophonePermission);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        if (hostPort != null) warmVoice();
+    }
 
     @Override protected void onStop() {
         started = false;
+        voice.background();
         denyPendingAudio();
         if (trustedPage()) web.evaluateJavascript("window.dispatchEvent(new Event('haoduoyu:audio-background'))", null);
         super.onStop();
@@ -481,6 +511,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        voice.leaveDocument();
         handler.removeCallbacksAndMessages(null);
         if (connectivity != null && networkCallback != null) {
             try { connectivity.unregisterNetworkCallback(networkCallback); } catch (RuntimeException ignored) { }
@@ -499,6 +530,7 @@ public final class PwaShellActivity extends Activity {
         boolean allowed = started && trustedPage() && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED;
         traceAudio("runtime result allowed=" + allowed + " started=" + started + " webview=" + (pendingAudio != null));
+        voice.permission(allowed);
         replyPageAudio(allowed);
         if (pendingAudio == null) return;
         PermissionRequest request = pendingAudio;
@@ -529,6 +561,7 @@ public final class PwaShellActivity extends Activity {
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             generation++;
+            voice.leaveDocument();
             denyPendingAudio();
             if (metadataRegistration == null && url != null && shellOrigin(Uri.parse(url)))
                 view.evaluateJavascript(appMetadataScript(), null);
@@ -554,6 +587,9 @@ public final class PwaShellActivity extends Activity {
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Records already saved in IndexedDB survive; reopen the page in a fresh renderer.
             if (view == web) {
+                generation++;
+                voice.leaveDocument();
+                if (hostPort != null) { hostPort.close(); hostPort = null; }
                 root.removeView(web);
                 web.destroy();
                 metadataRegistration = null;

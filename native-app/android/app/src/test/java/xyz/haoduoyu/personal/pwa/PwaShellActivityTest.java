@@ -114,6 +114,13 @@ public final class PwaShellActivityTest {
         assertTrue("Other sites never open inside the app", client.shouldOverrideUrlLoading(web, get("https://example.invalid/", "GET", true)));
     }
 
+    @Test public void foreignPageCannotRequestNativeRecording() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        web().loadUrl("https://example.invalid/");
+        controller.get().handleNativeRecord(new org.json.JSONObject().put("action", "start").put("id", "foreign"));
+        assertNull(Shadows.shadowOf(controller.get()).getLastRequestedPermission());
+    }
+
     private static final class AudioRequest extends PermissionRequest {
         final String origin;
         int grants, denials;

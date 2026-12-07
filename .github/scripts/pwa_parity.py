@@ -925,6 +925,35 @@ def verify_microphone():
     save_report()
 
 
+def verify_native_record():
+    assert dom("window.HaoduoyuApp.nativeRecord") is True
+    dom("""(() => {
+        window.nativeProbe = {};
+        window.__haoduoyuNativeRecord = ({event, base64, mime, ext, reason, durationMs, code}) => {
+            Object.assign(nativeProbe, {event, mime, ext, reason, durationMs, code});
+            if (event === 'started') nativeProbe.startMs = performance.now() - nativeProbe.sent;
+            if (base64) {
+                const bytes = atob(base64);
+                nativeProbe.bytes = bytes.length;
+                nativeProbe.header = bytes.slice(4, 8);
+            }
+        };
+        window.nativeCommand = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
+          {detail:{type:'native-record', id:'ci-voice', action, maxMs:600000}}));
+        nativeProbe.sent = performance.now();
+        nativeCommand('start');
+    })()""")
+    wait_value(lambda: dom("nativeProbe.event"), "started", "Android started recording")
+    time.sleep(1)
+    dom("nativeCommand('stop')")
+    wait_value(lambda: dom("nativeProbe.event"), "finished", "Android returned the clip")
+    clip = dom("nativeProbe")
+    assert clip["reason"] == "stop" and clip["mime"] == "audio/mp4" and clip["ext"] == "m4a", clip
+    assert clip["header"] == "ftyp" and clip["bytes"] > 128 and clip["durationMs"] > 500, clip
+    report["native_record"] = clip
+    save_report()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -957,6 +986,7 @@ def main():
     points = capture_pwa(tuple(report["display"]["viewport"]), steps)
     try:
         verify_microphone()
+        verify_native_record()
     except Exception as error:
         # Keep the evidence, then continue so the draft scenarios below still run.
         (OUT / "microphone-logcat.txt").write_text(adb("logcat", "-d", "-t", "1500", check=False))
@@ -976,7 +1006,7 @@ def main():
     build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
     dom("location.assign('/__app_info')")
-    expected_info = {"atStart":True, "version":"5.2.4", "buildTime":build_time, "frozen":True, "protected":True}
+    expected_info = {"atStart":True, "version":"5.2.5", "buildTime":build_time, "frozen":True, "protected":True}
     wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
     report["app_metadata"] = expected_info
     save_report()
