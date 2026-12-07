@@ -84,6 +84,40 @@ public final class TodaySurfaces {
         return text.toString();
     }
 
+    /** Tapping a row completes it, the same broadcast the desktop widget uses. */
+    static PendingIntent completeRow(Context c, String date, org.json.JSONObject row, int index) {
+        Intent check = new Intent(c, TodayWidget.class).setAction(TodayWidget.CHECK)
+                .setData(new android.net.Uri.Builder().scheme("notice").appendPath(row.optString("id")).build())
+                .putExtra("date", date).putExtra("id", row.optString("id")).putExtra("version", row.optLong("version"));
+        return PendingIntent.getBroadcast(c, 200 + index, check, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Expanded view (5.2.4): up to five todos, each one tap to finish. */
+    static android.widget.RemoteViews expanded(Context c, JSONArray rows) {
+        android.widget.RemoteViews view = new android.widget.RemoteViews(c.getPackageName(), R.layout.live_notice);
+        String date = TodayData.prefs(c).getString("date", "");
+        boolean today = date.equals(TodayData.day(java.time.Instant.now()));
+        int shown = Math.min(5, rows.length());
+        for (int i = 0; i < shown; i++) {
+            org.json.JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            android.widget.RemoteViews line = new android.widget.RemoteViews(c.getPackageName(), R.layout.live_notice_row);
+            line.setTextViewText(R.id.live_notice_text, row.optString("text"));
+            // Yesterday's leftovers cannot be completed from here (the worker only accepts today's date).
+            line.setOnClickPendingIntent(R.id.live_notice_row, today ? completeRow(c, date, row, i) : open(c));
+            view.addView(R.id.live_notice_rows, line);
+        }
+        if (rows.length() > shown) {
+            view.setTextViewText(R.id.live_notice_more, "还有 " + (rows.length() - shown) + " 条，点开查看");
+            view.setViewVisibility(R.id.live_notice_more, android.view.View.VISIBLE);
+            view.setOnClickPendingIntent(R.id.live_notice_more, open(c));
+        } else if (rows.length() == 0) {
+            view.setTextViewText(R.id.live_notice_more, empty(c));
+            view.setViewVisibility(R.id.live_notice_more, android.view.View.VISIBLE);
+        }
+        return view;
+    }
+
     public static void notifyToday(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (!enabled(c) || !nm.areNotificationsEnabled()) return;
@@ -94,10 +128,15 @@ public final class TodaySurfaces {
         nm.createNotificationChannel(channel);
         JSONArray rows = TodayData.rows(c);
         String body = rows.length() == 0 ? empty(c) : summary(rows);
-        nm.notify(NOTICE, new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_todo)
+        Notification.Builder b = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_todo)
                 .setContentTitle(heading(c, rows.length())).setSubText(TodayData.stamp(c))
-                .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentText(body).setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomBigContentView(expanded(c, rows))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open(c))
-                .setShowWhen(false).setOnlyAlertOnce(true).setOngoing(true).build());
+                .setShowWhen(false).setOnlyAlertOnce(true).setOngoing(true);
+        b.addAction(0, "＋待办", TodayWidget.entry(c, "add"));
+        // Same dialog as the widget's 今日专注: starts a focus, or says one is already running.
+        b.addAction(0, "开始专注", TodayWidget.entry(c, "focus"));
+        nm.notify(NOTICE, b.build());
     }
 }
