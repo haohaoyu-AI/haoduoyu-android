@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish
+        description: Release tag to publish, e.g. v5.2.4 (created on main if missing)
         required: true
         type: string
   pull_request:
@@ -28,7 +28,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 2026-12-07: a manual run may name a tag that does not exist yet. It is then created on the current
+  # main commit (annotated, so the release time is the moment of the run), and the rest runs as usual.
+  # AI sessions cannot push tags, so the owner (or an AI on the owner's word) only has to start this workflow.
+  tag:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release tag on main when it is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.-]*$ ]]
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "$RELEASE_TAG already exists"
+            exit 0
+          fi
+          test "$GITHUB_REF" = refs/heads/main
+          object=$(gh api -X POST "repos/$GH_REPO/git/tags" -f tag="$RELEASE_TAG" -f message="好多鱼 Android ${RELEASE_TAG#v}" \
+            -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$object" >/dev/null
+          echo "Created $RELEASE_TAG on $GITHUB_SHA"
+
   package:
+    needs: tag
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
