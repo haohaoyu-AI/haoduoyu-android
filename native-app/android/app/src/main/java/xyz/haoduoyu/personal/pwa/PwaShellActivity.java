@@ -40,6 +40,8 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.File;
+import java.util.ArrayDeque;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -62,6 +64,7 @@ public final class PwaShellActivity extends Activity {
     private static final int FILE_REQUEST = 42;
     private String readyProbe;
     private ScriptHandler metadataRegistration;
+    private boolean voicePortInstalled;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FirstOfflinePage fallback;
@@ -80,6 +83,10 @@ public final class PwaShellActivity extends Activity {
     private FrameLayout root;
     private View navStrip;
     private SyntheticBackend synthetic;
+    private NativeRecording voice;
+    private boolean resumed;
+    private final ArrayDeque<JSONObject> pausedVoiceEvents = new ArrayDeque<>();
+    private final Runnable retryVoiceDelivery = this::resumeVoiceDelivery;
     private PermissionRequest pendingAudio;
     private boolean audioPromptOpen, started;
     private WebMessagePort audioPermissionPort;
@@ -104,6 +111,7 @@ public final class PwaShellActivity extends Activity {
         } catch (IOException missing) {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
+        openVoiceStore();
         buildLayout();
         drafts = new FirstOfflinePage.DraftStore(this);
         fallback = new FirstOfflinePage(this, drafts, FirstOfflinePage.Palette.fallback(), retry::run);
@@ -128,9 +136,18 @@ public final class PwaShellActivity extends Activity {
         if (intent != null && intent.hasExtra(SyntheticBackend.EXTRA)) {
             boolean wasLoopback = loopbackTest();
             synthetic = SyntheticBackend.from(this, intent);
-            if (wasLoopback != loopbackTest()) installAppMetadata();
+            if (wasLoopback != loopbackTest()) {
+                leaveVoiceDocument();
+                openVoiceStore();
+                installAppMetadata();
+            }
             web.loadUrl(pageUrl("todos"));
         }
+    }
+
+    private void openVoiceStore() {
+        File clips = new File(getCacheDir(), loopbackTest() ? "voice-fixture" : "voice-site");
+        voice = new NativeRecording(handler, clips, this::recordEvent);
     }
 
     private void buildLayout() {
@@ -226,7 +243,13 @@ public final class PwaShellActivity extends Activity {
         String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
         return "(() => { if (window !== top || location.origin !== " + JSONObject.quote(origin)
                 + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({version:"
+                + "const port = window.HaoduoyuVoicePort;"
+                + "const connected = typeof port?.postMessage === 'function';"
+                + "if (connected) window.addEventListener('haoduoyu:native-record', ({detail}) => {"
+                + "if (detail?.type !== 'native-record') return;"
+                + "const {type, action, id, maxMs} = detail;"
+                + "port.postMessage(JSON.stringify({type, action, id, maxMs})); });"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
@@ -236,8 +259,20 @@ public final class PwaShellActivity extends Activity {
     private void installAppMetadata() {
         if (metadataRegistration != null) { metadataRegistration.remove(); metadataRegistration = null; }
         try {
+            String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                if (voicePortInstalled) WebViewCompat.removeWebMessageListener(web, "HaoduoyuVoicePort");
+                WebViewCompat.addWebMessageListener(web, "HaoduoyuVoicePort", Collections.singleton(origin),
+                        (view, message, source, mainFrame, reply) -> {
+                            if (view != web || !mainFrame || !shellOrigin(source) || !trustedPage()) return;
+                            try {
+                                JSONObject data = new JSONObject(message.getData());
+                                if ("native-record".equals(data.optString("type"))) handleNativeRecord(data);
+                            } catch (JSONException ignored) { }
+                        });
+                voicePortInstalled = true;
+            }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
                 metadataRegistration = WebViewCompat.addDocumentStartJavaScript(web, appMetadataScript(),
                         Collections.singleton(origin));
             }
@@ -348,6 +383,7 @@ public final class PwaShellActivity extends Activity {
 
     private void showFallback() {
         generation++;
+        leaveVoiceDocument();
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         fallback.show(root, online());
         handler.removeCallbacks(retry);
@@ -396,12 +432,65 @@ public final class PwaShellActivity extends Activity {
         super.onBackPressed();
     }
 
-    @Override protected void onStart() { super.onStart(); started = true; }
+    private boolean hasMicrophone() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void warmVoice() {
+        if (started && trustedPage() && hasMicrophone()) voice.warm();
+    }
+
+    private void recordEvent(JSONObject event) {
+        if (!trustedPage()) return;
+        if (!resumed) {
+            pausedVoiceEvents.add(event);
+            return;
+        }
+        String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+        web.evaluateJavascript("location.origin === " + JSONObject.quote(origin)
+                + " && window.__haoduoyuNativeRecord && window.__haoduoyuNativeRecord(" + event + ")", null);
+        String type = event.optString("event");
+        if ("finished".equals(type) || "canceled".equals(type)) handler.post(this::warmVoice);
+    }
+
+    private void resumeVoiceDelivery() {
+        handler.removeCallbacks(retryVoiceDelivery);
+        if (!resumed || !trustedPage()) return;
+        if (!voice.hasPending()) {
+            voice.resumeDelivery();
+            return;
+        }
+        int load = generation;
+        web.evaluateJavascript("typeof window.__haoduoyuNativeRecord === 'function'", ready -> {
+            if (!resumed || load != generation || !trustedPage()) return;
+            if ("true".equals(ready)) voice.resumeDelivery();
+            else handler.postDelayed(retryVoiceDelivery, 1000);
+        });
+    }
+
+    private void leaveVoiceDocument() {
+        handler.removeCallbacks(retryVoiceDelivery);
+        pausedVoiceEvents.clear();
+        voice.leaveDocument();
+    }
+
+    void handleNativeRecord(JSONObject data) {
+        if (!trustedPage()) return;
+        if (resumed && "start".equals(data.optString("action"))) voice.resumeDelivery();
+        voice.command(data, resumed, hasMicrophone(), this::requestMicrophonePermission);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        warmVoice();
+    }
 
     @Override protected void onStop() {
         started = false;
+        voice.background();
         denyPendingAudio();
-        if (trustedPage()) web.evaluateJavascript("window.dispatchEvent(new Event('haoduoyu:audio-background'))", null);
+
         super.onStop();
     }
 
@@ -447,6 +536,7 @@ public final class PwaShellActivity extends Activity {
 
     private final Runnable refreshSurfaces = new Runnable() {
         @Override public void run() {
+            voice.pruneExpired();
             xyz.haoduoyu.personal.live.FocusWorker.discover(PwaShellActivity.this);
             handler.postDelayed(this, 60000);
         }
@@ -462,10 +552,18 @@ public final class PwaShellActivity extends Activity {
         }
         handler.postDelayed(refreshSurfaces, 60000);
         if (web != null) web.onResume();
+        resumed = true;
+        while (!pausedVoiceEvents.isEmpty()) recordEvent(pausedVoiceEvents.removeFirst());
+        resumeVoiceDelivery();
     }
 
     @Override protected void onPause() {
         handler.removeCallbacks(refreshSurfaces);
+        resumed = false;
+        voice.pauseDelivery();
+        handler.removeCallbacks(retryVoiceDelivery);
+        if (!audioPromptOpen && trustedPage())
+            web.evaluateJavascript("window.dispatchEvent(new Event('haoduoyu:audio-background'))", null);
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
@@ -481,6 +579,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        leaveVoiceDocument();
         handler.removeCallbacksAndMessages(null);
         if (connectivity != null && networkCallback != null) {
             try { connectivity.unregisterNetworkCallback(networkCallback); } catch (RuntimeException ignored) { }
@@ -499,6 +598,7 @@ public final class PwaShellActivity extends Activity {
         boolean allowed = started && trustedPage() && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED;
         traceAudio("runtime result allowed=" + allowed + " started=" + started + " webview=" + (pendingAudio != null));
+        voice.permission(allowed);
         replyPageAudio(allowed);
         if (pendingAudio == null) return;
         PermissionRequest request = pendingAudio;
@@ -529,6 +629,7 @@ public final class PwaShellActivity extends Activity {
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             generation++;
+            leaveVoiceDocument();
             denyPendingAudio();
             if (metadataRegistration == null && url != null && shellOrigin(Uri.parse(url)))
                 view.evaluateJavascript(appMetadataScript(), null);
@@ -547,6 +648,8 @@ public final class PwaShellActivity extends Activity {
         @Override public void onPageFinished(WebView view, String url) {
             if (trustedPage()) {
                 if (metadataRegistration == null) view.evaluateJavascript(appMetadataScript(), null);
+                warmVoice();
+                resumeVoiceDelivery();
                 probeReady(0, generation);
             }
         }
@@ -554,9 +657,13 @@ public final class PwaShellActivity extends Activity {
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Records already saved in IndexedDB survive; reopen the page in a fresh renderer.
             if (view == web) {
+                generation++;
+                leaveVoiceDocument();
+                if (hostPort != null) { hostPort.close(); hostPort = null; }
                 root.removeView(web);
                 web.destroy();
                 metadataRegistration = null;
+                voicePortInstalled = false;
                 web = null;
                 createWebView();
                 web.loadUrl(pageUrl("todos"));

@@ -9,8 +9,8 @@ android {
         applicationId 'xyz.haoduoyu.personal'
         minSdk 26
         targetSdk 35
-        versionCode 50205
-        versionName '5.2.4'
+        versionCode 50206
+        versionName '5.2.5'
         def buildInstant = System.getenv('HAODUOYU_BUILD_TIME') ?: java.time.Instant.now().toString()
         buildConfigField 'String', 'BUILD_TIME', groovy.json.JsonOutput.toJson(java.time.Instant.parse(buildInstant).toString())
         def releaseTime = System.getenv('HAODUOYU_RELEASE_TIME')
