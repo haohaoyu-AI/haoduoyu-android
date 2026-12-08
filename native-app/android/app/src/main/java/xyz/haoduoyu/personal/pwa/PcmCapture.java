@@ -4,12 +4,10 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Process;
-import android.util.Base64;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.FileOutputStream;
-import java.util.function.Consumer;
 
 /** A single mono PCM16 input feeds both the durable recording and optional live chunks. */
 final class PcmCapture implements NativeRecording.Capture {
@@ -33,7 +31,7 @@ final class PcmCapture implements NativeRecording.Capture {
         }
     }
 
-    @Override public void start(File file, Consumer<String> chunk, Runnable failed) throws IOException {
+    @Override public void start(File file, NativeRecording.ChunkSink chunk, Runnable failed) throws IOException {
         mic.startRecording();
         if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Microphone did not start");
         FileOutputStream output = new FileOutputStream(file);
@@ -52,14 +50,14 @@ final class PcmCapture implements NativeRecording.Capture {
                     filled += count;
                     if (filled == pcm.length) {
                         encoder.write(pcm, filled);
-                        if (chunk != null) chunk.accept(Base64.encodeToString(pcm, Base64.NO_WRAP));
+                        if (chunk != null) chunk.accept(pcm, filled);
                         filled = 0;
                     }
                 }
                 if (!discard) {
                     if (filled > 0) {
                         encoder.write(pcm, filled);
-                        if (chunk != null) chunk.accept(Base64.encodeToString(pcm, 0, filled, Base64.NO_WRAP));
+                        if (chunk != null) chunk.accept(pcm, filled);
                     }
                     encoder.finish();
                 }

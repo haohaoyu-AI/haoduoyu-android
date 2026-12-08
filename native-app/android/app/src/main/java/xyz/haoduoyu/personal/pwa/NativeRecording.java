@@ -2,7 +2,10 @@ package xyz.haoduoyu.personal.pwa;
 
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.Base64;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
@@ -16,11 +19,13 @@ final class NativeRecording {
     private final PendingRecordings pending;
     private final HashSet<String> sent = new HashSet<>();
     private boolean deliveryReady, encoding;
-    private volatile int deliveryEpoch;
+    private int deliveryEpoch;
     private final Consumer<JSONObject> deliver;
     private final Runnable limit = () -> finish("max");
+    interface ChunkSink { void accept(byte[] pcm, int length); }
+
     interface Capture {
-        void start(File file, Consumer<String> chunk, Runnable failed) throws IOException;
+        void start(File file, ChunkSink chunk, Runnable failed) throws IOException;
         void stop() throws IOException;
         void release();
     }
@@ -29,14 +34,44 @@ final class NativeRecording {
 
     private final CaptureFactory factory;
     private Capture recorder;
-    private boolean stream;
-    private int nextSeq;
-    private int chunkGeneration;
+    private LiveStream stream;
+    private volatile int chunkGeneration;
     private File file;
     private String id;
     private boolean recording;
     private int maxMs;
     private long began;
+
+    private final class LiveStream implements ChunkSink {
+        final String key;
+        final int generation = chunkGeneration;
+        final ConcurrentLinkedQueue<byte[]> waiting = new ConcurrentLinkedQueue<>();
+        long samples;
+        int chunks;
+
+        LiveStream(String key) { this.key = key; }
+
+        @Override public void accept(byte[] pcm, int length) {
+            // The capture thread reuses its PCM buffer after this call.
+            if (generation != chunkGeneration) return;
+            waiting.add(Arrays.copyOf(pcm, length));
+            handler.post(this::flush);
+        }
+
+        void flush() {
+            if (generation != chunkGeneration) {
+                waiting.clear();
+                return;
+            }
+            byte[] pcm;
+            while ((pcm = waiting.poll()) != null) {
+                deliver.accept(event(key, "chunk", "seq", chunks, "sampleRate", PcmCapture.RATE,
+                        "pcm16", Base64.encodeToString(pcm, Base64.NO_WRAP)));
+                chunks++;
+                samples += pcm.length / 2;
+            }
+        }
+    }
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver) {
         this(handler, cache, deliver, PcmCapture::new);
@@ -89,9 +124,8 @@ final class NativeRecording {
                 deliver.accept(error(key, "permission", "请在应用内开始录音"));
             } else {
                 id = key;
-                stream = data.optBoolean("stream", false);
-                nextSeq = 0;
                 chunkGeneration++;
+                stream = data.optBoolean("stream", false) ? new LiveStream(key) : null;
                 maxMs = Math.max(1, Math.min(MAX_MS, data.optInt("maxMs", MAX_MS)));
                 if (allowed) permission(true);
                 else requestPermission.run();
@@ -113,17 +147,8 @@ final class NativeRecording {
         try {
             if (recorder == null) prepare();
             Capture source = recorder;
-            int generation = chunkGeneration;
-            Consumer<String> chunk = stream ? pcm -> {
-                int epoch = deliveryEpoch;
-                handler.post(() -> {
-                    if (generation == chunkGeneration && epoch == deliveryEpoch && deliveryReady)
-                        deliver.accept(event(key, "chunk", "seq", nextSeq++, "sampleRate", PcmCapture.RATE, "pcm16", pcm));
-                });
-            } : null;
-            recorder.start(file, chunk, () -> handler.post(() -> {
+            recorder.start(file, stream, () -> handler.post(() -> {
                 if (source != recorder) return;
-                chunkGeneration++;
                 clear();
                 deliver.accept(error(key, "io", "麦克风录音中断"));
             }));
@@ -146,13 +171,11 @@ final class NativeRecording {
     }
 
     void leaveDocument() {
-        chunkGeneration++;
         pauseDelivery();
         clear();
     }
 
     private void cancel() {
-        chunkGeneration++;
         String key = id;
         clear();
         deliver.accept(event(key, "canceled"));
@@ -164,15 +187,25 @@ final class NativeRecording {
         String key = id;
         long duration = Math.min(maxMs, SystemClock.elapsedRealtime() - began);
         if ("stop".equals(reason) && duration < 600) {
-            chunkGeneration++;
             clear();
             deliver.accept(error(key, "short", "说得太短了，请再试一次"));
             return;
         }
         try {
             recorder.stop();
-            pending.keep(file, event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
-                    "durationMs", duration, "reason", reason));
+            JSONObject finished;
+            if (stream != null) {
+                // stop() joined the capture thread. Include its final partial block
+                // before committing the counts, even if its handler post is still queued.
+                stream.flush();
+                finished = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
+                        "durationMs", duration, "reason", reason, "totalSamples", stream.samples,
+                        "chunks", stream.chunks, "streamInterrupted", stream.generation != chunkGeneration);
+            } else {
+                finished = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
+                        "durationMs", duration, "reason", reason);
+            }
+            pending.keep(file, finished);
             file = null; // Owned by the pending store until an ack or expiry.
         } catch (IOException | RuntimeException failed) {
             clear();
@@ -191,6 +224,7 @@ final class NativeRecording {
     }
 
     void pauseDelivery() {
+        chunkGeneration++;
         deliveryEpoch++;
         deliveryReady = false;
         sent.clear();
@@ -225,6 +259,8 @@ final class NativeRecording {
     }
 
     private void clear() {
+        chunkGeneration++;
+        stream = null;
         handler.removeCallbacks(limit);
         recording = false;
         id = null;

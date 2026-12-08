@@ -931,10 +931,21 @@ def verify_native_record():
     wait_value(lambda: dom("location.pathname"), "/__app_info", "standalone document")
     time.sleep(16)
     assert dom("window.HaoduoyuApp.nativeRecord && window.HaoduoyuApp.nativeRecordStream") is True
+    dom("""window.addEventListener('pointerdown', () => {
+        window.heldContext = new AudioContext({sampleRate:16000});
+        heldContext.createMediaStreamDestination();
+        void heldContext.resume();
+    }, {once:true})""")
+    web_command("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":40, "y":70}]})
+    try:
+        wait_value(lambda: dom("window.heldContext?.state"), "running", "AudioContext running before finger release")
+    finally:
+        web_command("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    dom("heldContext.close()")
     dom("""(() => {
         window.nativeProbe = {chunks:[]};
         window.__haoduoyuNativeRecord = async ({id, event, base64, mime, ext, reason, durationMs, code,
-                                                seq, sampleRate, pcm16}) => {
+                                                seq, sampleRate, pcm16, totalSamples, chunks, streamInterrupted}) => {
             if (event === 'chunk') {
                 nativeProbe.chunks.push({id, seq, sampleRate, bytes:atob(pcm16).length, at:performance.now()});
                 return;
@@ -942,6 +953,7 @@ def verify_native_record():
             Object.assign(nativeProbe, {event, mime, ext, reason, durationMs, code});
             if (event === 'started') nativeProbe.startMs = performance.now() - nativeProbe.sent;
             if (base64) {
+                Object.assign(nativeProbe, {totalSamples, sentChunks:chunks, streamInterrupted});
                 const bytes = atob(base64);
                 nativeProbe.bytes = bytes.length;
                 nativeProbe.header = bytes.slice(4, 8);
@@ -968,6 +980,8 @@ def verify_native_record():
     assert clip["startMs"] < 300 and clip["channels"] == 1 and clip["decodedSeconds"] > 2, clip
     assert len(chunks) >= 20 and [c["seq"] for c in chunks] == list(range(len(chunks))), chunks
     assert all(c["sampleRate"] == 16000 and c["id"] == "ci-voice" and c["bytes"] == 3200 for c in chunks), chunks
+    assert clip["sentChunks"] == len(chunks) and clip["streamInterrupted"] is True, clip
+    assert clip["totalSamples"] == sum(c["bytes"] // 2 for c in chunks), clip
     intervals = sorted(b["at"] - a["at"] for a, b in zip(chunks, chunks[1:]))
     clip["medianChunkMs"] = intervals[len(intervals) // 2]
     clip["meanChunkMs"] = sum(intervals) / len(intervals)
@@ -978,11 +992,12 @@ def verify_native_record():
     sh(f"am force-stop {PKG}")
     launch("recover unacknowledged audio", extra=EMULATOR_HOST)
     dom("""window.__haoduoyuNativeRecord = e => {
-        window.recovered = [e.id, e.reason, e.durationMs, atob(e.base64).length];
+        window.recovered = [e.id, e.reason, e.durationMs, atob(e.base64).length, e.totalSamples, e.chunks, e.streamInterrupted];
         window.dispatchEvent(new CustomEvent('haoduoyu:native-record', {
             detail:{type:'native-record', action:'ack', id:e.id}}));
     }""")
-    wait_value(lambda: dom("window.recovered"), ["ci-voice", "background", clip["durationMs"], clip["bytes"]],
+    wait_value(lambda: dom("window.recovered"), ["ci-voice", "background", clip["durationMs"], clip["bytes"],
+                                                  clip["totalSamples"], len(chunks), True],
                "same clip delivered after process death")
     # Exercise the actual encoder and the automatic ten-minute cutoff, including the MP4 container.
     dom("""(() => {

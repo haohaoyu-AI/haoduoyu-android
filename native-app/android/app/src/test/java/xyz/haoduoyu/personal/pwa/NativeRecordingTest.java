@@ -14,7 +14,6 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import java.nio.file.Files;
 import java.io.File;
-import java.util.function.Consumer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,12 +27,14 @@ public class NativeRecordingTest {
     private NativeRecording voice;
     private int prompts;
 
-    private Consumer<String> capturedChunk;
+    private NativeRecording.ChunkSink capturedChunk;
+
+    private Runnable onStop = () -> {};
 
     private NativeRecording.Capture fakeCapture() {
         return new NativeRecording.Capture() {
-            @Override public void start(File file, Consumer<String> chunk, Runnable failed) { capturedChunk = chunk; }
-            @Override public void stop() {}
+            @Override public void start(File file, NativeRecording.ChunkSink chunk, Runnable failed) { capturedChunk = chunk; }
+            @Override public void stop() { onStop.run(); }
             @Override public void release() {}
         };
     }
@@ -74,8 +75,8 @@ public class NativeRecordingTest {
     @Test public void optInChunksAreSequentialAndStopWhenPaused() throws Exception {
         voice.command(new JSONObject().put("action", "start").put("id", "stream").put("stream", true),
                 true, true, () -> fail("unexpected permission prompt"));
-        capturedChunk.accept("AQI=");
-        capturedChunk.accept("AwQ=");
+        capturedChunk.accept(new byte[]{1, 2}, 2);
+        capturedChunk.accept(new byte[]{3, 4}, 2);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals("started", events.get(0).getString("event"));
         for (int i = 0; i < 2; i++) {
@@ -86,10 +87,45 @@ public class NativeRecordingTest {
             assertEquals(16000, chunk.getInt("sampleRate"));
             assertEquals(i == 0 ? "AQI=" : "AwQ=", chunk.getString("pcm16"));
         }
-        capturedChunk.accept("BQY=");
+        capturedChunk.accept(new byte[]{5, 6}, 2);
         voice.pauseDelivery();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        voice.resumeDelivery(); // onPause without onStop: capture stays alive.
+        capturedChunk.accept(new byte[]{7, 8}, 2);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
         assertEquals(3, events.size());
+        command("stream", "stop", true);
+        JSONObject finished = awaitFinished();
+        assertEquals(3, events.indexOf(finished));
+        assertEquals(2, finished.getInt("chunks"));
+        assertEquals(2, finished.getLong("totalSamples"));
+        assertTrue(finished.getBoolean("streamInterrupted"));
+    }
+
+    private JSONObject awaitFinished() throws Exception {
+        for (int retry = 0; retry < 200; retry++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            for (JSONObject event : events) {
+                if ("finished".equals(event.getString("event"))) return event;
+            }
+            Thread.sleep(5);
+        }
+        throw new AssertionError("missing finished");
+    }
+
+    @Test public void stopFlushesFinalPartialBlockBeforeCommittingStreamCounts() throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", "tail").put("stream", true),
+                true, true, () -> fail("unexpected permission prompt"));
+        capturedChunk.accept(new byte[3200], 3200);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
+        onStop = () -> capturedChunk.accept(new byte[3200], 64);
+        command("tail", "stop", true);
+        JSONObject finished = awaitFinished();
+        assertEquals(3, events.indexOf(finished));
+        assertEquals(1, events.get(2).getInt("seq"));
+        assertEquals(2, finished.getInt("chunks"));
+        assertEquals(1632, finished.getLong("totalSamples"));
+        assertFalse(finished.getBoolean("streamInterrupted"));
     }
 
     @Test public void stopReturnsRecording() throws Exception {
@@ -99,6 +135,8 @@ public class NativeRecordingTest {
         command("other", "stop", true);
         command("a", "stop", true);
         finished("stop");
+        assertFalse(events.get(1).has("totalSamples"));
+        assertFalse(events.get(1).has("chunks"));
         command("other", "ack", true);
         assertTrue(voice.hasPending());
         command("a", "ack", true);
