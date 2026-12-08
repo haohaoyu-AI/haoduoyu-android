@@ -31,6 +31,7 @@ P.OUT = Path("validation/voice-walkthrough")
 OUT = P.OUT
 report = P.report
 report["walkthrough"] = []
+WEBVIEW = {}
 SPOKEN = ["今天下午", "去公园", "散步，", "风很舒服。"]
 WHOLE_TEXT = "明早八点去取快递"
 
@@ -152,7 +153,8 @@ def capture(name, title):
     overlay = P.dom(OVERLAY)
     full = OUT / f"{name}-full.png"
     full.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
-    box = P.webview_box()
+    # Measured once: uiautomator waits for an idle screen, and the tap-mode button keeps pulsing.
+    box = WEBVIEW.setdefault("box", P.webview_box())
     image = Image.open(full).convert("RGB")
     crop = image.crop(box) if box else image
     crop.save(OUT / f"{name}.png")
@@ -205,6 +207,20 @@ def notes_saved(text):
             and c.get("text") == text and c["status"] < 300]
 
 
+def show_note(text):
+    """Scroll the saved note into view, as a person would look for it after the confirmation."""
+    return P.dom("""(() => {
+      const walker = document.createTreeWalker(document.querySelector('main') || document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.data.includes(""" + json.dumps(text) + """) && node.parentElement.getClientRects().length) {
+          node.parentElement.scrollIntoView({block:'center', behavior:'instant'});
+          return true;
+        }
+      }
+      return false;
+    })()""")
+
+
 def toast_shown(text):
     return P.dom("Array.from(document.querySelectorAll('#toasts > *'), n => n.textContent.trim()).join('|')").find(text) >= 0
 
@@ -234,6 +250,7 @@ def hold_with_captions():
         touch("touchEnd")
     wait_for(lambda: notes_saved(spoken), bool, "the sentence saved as a note", 25, 0.25)
     wait_for(lambda: toast_shown("已存进碎碎念"), bool, "saved confirmation", 10, 0.05)
+    wait_for(lambda: show_note(spoken), bool, "saved note in the list", 10, 0.2)
     capture("03-saved-after-release", "松手后：这句话存进碎碎念")
     probe = P.dom("({presses:__fakeSpeech.presses, events:__fakeSpeech.events, chunks:__fakeSpeech.chunks, "
                   "hints:__fakeSpeech.hints, tracks:__fakeSpeech.tracks, sent:__fakeSpeech.sent, answer:__fakeSpeech.answer})")
@@ -263,7 +280,11 @@ def hold_with_captions():
     assert finished["streamInterrupted"] is False and finished["chunks"] == probe["chunks"], finished
     assert all(c["mime"] == "audio/mp4" and c["status"] == 200 for c in transcribed), transcribed
     assert not toast_shown("没有听清")
-    assert '{"type":"input_audio_buffer.commit"}' in probe["sent"], probe["sent"]
+    if transcribed:
+        # The page let go of the captions at release because more than 1.5 s of audio was still queued for them.
+        assert result["audio_queued_before_captions_ms"] > 1000 and probe["sent"] == [], result
+    else:
+        assert '{"type":"input_audio_buffer.commit"}' in probe["sent"], probe["sent"]
     assert shot["overlay"]["ready"], shot
 
 
@@ -286,6 +307,7 @@ def tap_with_refused_captions():
     quick_tap(button_point())
     wait_for(lambda: notes_saved(WHOLE_TEXT), bool, "whole recording transcribed and saved", 30, 0.25)
     wait_for(lambda: toast_shown("已存进碎碎念"), bool, "saved confirmation", 10, 0.05)
+    wait_for(lambda: show_note(WHOLE_TEXT), bool, "saved note in the list", 10, 0.2)
     capture("05-whole-recording-saved", "再点一下：整段录音转成文字存进碎碎念，没有出现「没有听清」")
     events = P.dom("__fakeSpeech.events")[before:]
     finished = next(e for e in events if e.get("event") == "finished")
