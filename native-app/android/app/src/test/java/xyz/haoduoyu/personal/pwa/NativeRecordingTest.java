@@ -384,6 +384,18 @@ public class NativeRecordingTest {
         assertEquals(0, cache.getRoot().list().length);
     }
 
+    @Test public void captionsTurnedOffDuringThePermissionPromptNeverStart() throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", "x").put("stream", true),
+                true, false, () -> prompts++);
+        voice.command(new JSONObject().put("action", "stream-off").put("id", "x"), true, true, () -> {});
+        voice.permission(true);
+        assertEquals("started", events.get(0).getString("event"));
+        assertNull(tap);
+        idleFor(600);
+        command("x", "stop", true);
+        assertFalse(awaitFinished().has("chunks"));
+    }
+
     @Test public void captionsStartAfterThePermissionPrompt() throws Exception {
         voice.command(new JSONObject().put("action", "start").put("id", "g").put("stream", true),
                 true, false, () -> prompts++);

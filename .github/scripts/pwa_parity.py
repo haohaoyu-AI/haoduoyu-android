@@ -935,11 +935,11 @@ def active_recordings():
     clients, active = [], False
     for line in section.splitlines():
         line = line.strip()
-        state = re.match(r"riid \d+; active (true|false)", line)
+        state = re.match(r"riid \d+; active\?? (true|false)", line)
         if state:
             active = state[1] == "true"
         elif active and line.startswith("session:") and f" uid:{uid[1]} " in line:
-            source = re.search(r"source client=(\S+)", line)
+            source = re.search(r"source client=([A-Z_]+)", line)
             clients.append({"source": source[1] if source else None, "silenced": "silenced:true" in line,
                             "reported": "silenced:" in line})
             active = False

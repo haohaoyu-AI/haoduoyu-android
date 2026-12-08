@@ -179,7 +179,10 @@ final class NativeRecording {
         } else if (key.equals(id)) {
             if ("cancel".equals(action)) cancel();
             else if ("stop".equals(action)) finish("stop");
-            else if ("stream-off".equals(action)) endStream(null);
+            else if ("stream-off".equals(action)) {
+                wantsStream = false; // Also when it arrives while the permission prompt is open.
+                endStream(null);
+            }
         }
     }
 
