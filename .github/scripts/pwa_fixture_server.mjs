@@ -34,12 +34,35 @@ const dataset = JSON.parse(await readFile(datasetPath, 'utf8'));
 const types = {html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
   svg: 'image/svg+xml', webmanifest: 'application/manifest+json', png: 'image/png'};
 const files = new Set(['index.html', 'app.js', 'tokens.css', 'style.css', 'memos.css', 'glass.css', 'workbench.css', 'mobile.css',
-  'sw.js', 'skin-init.js', 'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']);
+  'sw.js', 'skin-init.js', 'sw-update.css', 'offline.css', 'review.css', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'native-record-pcm.js']);
 const app = await fixture(null, {persist: false, origin});
 const session = await app.login();
 const owner = (await app.request('/api/v1/auth/me', {session})).data.id;
 const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owner, MEMOS_OWNER_ID: owner,
   PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: owner, PUBLIC_BUSINESS_ACCOUNT_IDS: '[]'};
+// Voice walkthrough only (VOICE_WALKTHROUGH=1): the site's own /speech/realtime handler runs unchanged, and its two
+// OpenAI requests (client_secrets, then calls) are answered here. POST /__speech?mode=fail makes OpenAI refuse the
+// session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
+// Nothing leaves the runner.
+const walkthrough = process.env.VOICE_WALKTHROUGH === '1';
+const voice = {mode: 'ok', calls: [], transcript: '明早八点去取快递'};
+if (walkthrough) {
+  environment.OPENAI_API_KEY = 'synthetic-walkthrough-placeholder';
+  environment.SPEECH_FETCH = async (url, init = {}) => {
+    const step = url.endsWith('/client_secrets') ? 'secret' : url.endsWith('/calls') ? 'call' : 'other';
+    let session = null;
+    if (step === 'secret') try { session = JSON.parse(init.body).session; } catch { /* recorded as null */ }
+    voice.calls.push({step, mode: voice.mode, session, contentType: init.headers?.['Content-Type'] ?? null,
+      bearer: /^Bearer ek_synthetic/.test(init.headers?.Authorization || '') ? 'temporary key' : 'server key', at: NativeDate.now()});
+    if (step === 'secret' && voice.mode === 'fail')
+      return Response.json({error: {type: 'invalid_request_error', code: 'synthetic_refusal', message: 'synthetic'}}, {status: 400});
+    if (step === 'secret') return Response.json({value: 'ek_synthetic_walkthrough', expires_at: Math.floor(NativeDate.now() / 1000) + 60});
+    if (step === 'call') return new Response('v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=synthetic\r\nt=0 0\r\n',
+      {status: 201, headers: {'Content-Type': 'application/sdp'}});
+    return new Response('', {status: 404});
+  };
+}
 
 async function send(method, path, body) {
   const response = await worker.fetch(new Request(origin + path, {method,
@@ -160,6 +183,13 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end(JSON.stringify(interrupted));
       return;
     }
+    if (url.pathname === '/__speech' && walkthrough) {
+      if (incoming.method === 'POST' && ['ok', 'fail'].includes(url.searchParams.get('mode'))) voice.mode = url.searchParams.get('mode');
+      if (incoming.method === 'POST' && url.searchParams.get('transcript')) voice.transcript = url.searchParams.get('transcript').slice(0, 200);
+      outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+      outgoing.end(JSON.stringify(voice));
+      return;
+    }
     if (url.pathname === '/__calls') {
       outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify(calls));
@@ -176,7 +206,7 @@ const server = createServer(async (incoming, outgoing) => {
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
       const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
-        ? Response.json({data:{text:'合成语音'}}) : null;
+        ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
       const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,

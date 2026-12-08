@@ -1,5 +1,6 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONObject;
@@ -12,11 +13,14 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowMediaRecorder;
 import java.nio.file.Files;
 import java.io.File;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -24,23 +28,56 @@ import static org.junit.Assert.*;
 public class NativeRecordingTest {
     @Rule public TemporaryFolder cache = new TemporaryFolder();
     private final List<JSONObject> events = new ArrayList<>();
+    private final List<String> calls = new ArrayList<>();
     private NativeRecording voice;
     private int prompts;
+    private boolean recorderSilenced;
+    private Runnable recorderFailed;
+    private FakeTap tap;
 
-    private NativeRecording.ChunkSink capturedChunk;
-
-    private Runnable onStop = () -> {};
-
-    private NativeRecording.Capture fakeCapture() {
-        return new NativeRecording.Capture() {
-            @Override public void start(File file, NativeRecording.ChunkSink chunk, Runnable failed) { capturedChunk = chunk; }
-            @Override public void stop() { onStop.run(); }
-            @Override public void release() {}
-        };
+    private final class FakeRecorder implements NativeRecording.Recorder {
+        @Override public void start() { calls.add("recorder.start"); }
+        @Override public void stop() { calls.add("recorder.stop"); }
+        @Override public void release() { calls.add("recorder.release"); }
+        @Override public boolean silenced() { return recorderSilenced; }
     }
 
+    private final class FakeTap implements NativeRecording.Tap {
+        NativeRecording.ChunkSink sink;
+        Consumer<String> failed;
+        boolean silenced, joined = true;
+        Runnable onStop = () -> {};
+        @Override public void start(NativeRecording.ChunkSink sink, Consumer<String> failed) {
+            calls.add("tap.start");
+            this.sink = sink;
+            this.failed = failed;
+        }
+        @Override public boolean stop() {
+            calls.add("tap.stop");
+            onStop.run();
+            return joined;
+        }
+        @Override public void release() { calls.add("tap.release"); }
+        @Override public boolean silenced() { return silenced; }
+    }
+
+    private NativeRecording.Recorder recorder(File file, Runnable failed) {
+        calls.add("recorder.prepare");
+        recorderFailed = failed;
+        return new FakeRecorder();
+    }
+
+    private NativeRecording.Tap openTap() {
+        tap = new FakeTap();
+        return tap;
+    }
+
+    private static Handler main() { return new Handler(Looper.getMainLooper()); }
+    private static void idle() { Shadows.shadowOf(Looper.getMainLooper()).idle(); }
+    private static void idleFor(long ms) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); }
+
     @Before public void setup() {
-        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add, this::fakeCapture);
+        voice = new NativeRecording(main(), cache.getRoot(), events::add, this::recorder, this::openTap);
         voice.resumeDelivery();
     }
     @After public void close() { voice.leaveDocument(); }
@@ -48,6 +85,11 @@ public class NativeRecordingTest {
     private void command(String id, String action, boolean allowed) throws Exception {
         voice.command(new JSONObject().put("action", action).put("id", id).put("maxMs", 900000),
                 true, allowed, () -> prompts++);
+    }
+
+    private void startStream(String id) throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", id).put("stream", true),
+                true, true, () -> fail("unexpected permission prompt"));
     }
 
     private void started() throws Exception {
@@ -61,7 +103,7 @@ public class NativeRecordingTest {
     private void finished(String reason) throws Exception {
         for (int retry = 0; events.size() < 2 && retry < 200; retry++) {
             Thread.sleep(5);
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            idle();
         }
         JSONObject reply = events.get(1);
         assertEquals("finished", reply.getString("event"));
@@ -72,39 +114,9 @@ public class NativeRecordingTest {
         assertTrue(voice.hasPending());
     }
 
-    @Test public void optInChunksAreSequentialAndStopWhenPaused() throws Exception {
-        voice.command(new JSONObject().put("action", "start").put("id", "stream").put("stream", true),
-                true, true, () -> fail("unexpected permission prompt"));
-        capturedChunk.accept(new byte[]{1, 2}, 2);
-        capturedChunk.accept(new byte[]{3, 4}, 2);
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertEquals("started", events.get(0).getString("event"));
-        for (int i = 0; i < 2; i++) {
-            JSONObject chunk = events.get(i + 1);
-            assertEquals("stream", chunk.getString("id"));
-            assertEquals("chunk", chunk.getString("event"));
-            assertEquals(i, chunk.getInt("seq"));
-            assertEquals(16000, chunk.getInt("sampleRate"));
-            assertEquals(i == 0 ? "AQI=" : "AwQ=", chunk.getString("pcm16"));
-        }
-        capturedChunk.accept(new byte[]{5, 6}, 2);
-        voice.pauseDelivery();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
-        voice.resumeDelivery(); // onPause without onStop: capture stays alive.
-        capturedChunk.accept(new byte[]{7, 8}, 2);
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-        assertEquals(3, events.size());
-        command("stream", "stop", true);
-        JSONObject finished = awaitFinished();
-        assertEquals(3, events.indexOf(finished));
-        assertEquals(2, finished.getInt("chunks"));
-        assertEquals(2, finished.getLong("totalSamples"));
-        assertTrue(finished.getBoolean("streamInterrupted"));
-    }
-
     private JSONObject awaitFinished() throws Exception {
         for (int retry = 0; retry < 200; retry++) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            idle();
             for (JSONObject event : events) {
                 if ("finished".equals(event.getString("event"))) return event;
             }
@@ -113,25 +125,179 @@ public class NativeRecordingTest {
         throw new AssertionError("missing finished");
     }
 
-    @Test public void stopFlushesFinalPartialBlockBeforeCommittingStreamCounts() throws Exception {
-        voice.command(new JSONObject().put("action", "start").put("id", "tail").put("stream", true),
-                true, true, () -> fail("unexpected permission prompt"));
-        capturedChunk.accept(new byte[3200], 3200);
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-        onStop = () -> capturedChunk.accept(new byte[3200], 64);
-        command("tail", "stop", true);
+    private JSONObject only(String name) throws Exception {
+        JSONObject found = null;
+        for (JSONObject event : events) {
+            if (!name.equals(event.getString("event"))) continue;
+            assertNull("more than one " + name, found);
+            found = event;
+        }
+        assertNotNull("missing " + name, found);
+        return found;
+    }
+
+    @Test public void wholeRecordingIsThe525MediaRecorderPreparedBeforeThePress() throws Exception {
+        FileRecorder[] made = new FileRecorder[1];
+        voice.leaveDocument();
+        voice = new NativeRecording(main(), cache.getRoot(), events::add,
+                (file, failed) -> made[0] = new FileRecorder(file, failed), this::openTap);
+        voice.resumeDelivery();
+        voice.warm();
+        ShadowMediaRecorder recorder = Shadows.shadowOf(made[0].recorder);
+        assertEquals(ShadowMediaRecorder.STATE_PREPARED, recorder.getState());
+        assertEquals(MediaRecorder.AudioSource.MIC, recorder.getAudioSource());
+        assertEquals(MediaRecorder.OutputFormat.MPEG_4, recorder.getOutputFormat());
+        assertEquals(MediaRecorder.AudioEncoder.AAC, recorder.getAudioEncoder());
+        assertEquals(1, recorder.getAudioChannels());
+        assertEquals(16000, recorder.getAudioSamplingRate());
+        assertEquals(32000, recorder.getAudioEncodingBitRate());
+        assertEquals(cache.getRoot().listFiles()[0].getAbsolutePath(), recorder.getOutputPath());
+        command("a", "start", true);
+        assertEquals(ShadowMediaRecorder.STATE_RECORDING, recorder.getState());
+        assertEquals("started", events.get(0).getString("event"));
+        assertNull("no caption microphone without a stream request", tap);
+        idleFor(600);
+        Files.write(cache.getRoot().listFiles()[0].toPath(), new byte[]{1,2,3});
+        command("a", "stop", true);
+        finished("stop");
+        assertEquals(ShadowMediaRecorder.STATE_RELEASED, recorder.getState());
+    }
+
+    @Test public void captionsUseASecondMicrophoneOnlyAfterTheWholeRecordingStarted() throws Exception {
+        voice.warm();
+        startStream("s");
+        assertEquals(Arrays.asList("recorder.prepare", "recorder.start", "tap.start"), calls);
+        assertEquals("started", events.get(0).getString("event"));
+        tap.sink.accept(new byte[]{1, 2}, 2);
+        tap.sink.accept(new byte[]{3, 4}, 2);
+        idle();
+        for (int i = 0; i < 2; i++) {
+            JSONObject chunk = events.get(i + 1);
+            assertEquals("s", chunk.getString("id"));
+            assertEquals("chunk", chunk.getString("event"));
+            assertEquals(i, chunk.getInt("seq"));
+            assertEquals(16000, chunk.getInt("sampleRate"));
+            assertEquals(i == 0 ? "AQI=" : "AwQ=", chunk.getString("pcm16"));
+        }
+        // stop() joins the reader; its final partial block is counted before the clip is committed.
+        tap.onStop = () -> tap.sink.accept(new byte[]{5, 6, 7, 8}, 2);
+        idleFor(600);
+        command("s", "stop", true);
         JSONObject finished = awaitFinished();
-        assertEquals(3, events.indexOf(finished));
-        assertEquals(1, events.get(2).getInt("seq"));
-        assertEquals(2, finished.getInt("chunks"));
-        assertEquals(1632, finished.getLong("totalSamples"));
+        assertEquals(4, events.indexOf(finished));
+        assertEquals("BQY=", events.get(3).getString("pcm16"));
+        assertEquals(3, finished.getInt("chunks"));
+        assertEquals(3, finished.getLong("totalSamples"));
         assertFalse(finished.getBoolean("streamInterrupted"));
+        assertTrue(calls.indexOf("tap.stop") < calls.indexOf("recorder.stop"));
+    }
+
+    @Test public void captionFailureKeepsTheWholeRecording() throws Exception {
+        startStream("f");
+        tap.sink.accept(new byte[]{1, 2}, 2);
+        idle();
+        tap.failed.accept("M5");
+        idle();
+        JSONObject failure = only("stream-error");
+        assertEquals("f", failure.getString("id"));
+        assertEquals("M5", failure.getString("code"));
+        assertTrue(calls.contains("tap.release"));
+        assertFalse(calls.contains("recorder.release"));
+        tap.sink.accept(new byte[]{3, 4}, 2); // A late block from the closing reader is dropped.
+        idleFor(600);
+        Files.write(cache.getRoot().listFiles()[0].toPath(), new byte[]{1,2,3});
+        command("f", "stop", true);
+        JSONObject finished = awaitFinished();
+        assertEquals("AQID", finished.getString("base64"));
+        assertEquals(1, finished.getInt("chunks"));
+        assertTrue(finished.getBoolean("streamInterrupted"));
+        assertFalse(calls.contains("tap.stop"));
+    }
+
+    @Test public void pageCanTurnCaptionsOffWithoutAnError() throws Exception {
+        startStream("o");
+        voice.command(new JSONObject().put("action", "stream-off").put("id", "other"), true, true, () -> {});
+        assertFalse(calls.contains("tap.release"));
+        voice.command(new JSONObject().put("action", "stream-off").put("id", "o"), true, true, () -> {});
+        assertTrue(calls.contains("tap.release"));
+        tap.sink.accept(new byte[]{1, 2}, 2);
+        idleFor(600);
+        command("o", "stop", true);
+        JSONObject finished = awaitFinished();
+        assertEquals(0, finished.getInt("chunks"));
+        assertTrue(finished.getBoolean("streamInterrupted"));
+        for (JSONObject event : events) assertNotEquals("stream-error", event.getString("event"));
+    }
+
+    @Test public void mutedWholeRecordingEndsCaptionsAtOnce() throws Exception {
+        startStream("m");
+        recorderSilenced = true;
+        idleFor(NativeRecording.SILENCE_CHECK_MS);
+        assertEquals("M3", only("stream-error").getString("code"));
+        assertTrue(calls.contains("tap.release"));
+        assertEquals(1, Arrays.stream(cache.getRoot().list()).filter(name -> name.endsWith(".m4a")).count());
+    }
+
+    @Test public void mutedCaptionMicrophoneEndsCaptionsAfterTwoChecks() throws Exception {
+        startStream("q");
+        tap.silenced = true;
+        idleFor(NativeRecording.SILENCE_CHECK_MS);
+        for (JSONObject event : events) assertNotEquals("stream-error", event.getString("event"));
+        idleFor(NativeRecording.SILENCE_CHECK_MS);
+        assertEquals("M4", only("stream-error").getString("code"));
+    }
+
+    @Test public void captionsWithoutASecondMicrophoneReportUnsupported() throws Exception {
+        voice.leaveDocument();
+        voice = new NativeRecording(main(), cache.getRoot(), events::add, this::recorder, null);
+        voice.resumeDelivery();
+        startStream("u");
+        assertEquals("started", events.get(0).getString("event"));
+        assertEquals("M0", events.get(1).getString("code"));
+        assertEquals("stream-error", events.get(1).getString("event"));
+    }
+
+    @Test public void pausedPageStopsCaptionsButNotTheRecording() throws Exception {
+        startStream("p");
+        tap.sink.accept(new byte[]{1, 2}, 2);
+        idle();
+        tap.sink.accept(new byte[]{3, 4}, 2);
+        voice.pauseDelivery();
+        idle();
+        assertTrue(calls.contains("tap.release"));
+        voice.resumeDelivery(); // onPause without onStop: the whole recording keeps going.
+        tap.sink.accept(new byte[]{5, 6}, 2);
+        idleFor(600);
+        assertEquals(2, events.size());
+        command("p", "stop", true);
+        JSONObject finished = awaitFinished();
+        assertEquals(1, finished.getInt("chunks"));
+        assertEquals(1, finished.getLong("totalSamples"));
+        assertTrue(finished.getBoolean("streamInterrupted"));
+    }
+
+    @Test public void slowCaptionReaderMarksTheStreamInterrupted() throws Exception {
+        startStream("w");
+        tap.joined = false;
+        idleFor(600);
+        command("w", "stop", true);
+        assertTrue(awaitFinished().getBoolean("streamInterrupted"));
+    }
+
+    @Test public void recorderErrorEndsTheSessionWithoutCaptions() throws Exception {
+        startStream("e");
+        recorderFailed.run();
+        idle();
+        assertEquals("io", only("error").getString("code"));
+        assertTrue(calls.contains("tap.release"));
+        assertTrue(calls.contains("recorder.release"));
+        assertFalse(voice.hasPending());
     }
 
     @Test public void stopReturnsRecording() throws Exception {
         started();
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-        assertNull(capturedChunk);
+        idleFor(600);
+        assertNull(tap);
         command("other", "stop", true);
         command("a", "stop", true);
         finished("stop");
@@ -160,7 +326,7 @@ public class NativeRecordingTest {
         voice.pauseDelivery();
         voice.background();
         voice.leaveDocument();
-        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add, this::fakeCapture);
+        voice = new NativeRecording(main(), cache.getRoot(), events::add, this::recorder, this::openTap);
         voice.resumeDelivery();
         voice.resumeDelivery();
         finished("background");
@@ -182,7 +348,7 @@ public class NativeRecordingTest {
 
     @Test public void stopBeforeSixHundredMillisecondsReportsShort() throws Exception {
         started();
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(599));
+        idleFor(599);
         command("a", "stop", true);
         assertEquals("short", events.get(1).getString("code"));
         assertFalse(voice.hasPending());
@@ -191,9 +357,9 @@ public class NativeRecordingTest {
 
     @Test public void capsDurationAtTenMinutes() throws Exception {
         started();
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(599999));
+        idleFor(599999);
         assertEquals(1, events.size());
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        idleFor(1);
         finished("max");
         assertEquals(600000, events.get(1).getLong("durationMs"));
     }
@@ -216,5 +382,30 @@ public class NativeRecordingTest {
         voice.permission(false);
         assertEquals("permission", events.get(1).getString("code"));
         assertEquals(0, cache.getRoot().list().length);
+    }
+
+    @Test public void captionsTurnedOffDuringThePermissionPromptNeverStart() throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", "x").put("stream", true),
+                true, false, () -> prompts++);
+        voice.command(new JSONObject().put("action", "stream-off").put("id", "x"), true, true, () -> {});
+        voice.permission(true);
+        assertEquals("started", events.get(0).getString("event"));
+        assertNull(tap);
+        idleFor(600);
+        command("x", "stop", true);
+        assertFalse(awaitFinished().has("chunks"));
+    }
+
+    @Test public void captionsStartAfterThePermissionPrompt() throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", "g").put("stream", true),
+                true, false, () -> prompts++);
+        assertEquals(1, prompts);
+        assertNull(tap);
+        voice.permission(true);
+        assertEquals("started", events.get(0).getString("event"));
+        assertNotNull(tap);
+        tap.sink.accept(new byte[]{1, 2}, 2);
+        idle();
+        assertEquals("chunk", events.get(1).getString("event"));
     }
 }

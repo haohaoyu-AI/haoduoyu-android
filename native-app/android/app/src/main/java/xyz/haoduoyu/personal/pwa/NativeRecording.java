@@ -1,44 +1,76 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Base64;
+import java.io.File;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.io.File;
-import java.io.IOException;
-import java.util.function.Consumer;
 
-/** One foreground recording. All control operations run on the activity's main looper. */
+/**
+ * One foreground recording. All control operations run on the activity's main looper.
+ *
+ * <p>The whole recording always uses the 5.2.5 MediaRecorder. When the page asks for live captions,
+ * Android 10 and later also run a second microphone client whose 16 kHz PCM reaches the page in
+ * 100 ms chunks. Trouble on that side only ends the captions ("stream-error" with a short code);
+ * it never stops or replaces the whole recording.
+ */
 final class NativeRecording {
     static final int MAX_MS = 600000;
+    static final int RATE = 16000;
+    /** Android 10 is the first version that lets two clients of one app record at once. */
+    static final boolean LIVE_SUPPORTED = Build.VERSION.SDK_INT >= 29;
+    static final long SILENCE_CHECK_MS = 250;
+
+    interface Recorder {
+        void start() throws IOException;
+        void stop() throws IOException;
+        void release();
+        /** True while Android feeds this client silence because another client holds the microphone. */
+        boolean silenced();
+    }
+
+    interface RecorderFactory { Recorder prepare(File file, Runnable failed) throws IOException; }
+
+    interface ChunkSink { void accept(byte[] pcm, int length); }
+
+    interface Tap {
+        /** Opens and reads the microphone off the main thread; failed receives a code such as "M2". */
+        void start(ChunkSink sink, Consumer<String> failed);
+        /** Ends capture once the final partial block reached the sink; false if that took too long. */
+        boolean stop();
+        /** Ends capture without waiting. */
+        void release();
+        boolean silenced();
+    }
+
+    interface TapFactory { Tap open(); }
+
     private final Handler handler;
     private final PendingRecordings pending;
     private final HashSet<String> sent = new HashSet<>();
     private boolean deliveryReady, encoding;
     private int deliveryEpoch;
     private final Consumer<JSONObject> deliver;
+    private final RecorderFactory recorders;
+    private final TapFactory taps;
     private final Runnable limit = () -> finish("max");
-    interface ChunkSink { void accept(byte[] pcm, int length); }
-
-    interface Capture {
-        void start(File file, ChunkSink chunk, Runnable failed) throws IOException;
-        void stop() throws IOException;
-        void release();
-    }
-
-    interface CaptureFactory { Capture open() throws IOException; }
-
-    private final CaptureFactory factory;
-    private Capture recorder;
+    private final Runnable silenceCheck = this::checkSilence;
+    private Recorder recorder;
+    private int recorderToken;
+    private Tap tap;
+    private int tapSilentChecks;
     private LiveStream stream;
     private volatile int chunkGeneration;
     private File file;
     private String id;
-    private boolean recording;
+    private boolean recording, wantsStream;
     private int maxMs;
     private long began;
 
@@ -48,8 +80,11 @@ final class NativeRecording {
         final ConcurrentLinkedQueue<byte[]> waiting = new ConcurrentLinkedQueue<>();
         long samples;
         int chunks;
+        boolean ended;
 
         LiveStream(String key) { this.key = key; }
+
+        boolean interrupted() { return ended || generation != chunkGeneration; }
 
         @Override public void accept(byte[] pcm, int length) {
             // The capture thread reuses its PCM buffer after this call.
@@ -59,13 +94,13 @@ final class NativeRecording {
         }
 
         void flush() {
-            if (generation != chunkGeneration) {
+            if (interrupted()) {
                 waiting.clear();
                 return;
             }
             byte[] pcm;
             while ((pcm = waiting.poll()) != null) {
-                deliver.accept(event(key, "chunk", "seq", chunks, "sampleRate", PcmCapture.RATE,
+                deliver.accept(event(key, "chunk", "seq", chunks, "sampleRate", RATE,
                         "pcm16", Base64.encodeToString(pcm, Base64.NO_WRAP)));
                 chunks++;
                 samples += pcm.length / 2;
@@ -74,14 +109,16 @@ final class NativeRecording {
     }
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver) {
-        this(handler, cache, deliver, PcmCapture::new);
+        this(handler, cache, deliver, FileRecorder::new, LIVE_SUPPORTED ? LiveTap::new : null);
     }
 
-    NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver, CaptureFactory factory) {
-        this.factory = factory;
+    NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver,
+            RecorderFactory recorders, TapFactory taps) {
         this.handler = handler;
         this.pending = new PendingRecordings(cache);
         this.deliver = deliver;
+        this.recorders = recorders;
+        this.taps = taps;
     }
 
     private static JSONObject event(String id, String name, Object... fields) {
@@ -105,7 +142,17 @@ final class NativeRecording {
 
     private void prepare() throws IOException {
         file = pending.temporary();
-        recorder = factory.open();
+        int token = ++recorderToken;
+        recorder = recorders.prepare(file, () -> handler.post(() -> {
+            if (token == recorderToken) recorderFailed();
+        }));
+    }
+
+    private void recorderFailed() {
+        if (recorder == null) return;
+        String failed = id;
+        clear();
+        if (failed != null) deliver.accept(error(failed, "io", "麦克风录音中断"));
     }
 
     void command(JSONObject data, boolean foreground, boolean allowed, Runnable requestPermission) {
@@ -124,15 +171,18 @@ final class NativeRecording {
                 deliver.accept(error(key, "permission", "请在应用内开始录音"));
             } else {
                 id = key;
-                chunkGeneration++;
-                stream = data.optBoolean("stream", false) ? new LiveStream(key) : null;
+                wantsStream = data.optBoolean("stream", false);
                 maxMs = Math.max(1, Math.min(MAX_MS, data.optInt("maxMs", MAX_MS)));
                 if (allowed) permission(true);
                 else requestPermission.run();
             }
         } else if (key.equals(id)) {
             if ("cancel".equals(action)) cancel();
-            if ("stop".equals(action)) finish("stop");
+            else if ("stop".equals(action)) finish("stop");
+            else if ("stream-off".equals(action)) {
+                wantsStream = false; // Also when it arrives while the permission prompt is open.
+                endStream(null);
+            }
         }
     }
 
@@ -146,12 +196,7 @@ final class NativeRecording {
         }
         try {
             if (recorder == null) prepare();
-            Capture source = recorder;
-            recorder.start(file, stream, () -> handler.post(() -> {
-                if (source != recorder) return;
-                clear();
-                deliver.accept(error(key, "io", "麦克风录音中断"));
-            }));
+            recorder.start();
             began = SystemClock.elapsedRealtime();
             recording = true;
             handler.postDelayed(limit, maxMs);
@@ -159,10 +204,61 @@ final class NativeRecording {
         } catch (SecurityException denied) {
             clear();
             deliver.accept(error(key, "permission", "未获得麦克风权限"));
+            return;
         } catch (IOException | RuntimeException failed) {
             clear();
             deliver.accept(error(key, "io", "无法开始录音"));
+            return;
         }
+        // The whole recording is already running; captions start after it and may fail on their own.
+        if (wantsStream) startStream(key);
+    }
+
+    private void startStream(String key) {
+        LiveStream owner = new LiveStream(key);
+        stream = owner;
+        if (taps == null) {
+            endStream("M0");
+            return;
+        }
+        try {
+            tap = taps.open();
+            tap.start(owner, code -> handler.post(() -> { if (stream == owner) endStream(code); }));
+        } catch (RuntimeException failed) {
+            endStream("M1");
+            return;
+        }
+        tapSilentChecks = 0;
+        handler.postDelayed(silenceCheck, SILENCE_CHECK_MS);
+    }
+
+    /** Ends the live captions only; the whole recording keeps going. A code tells the page why. */
+    private void endStream(String code) {
+        LiveStream ended = stream;
+        if (ended == null || ended.ended) return;
+        ended.ended = true;
+        ended.waiting.clear();
+        handler.removeCallbacks(silenceCheck);
+        if (tap != null) {
+            tap.release();
+            tap = null;
+        }
+        if (code != null) deliver.accept(event(ended.key, "stream-error", "code", code));
+    }
+
+    private void checkSilence() {
+        if (tap == null || stream == null || stream.ended) return;
+        // Some phones mute one of two clients. Never let the captions cost the whole recording.
+        if (recorder != null && recorder.silenced()) {
+            endStream("M3");
+            return;
+        }
+        tapSilentChecks = tap.silenced() ? tapSilentChecks + 1 : 0;
+        if (tapSilentChecks >= 2) {
+            endStream("M4");
+            return;
+        }
+        handler.postDelayed(silenceCheck, SILENCE_CHECK_MS);
     }
 
     void background() {
@@ -191,16 +287,20 @@ final class NativeRecording {
             deliver.accept(error(key, "short", "说得太短了，请再试一次"));
             return;
         }
+        handler.removeCallbacks(silenceCheck);
+        if (tap != null) {
+            // Join the caption reader first so its final partial block is part of the counts below.
+            if (!tap.stop()) stream.ended = true;
+            tap = null;
+        }
         try {
             recorder.stop();
             JSONObject finished;
             if (stream != null) {
-                // stop() joined the capture thread. Include its final partial block
-                // before committing the counts, even if its handler post is still queued.
                 stream.flush();
                 finished = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
                         "durationMs", duration, "reason", reason, "totalSamples", stream.samples,
-                        "chunks", stream.chunks, "streamInterrupted", stream.generation != chunkGeneration);
+                        "chunks", stream.chunks, "streamInterrupted", stream.interrupted());
             } else {
                 finished = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
                         "durationMs", duration, "reason", reason);
@@ -224,7 +324,13 @@ final class NativeRecording {
     }
 
     void pauseDelivery() {
+        // The page cannot keep its captions while paused. Free the second microphone client.
         chunkGeneration++;
+        handler.removeCallbacks(silenceCheck);
+        if (tap != null) {
+            tap.release();
+            tap = null;
+        }
         deliveryEpoch++;
         deliveryReady = false;
         sent.clear();
@@ -260,9 +366,15 @@ final class NativeRecording {
 
     private void clear() {
         chunkGeneration++;
-        stream = null;
         handler.removeCallbacks(limit);
+        handler.removeCallbacks(silenceCheck);
+        if (tap != null) {
+            tap.release();
+            tap = null;
+        }
+        stream = null;
         recording = false;
+        wantsStream = false;
         id = null;
         release();
     }
