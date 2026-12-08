@@ -251,7 +251,8 @@ public final class PwaShellActivity extends Activity {
                 + "if (detail?.type !== 'native-record') return;"
                 + "const {type, action, id, maxMs, stream} = detail;"
                 + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,nativeRecordStream:connected,version:"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,nativeRecordStream:"
+                + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
