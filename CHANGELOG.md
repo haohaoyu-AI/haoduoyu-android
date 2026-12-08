@@ -1,5 +1,10 @@
 # 更新日志
 
+## 5.2.7
+
+实时录音在设备支持时启用自动增益和降噪；只录整段时使用 5.2.5 的 MediaRecorder。
+
+
 这里记录影响手机使用、安装和数据同步的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## [未发布]

@@ -3,6 +3,8 @@ package xyz.haoduoyu.personal.pwa;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Process;
 
 import java.io.File;
@@ -14,6 +16,8 @@ final class PcmCapture implements NativeRecording.Capture {
     static final int RATE = 16000;
     private static final int BLOCK_BYTES = RATE / 10 * 2;
     private final AudioRecord mic;
+    private AutomaticGainControl gain;
+    private NoiseSuppressor suppressor;
     private Thread worker;
     private volatile boolean running;
     private volatile boolean discard;
@@ -29,6 +33,18 @@ final class PcmCapture implements NativeRecording.Capture {
             mic.release();
             throw new IOException("Microphone unavailable");
         }
+        try {
+            if (AutomaticGainControl.isAvailable()) {
+                gain = AutomaticGainControl.create(mic.getAudioSessionId());
+                if (gain != null) gain.setEnabled(true);
+            }
+        } catch (RuntimeException unavailable) { /* Optional device effect. */ }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                suppressor = NoiseSuppressor.create(mic.getAudioSessionId());
+                if (suppressor != null) suppressor.setEnabled(true);
+            }
+        } catch (RuntimeException unavailable) { /* Optional device effect. */ }
     }
 
     @Override public void start(File file, NativeRecording.ChunkSink chunk, Runnable failed) throws IOException {
@@ -89,6 +105,10 @@ final class PcmCapture implements NativeRecording.Capture {
     @Override public void release() {
         discard = true;
         try { halt(); }
-        finally { mic.release(); }
+        finally {
+            if (gain != null) gain.release();
+            if (suppressor != null) suppressor.release();
+            mic.release();
+        }
     }
 }

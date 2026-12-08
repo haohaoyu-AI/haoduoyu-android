@@ -961,6 +961,17 @@ def verify_native_record():
                 const decoded = await context.decodeAudioData(Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer);
                 nativeProbe.decodedSeconds = decoded.duration;
                 nativeProbe.channels = decoded.numberOfChannels;
+                const signal = decoded.getChannelData(0);
+                let energy = 0, quiet = 0, frames = 0;
+                for (let start = 0; start < signal.length; start += 320) {
+                    const frame = signal.subarray(start, start + 320);
+                    const square = frame.reduce((sum, x) => sum + x*x, 0);
+                    energy += square;
+                    if (square/frame.length < 0.0001) quiet++;
+                    frames++;
+                }
+                nativeProbe.rms = Math.sqrt(energy/signal.length);
+                nativeProbe.silentFraction = quiet/frames;
             }
         };
         window.nativeCommand = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
@@ -988,6 +999,27 @@ def verify_native_record():
     assert 75 <= clip["meanChunkMs"] <= 130, clip
     assert clip["reason"] == "background" and clip["mime"] == "audio/mp4" and clip["ext"] == "m4a", clip
     assert clip["header"] == "ftyp" and clip["bytes"] > 128 and clip["durationMs"] > 500, clip
+    # The non-stream path runs the 5.2.5 recorder on the same emulator and input.
+    dom("""(() => {
+        const receive = window.__haoduoyuNativeRecord;
+        window.__haoduoyuNativeRecord = async e => {
+            if (e.id === 'ci-reference') await receive(e);
+        };
+        window.referenceCommand = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
+            {detail:{type:'native-record', action, id:'ci-reference'}}));
+        window.nativeProbe = {chunks:[],sent:performance.now()};
+        referenceCommand('start');
+    })()""")
+    wait_value(lambda: dom("nativeProbe.event"), "started", "MediaRecorder reference started")
+    time.sleep(3)
+    dom("referenceCommand('stop')")
+    wait_value(lambda: dom("nativeProbe.decodedSeconds > 0"), True, "decode reference recording")
+    reference = dom("nativeProbe")
+    report["native_record_quality"] = {"reference_525":reference, "stream_527":clip}
+    save_report()
+    assert reference["rms"] > 0.01 and clip["rms"] >= reference["rms"] * 0.8, (reference, clip)
+    assert clip["silentFraction"] <= reference["silentFraction"] + 0.05, (reference, clip)
+    dom("referenceCommand('ack')")
     # Lose the page before it acknowledges, then recover the same bytes on restart.
     sh(f"am force-stop {PKG}")
     launch("recover unacknowledged audio", extra=EMULATOR_HOST)
@@ -1080,7 +1112,7 @@ def main():
     build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
     dom("location.assign('/__app_info')")
-    expected_info = {"atStart":True, "version":"5.2.6", "buildTime":build_time, "frozen":True, "protected":True}
+    expected_info = {"atStart":True, "version":"5.2.7", "buildTime":build_time, "frozen":True, "protected":True}
     wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
     report["app_metadata"] = expected_info
     save_report()

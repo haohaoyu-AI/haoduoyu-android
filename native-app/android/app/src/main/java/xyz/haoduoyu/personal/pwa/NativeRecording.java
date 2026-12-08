@@ -74,7 +74,7 @@ final class NativeRecording {
     }
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver) {
-        this(handler, cache, deliver, PcmCapture::new);
+        this(handler, cache, deliver, null);
     }
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver, CaptureFactory factory) {
@@ -105,7 +105,7 @@ final class NativeRecording {
 
     private void prepare() throws IOException {
         file = pending.temporary();
-        recorder = factory.open();
+        recorder = factory == null ? new PcmCapture() : factory.open();
     }
 
     void command(JSONObject data, boolean foreground, boolean allowed, Runnable requestPermission) {
@@ -145,7 +145,11 @@ final class NativeRecording {
             return;
         }
         try {
-            if (recorder == null) prepare();
+            if (factory == null && stream == null) {
+                release();
+                file = pending.temporary();
+                recorder = new FileCapture();
+            } else if (recorder == null) prepare();
             Capture source = recorder;
             recorder.start(file, stream, () -> handler.post(() -> {
                 if (source != recorder) return;
