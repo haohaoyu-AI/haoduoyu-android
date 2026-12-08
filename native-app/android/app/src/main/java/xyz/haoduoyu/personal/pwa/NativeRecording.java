@@ -1,6 +1,5 @@
 package xyz.haoduoyu.personal.pwa;
 
-import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.SystemClock;
 import java.util.HashSet;
@@ -17,10 +16,22 @@ final class NativeRecording {
     private final PendingRecordings pending;
     private final HashSet<String> sent = new HashSet<>();
     private boolean deliveryReady, encoding;
-    private int deliveryEpoch;
+    private volatile int deliveryEpoch;
     private final Consumer<JSONObject> deliver;
     private final Runnable limit = () -> finish("max");
-    private MediaRecorder recorder;
+    interface Capture {
+        void start(File file, Consumer<String> chunk, Runnable failed) throws IOException;
+        void stop() throws IOException;
+        void release();
+    }
+
+    interface CaptureFactory { Capture open() throws IOException; }
+
+    private final CaptureFactory factory;
+    private Capture recorder;
+    private boolean stream;
+    private int nextSeq;
+    private int chunkGeneration;
     private File file;
     private String id;
     private boolean recording;
@@ -28,6 +39,11 @@ final class NativeRecording {
     private long began;
 
     NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver) {
+        this(handler, cache, deliver, PcmCapture::new);
+    }
+
+    NativeRecording(Handler handler, File cache, Consumer<JSONObject> deliver, CaptureFactory factory) {
+        this.factory = factory;
         this.handler = handler;
         this.pending = new PendingRecordings(cache);
         this.deliver = deliver;
@@ -54,21 +70,7 @@ final class NativeRecording {
 
     private void prepare() throws IOException {
         file = pending.temporary();
-        recorder = new MediaRecorder();
-        recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-        recorder.setAudioChannels(1);
-        recorder.setAudioSamplingRate(16000);
-        recorder.setAudioEncodingBitRate(32000);
-        recorder.setOutputFile(file.getAbsolutePath());
-        recorder.setOnErrorListener((source, what, extra) -> {
-            if (source != recorder) return;
-            String failed = id;
-            clear();
-            if (failed != null) deliver.accept(error(failed, "io", "麦克风录音中断"));
-        });
-        recorder.prepare();
+        recorder = factory.open();
     }
 
     void command(JSONObject data, boolean foreground, boolean allowed, Runnable requestPermission) {
@@ -87,6 +89,9 @@ final class NativeRecording {
                 deliver.accept(error(key, "permission", "请在应用内开始录音"));
             } else {
                 id = key;
+                stream = data.optBoolean("stream", false);
+                nextSeq = 0;
+                chunkGeneration++;
                 maxMs = Math.max(1, Math.min(MAX_MS, data.optInt("maxMs", MAX_MS)));
                 if (allowed) permission(true);
                 else requestPermission.run();
@@ -107,7 +112,21 @@ final class NativeRecording {
         }
         try {
             if (recorder == null) prepare();
-            recorder.start();
+            Capture source = recorder;
+            int generation = chunkGeneration;
+            Consumer<String> chunk = stream ? pcm -> {
+                int epoch = deliveryEpoch;
+                handler.post(() -> {
+                    if (generation == chunkGeneration && epoch == deliveryEpoch && deliveryReady)
+                        deliver.accept(event(key, "chunk", "seq", nextSeq++, "sampleRate", PcmCapture.RATE, "pcm16", pcm));
+                });
+            } : null;
+            recorder.start(file, chunk, () -> handler.post(() -> {
+                if (source != recorder) return;
+                chunkGeneration++;
+                clear();
+                deliver.accept(error(key, "io", "麦克风录音中断"));
+            }));
             began = SystemClock.elapsedRealtime();
             recording = true;
             handler.postDelayed(limit, maxMs);
@@ -127,11 +146,13 @@ final class NativeRecording {
     }
 
     void leaveDocument() {
+        chunkGeneration++;
         pauseDelivery();
         clear();
     }
 
     private void cancel() {
+        chunkGeneration++;
         String key = id;
         clear();
         deliver.accept(event(key, "canceled"));
@@ -143,6 +164,7 @@ final class NativeRecording {
         String key = id;
         long duration = Math.min(maxMs, SystemClock.elapsedRealtime() - began);
         if ("stop".equals(reason) && duration < 600) {
+            chunkGeneration++;
             clear();
             deliver.accept(error(key, "short", "说得太短了，请再试一次"));
             return;

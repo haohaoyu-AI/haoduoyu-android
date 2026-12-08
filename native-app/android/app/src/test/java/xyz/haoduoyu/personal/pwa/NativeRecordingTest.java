@@ -13,6 +13,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import java.nio.file.Files;
+import java.io.File;
+import java.util.function.Consumer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,8 +28,18 @@ public class NativeRecordingTest {
     private NativeRecording voice;
     private int prompts;
 
+    private Consumer<String> capturedChunk;
+
+    private NativeRecording.Capture fakeCapture() {
+        return new NativeRecording.Capture() {
+            @Override public void start(File file, Consumer<String> chunk, Runnable failed) { capturedChunk = chunk; }
+            @Override public void stop() {}
+            @Override public void release() {}
+        };
+    }
+
     @Before public void setup() {
-        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add);
+        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add, this::fakeCapture);
         voice.resumeDelivery();
     }
     @After public void close() { voice.leaveDocument(); }
@@ -59,9 +71,31 @@ public class NativeRecordingTest {
         assertTrue(voice.hasPending());
     }
 
+    @Test public void optInChunksAreSequentialAndStopWhenPaused() throws Exception {
+        voice.command(new JSONObject().put("action", "start").put("id", "stream").put("stream", true),
+                true, true, () -> fail("unexpected permission prompt"));
+        capturedChunk.accept("AQI=");
+        capturedChunk.accept("AwQ=");
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("started", events.get(0).getString("event"));
+        for (int i = 0; i < 2; i++) {
+            JSONObject chunk = events.get(i + 1);
+            assertEquals("stream", chunk.getString("id"));
+            assertEquals("chunk", chunk.getString("event"));
+            assertEquals(i, chunk.getInt("seq"));
+            assertEquals(16000, chunk.getInt("sampleRate"));
+            assertEquals(i == 0 ? "AQI=" : "AwQ=", chunk.getString("pcm16"));
+        }
+        capturedChunk.accept("BQY=");
+        voice.pauseDelivery();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(3, events.size());
+    }
+
     @Test public void stopReturnsRecording() throws Exception {
         started();
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
+        assertNull(capturedChunk);
         command("other", "stop", true);
         command("a", "stop", true);
         finished("stop");
@@ -88,7 +122,7 @@ public class NativeRecordingTest {
         voice.pauseDelivery();
         voice.background();
         voice.leaveDocument();
-        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add);
+        voice = new NativeRecording(new Handler(Looper.getMainLooper()), cache.getRoot(), events::add, this::fakeCapture);
         voice.resumeDelivery();
         voice.resumeDelivery();
         finished("background");

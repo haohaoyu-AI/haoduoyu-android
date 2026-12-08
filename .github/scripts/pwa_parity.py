@@ -930,30 +930,48 @@ def verify_native_record():
     dom("location.assign('/__app_info')")
     wait_value(lambda: dom("location.pathname"), "/__app_info", "standalone document")
     time.sleep(16)
-    assert dom("window.HaoduoyuApp.nativeRecord") is True
+    assert dom("window.HaoduoyuApp.nativeRecord && window.HaoduoyuApp.nativeRecordStream") is True
     dom("""(() => {
-        window.nativeProbe = {};
-        window.__haoduoyuNativeRecord = ({event, base64, mime, ext, reason, durationMs, code}) => {
+        window.nativeProbe = {chunks:[]};
+        window.__haoduoyuNativeRecord = async ({id, event, base64, mime, ext, reason, durationMs, code,
+                                                seq, sampleRate, pcm16}) => {
+            if (event === 'chunk') {
+                nativeProbe.chunks.push({id, seq, sampleRate, bytes:atob(pcm16).length, at:performance.now()});
+                return;
+            }
             Object.assign(nativeProbe, {event, mime, ext, reason, durationMs, code});
             if (event === 'started') nativeProbe.startMs = performance.now() - nativeProbe.sent;
             if (base64) {
                 const bytes = atob(base64);
                 nativeProbe.bytes = bytes.length;
                 nativeProbe.header = bytes.slice(4, 8);
+                const context = new OfflineAudioContext(1, 1, 16000);
+                const decoded = await context.decodeAudioData(Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer);
+                nativeProbe.decodedSeconds = decoded.duration;
+                nativeProbe.channels = decoded.numberOfChannels;
             }
         };
         window.nativeCommand = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
-          {detail:{type:'native-record', id:'ci-voice', action, maxMs:600000}}));
+          {detail:{type:'native-record', id:'ci-voice', action, stream:true, maxMs:600000}}));
         nativeProbe.sent = performance.now();
         nativeCommand('start');
     })()""")
     wait_value(lambda: dom("nativeProbe.event"), "started", "Android started recording")
-    time.sleep(1)
+    time.sleep(3)
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1)
     sh(f"am start -W -n {PKG}/{LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
     wait_value(lambda: dom("nativeProbe.event"), "finished", "Android returned the clip")
+    wait_value(lambda: dom("nativeProbe.decodedSeconds > 0"), True, "decode actual AAC file")
     clip = dom("nativeProbe")
+    chunks = clip["chunks"]
+    assert clip["startMs"] < 300 and clip["channels"] == 1 and clip["decodedSeconds"] > 2, clip
+    assert len(chunks) >= 20 and [c["seq"] for c in chunks] == list(range(len(chunks))), chunks
+    assert all(c["sampleRate"] == 16000 and c["id"] == "ci-voice" and c["bytes"] == 3200 for c in chunks), chunks
+    intervals = sorted(b["at"] - a["at"] for a, b in zip(chunks, chunks[1:]))
+    clip["medianChunkMs"] = intervals[len(intervals) // 2]
+    clip["meanChunkMs"] = sum(intervals) / len(intervals)
+    assert 75 <= clip["meanChunkMs"] <= 130, clip
     assert clip["reason"] == "background" and clip["mime"] == "audio/mp4" and clip["ext"] == "m4a", clip
     assert clip["header"] == "ftyp" and clip["bytes"] > 128 and clip["durationMs"] > 500, clip
     # Lose the page before it acknowledges, then recover the same bytes on restart.
@@ -968,11 +986,12 @@ def verify_native_record():
                "same clip delivered after process death")
     # Exercise the actual encoder and the automatic ten-minute cutoff, including the MP4 container.
     dom("""(() => {
-        window.longClip = {};
+        window.longClip = {chunks:0};
         const send = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
           {detail:{type:'native-record', action, id:'ci-ten-minutes', maxMs:600000}}));
         window.__haoduoyuNativeRecord = e => {
             if (e.id !== 'ci-ten-minutes') return;
+            if (e.event === 'chunk') { longClip.chunks++; return; }
             longClip.event = e.event;
             if (e.event === 'finished') {
                 Object.assign(longClip, {durationMs:e.durationMs, reason:e.reason, bytes:atob(e.base64).length});
@@ -986,6 +1005,7 @@ def verify_native_record():
     while time.monotonic() < deadline and dom("longClip.event") == "started":
         time.sleep(10)
     full = dom("longClip")
+    assert full["chunks"] == 0, full
     assert full["event"] == "finished" and full["reason"] == "max", full
     assert 599000 <= full["durationMs"] <= 600000 and 128 < full["bytes"] < 3000000, full
     report["native_record_full_length"] = full
@@ -1045,7 +1065,7 @@ def main():
     build_time = (Path(args.apk).parent / "build-time.txt").read_text().strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", build_time)
     dom("location.assign('/__app_info')")
-    expected_info = {"atStart":True, "version":"5.2.5", "buildTime":build_time, "frozen":True, "protected":True}
+    expected_info = {"atStart":True, "version":"5.2.6", "buildTime":build_time, "frozen":True, "protected":True}
     wait_value(lambda: dom("window.probeResult"), expected_info, "read-only app metadata in the first page script")
     report["app_metadata"] = expected_info
     save_report()
