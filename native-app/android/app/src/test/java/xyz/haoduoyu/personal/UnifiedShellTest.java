@@ -83,8 +83,8 @@ public final class UnifiedShellTest {
         assertFalse(context.getDatabasePath("haoduoyu-offline.db").exists());
         JobScheduler jobs=(JobScheduler)context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         assertNull(jobs.getPendingJob(27260));assertNull(jobs.getPendingJob(27261));
-        assertEquals("5.2.5", BuildConfig.VERSION_NAME);
-        assertEquals(50206, BuildConfig.VERSION_CODE);
+        assertEquals("5.2.6", BuildConfig.VERSION_NAME);
+        assertEquals(50207, BuildConfig.VERSION_CODE);
         if ("cloudPreview".equals(BuildConfig.BUILD_TYPE)) {
             assertEquals("xyz.haoduoyu.personal.livepwa.preview2", BuildConfig.APPLICATION_ID);
         }

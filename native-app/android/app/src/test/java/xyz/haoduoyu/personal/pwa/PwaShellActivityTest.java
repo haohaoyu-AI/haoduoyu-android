@@ -102,6 +102,7 @@ public final class PwaShellActivityTest {
         assertFalse(settings.getAllowFileAccess());
         assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, settings.getMixedContentMode());
         assertFalse(settings.supportMultipleWindows());
+        assertFalse(settings.getMediaPlaybackRequiresUserGesture());
 
         WebViewClient client = Shadows.shadowOf(web).getWebViewClient();
         for (String path : new String[]{"/", "/app.js", "/skin-init.js", "/mobile.css", "/sw.js"}) {
@@ -112,6 +113,16 @@ public final class PwaShellActivityTest {
         assertNull(client.shouldInterceptRequest(web, get("https://haoduoyu.xyz/privacy", "GET", true)));
         assertFalse(client.shouldOverrideUrlLoading(web, get("https://haoduoyu.xyz/?page=notes", "GET", true)));
         assertTrue("Other sites never open inside the app", client.shouldOverrideUrlLoading(web, get("https://example.invalid/", "GET", true)));
+    }
+
+    @Test public void speechAudioContextMayStartOnlyOnShellOrigin() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        WebView web = web();
+        WebViewClient client = Shadows.shadowOf(web).getWebViewClient();
+        client.onPageStarted(web, "https://example.invalid/", null);
+        assertTrue(web.getSettings().getMediaPlaybackRequiresUserGesture());
+        client.onPageStarted(web, LiveSite.ORIGIN, null);
+        assertFalse(web.getSettings().getMediaPlaybackRequiresUserGesture());
     }
 
     @Test public void foreignPageCannotRequestNativeRecording() throws Exception {

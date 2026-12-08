@@ -217,7 +217,9 @@ public final class PwaShellActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setMediaPlaybackRequiresUserGesture(true);
+        // ShellClient keeps external destinations outside this WebView. The live
+        // transcript must be able to start its AudioContext before touch release.
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(false);
         // The standalone PWA disables pinch zoom (touch-action in mobile.css); so does the app.
@@ -247,9 +249,9 @@ public final class PwaShellActivity extends Activity {
                 + "const connected = typeof port?.postMessage === 'function';"
                 + "if (connected) window.addEventListener('haoduoyu:native-record', ({detail}) => {"
                 + "if (detail?.type !== 'native-record') return;"
-                + "const {type, action, id, maxMs} = detail;"
-                + "port.postMessage(JSON.stringify({type, action, id, maxMs})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,version:"
+                + "const {type, action, id, maxMs, stream} = detail;"
+                + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream})); });"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,nativeRecordStream:connected,version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
@@ -628,10 +630,12 @@ public final class PwaShellActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            boolean trusted = url != null && shellOrigin(Uri.parse(url));
+            view.getSettings().setMediaPlaybackRequiresUserGesture(!trusted);
             generation++;
             leaveVoiceDocument();
             denyPendingAudio();
-            if (metadataRegistration == null && url != null && shellOrigin(Uri.parse(url)))
+            if (metadataRegistration == null && trusted)
                 view.evaluateJavascript(appMetadataScript(), null);
             if (hostPort != null) { hostPort.close(); hostPort = null; }
         }
