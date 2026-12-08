@@ -21,6 +21,7 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image
 
@@ -87,6 +88,10 @@ PAGE_PROBE = r"""(() => {
   document.addEventListener('pointerdown', event => {
     if (event.target.closest?.('#app-voice-button')) log.presses.push({down:Math.round(performance.now())});
   }, true);
+  document.addEventListener('pointerup', event => {
+    const press = log.presses.at(-1);
+    if (press && press.up === undefined && event.target.closest?.('#app-voice-button')) press.up = Math.round(performance.now());
+  }, true);
   // Every change of the hint line and of the words, with the time since the latest press.
   let last = '';
   setInterval(() => {
@@ -135,8 +140,16 @@ def wait_for(read, check, label, seconds=20, step=0.1):
     return value
 
 
+def settle():
+    # The emulator's software renderer puts a DOM change on screen a few hundred milliseconds later.
+    P.dom("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100))))")
+    time.sleep(0.7)
+
+
 def capture(name, title):
     """Screenshot as the phone shows it: WebView area (1080x2400), its 360x800 copy and the whole screen."""
+    settle()
+    overlay = P.dom(OVERLAY)
     full = OUT / f"{name}-full.png"
     full.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
     box = P.webview_box()
@@ -144,7 +157,7 @@ def capture(name, title):
     crop = image.crop(box) if box else image
     crop.save(OUT / f"{name}.png")
     crop.resize((360, round(crop.height * 360 / crop.width)), Image.LANCZOS).save(OUT / f"{name}-360x800.png")
-    step = {"file": f"{name}.png", "title": title, "overlay": P.dom(OVERLAY), "webview_box": box}
+    step = {"file": f"{name}.png", "title": title, "overlay": overlay, "webview_box": box}
     report["walkthrough"].append(step)
     P.save_report()
     log(f"{name}: {title} {step['overlay']}")
@@ -165,6 +178,24 @@ def touch(kind, point=None):
     P.web_command("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
 
 
+def quick_tap(point):
+    """Finger down and up straight away, as a person taps: both events go out without an adb round trip between them."""
+    view = P.test_webview
+    view.connect()
+    pending = set()
+    for kind, points in (("touchStart", [{"x": point[0], "y": point[1]}]), ("touchEnd", [])):
+        view.sequence += 1
+        pending.add(view.sequence)
+        view.socket.send(json.dumps({"id": view.sequence, "method": "Input.dispatchTouchEvent",
+                                     "params": {"type": kind, "touchPoints": points}}))
+    while pending:
+        reply = json.loads(view.socket.recv())
+        if reply.get("id") in pending:
+            if "error" in reply:
+                raise RuntimeError(str(reply["error"]))
+            pending.discard(reply["id"])
+
+
 def button_point():
     return wait_for(lambda: P.visible_box("#app-voice-button"), bool, "voice button on screen", 15)
 
@@ -179,7 +210,10 @@ def toast_shown(text):
 
 
 def hold_with_captions():
-    fixture("/__speech?mode=ok", "POST")
+    spoken = "".join(SPOKEN)
+    # The whole recording holds the same sentence the captions heard.
+    fixture("/__speech?mode=ok&transcript=" + quote(spoken), "POST")
+    transcribed_before = len([c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"])
     point = button_point()
     before = len(P.dom("__fakeSpeech.events"))
     touch("touchStart", point)
@@ -198,22 +232,26 @@ def hold_with_captions():
         time.sleep(1)
     finally:
         touch("touchEnd")
-    spoken = "".join(SPOKEN)
-    wait_for(lambda: notes_saved(spoken), bool, "live words saved as a note", 25, 0.25)
+    wait_for(lambda: notes_saved(spoken), bool, "the sentence saved as a note", 25, 0.25)
     wait_for(lambda: toast_shown("已存进碎碎念"), bool, "saved confirmation", 10, 0.05)
-    capture("03-saved-live-words", "松手后：边说边出的字直接存进碎碎念")
+    capture("03-saved-after-release", "松手后：这句话存进碎碎念")
     probe = P.dom("({presses:__fakeSpeech.presses, events:__fakeSpeech.events, chunks:__fakeSpeech.chunks, "
                   "hints:__fakeSpeech.hints, tracks:__fakeSpeech.tracks, sent:__fakeSpeech.sent, answer:__fakeSpeech.answer})")
     events = probe["events"][before:]
     started = next(e for e in events if e.get("event") == "started")
     finished = next(e for e in events if e.get("event") == "finished")
     press = probe["presses"][-1]
-    transcribed = [c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"]
+    transcribed = [c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"][transcribed_before:]
     calls = fixture("/__speech")["calls"]
+    live_at = next((h["ms"] for h in probe["hints"] if h["shown"].startswith("正在听")), None)
     result = {"press_to_started_ms": started["t"] - press["down"], "press_to_box_ready_ms": press.get("ready", 0) - press["down"],
               "app_messages": events, "pcm_blocks": probe["chunks"], "hint_timeline": probe["hints"],
               "microphones_while_holding": sharing["clients"], "openai_requests": calls, "peer_answer": probe["answer"],
               "sent_to_openai": probe["sent"], "transcribe_calls": len(transcribed),
+              # Audio recorded before the captions connected is played to them in real time, so it stays queued.
+              # Over 1.5 s at release, the page saves the whole recording's transcription instead (by design).
+              "audio_queued_before_captions_ms": live_at - (started["t"] - press["down"]) if live_at is not None else None,
+              "saved_from": "whole recording" if transcribed else "live captions",
               "caption_start_gap_ms": finished["durationMs"] - finished["totalSamples"] / 16}
     report["hold_with_captions"] = result
     P.save_report()
@@ -223,18 +261,18 @@ def hold_with_captions():
     assert calls[0]["session"]["type"] == "transcription" and calls[1]["bearer"] == "temporary key", calls
     assert calls[1]["contentType"] == "application/sdp", calls
     assert finished["streamInterrupted"] is False and finished["chunks"] == probe["chunks"], finished
-    assert transcribed == [], "live words were complete, so the whole recording was not sent"
+    assert all(c["mime"] == "audio/mp4" and c["status"] == 200 for c in transcribed), transcribed
+    assert not toast_shown("没有听清")
     assert '{"type":"input_audio_buffer.commit"}' in probe["sent"], probe["sent"]
     assert shot["overlay"]["ready"], shot
 
 
 def tap_with_refused_captions():
-    fixture("/__speech?mode=fail", "POST")
+    fixture("/__speech?mode=fail&transcript=" + quote(WHOLE_TEXT), "POST")
     refused_before = len(fixture("/__speech")["calls"])
+    transcribed_before = len([c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"])
     before = len(P.dom("__fakeSpeech.events"))
-    point = button_point()
-    touch("touchStart", point)
-    touch("touchEnd")
+    quick_tap(button_point())
     expected = "字幕没连上（S400），再点一下保存并转成文字"
     wait_for(lambda: P.dom(OVERLAY), lambda o: bool(o and o["state"] == expected), "reason code in the hint", 12, 0.05)
     # The App stops the caption microphone; the whole recording carries on.
@@ -245,20 +283,19 @@ def tap_with_refused_captions():
     assert overlay["cancel"] and overlay["clock"], overlay
     capture("04-captions-refused-one-hint", "字幕没连上：只一句提示，带原因码 S400，录音照常进行")
     diagnostics = P.dom("JSON.parse(localStorage.getItem('haoduoyu:voice-live'))")
-    touch("touchStart", button_point())
-    touch("touchEnd")
+    quick_tap(button_point())
     wait_for(lambda: notes_saved(WHOLE_TEXT), bool, "whole recording transcribed and saved", 30, 0.25)
     wait_for(lambda: toast_shown("已存进碎碎念"), bool, "saved confirmation", 10, 0.05)
     capture("05-whole-recording-saved", "再点一下：整段录音转成文字存进碎碎念，没有出现「没有听清」")
     events = P.dom("__fakeSpeech.events")[before:]
     finished = next(e for e in events if e.get("event") == "finished")
-    transcribed = [c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"]
+    transcribed = [c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/transcribe"][transcribed_before:]
     realtime = [c for c in P.fixture_calls() if c["path"] == "/api/v1/speech/realtime"]
     calls = fixture("/__speech")["calls"][refused_before:]
     result = {"app_messages": events, "microphones_after_refusal": sharing["clients"], "diagnostics": diagnostics,
               "openai_requests": calls, "site_realtime_replies": [c["status"] for c in realtime],
               "transcribe": transcribed[-1] if transcribed else None,
-              "hint_timeline": P.dom("__fakeSpeech.hints").copy()[-12:]}
+              "hint_timeline": P.dom("__fakeSpeech.hints")[-12:], "taps": P.dom("__fakeSpeech.presses")[-2:]}
     report["tap_with_refused_captions"] = result
     P.save_report()
     # The full description is refused, the documented minimum is tried once, and the reason names the key step.
@@ -284,7 +321,8 @@ def summary():
     if hold:
         lines += ["", f"按下到 App 开始录音：{hold['press_to_started_ms']} ms；按住时两路麦克风："
                       f"{len(hold['microphones_while_holding'])}；PCM 块：{hold['pcm_blocks']}；"
-                      f"字幕麦克风比整段录音晚：{hold['caption_start_gap_ms']:.0f} ms"]
+                      f"字幕麦克风比整段录音晚：{hold['caption_start_gap_ms']:.0f} ms；"
+                      f"字幕连上前积压的音频：{hold['audio_queued_before_captions_ms']} ms；松手后保存的是：{hold['saved_from']}"]
     refused = report.get("tap_with_refused_captions", {})
     if refused:
         lines += [f"字幕被拒后：站点回 {refused['site_realtime_replies'][-1:]}，本机记录 {refused['diagnostics']}"]
@@ -322,7 +360,8 @@ def main():
             (OUT / f"{scenario.__name__}-logcat.txt").write_text(P.adb("logcat", "-d", "-t", "1500", check=False))
             try:
                 report[scenario.__name__ + "_page"] = P.dom("({overlay:" + OVERLAY + ", probe:window.__fakeSpeech && "
-                                                            "{events:__fakeSpeech.events, hints:__fakeSpeech.hints}})")
+                                                            "{events:__fakeSpeech.events, hints:__fakeSpeech.hints, "
+                                                            "presses:__fakeSpeech.presses, sent:__fakeSpeech.sent}})")
                 capture(scenario.__name__ + "-failed", "失败时的画面")
             except Exception as probe:
                 report[scenario.__name__ + "_page"] = {"unreadable": str(probe)}

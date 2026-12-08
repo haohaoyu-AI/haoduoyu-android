@@ -43,9 +43,10 @@ const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owne
   PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: owner, PUBLIC_BUSINESS_ACCOUNT_IDS: '[]'};
 // Voice walkthrough only (VOICE_WALKTHROUGH=1): the site's own /speech/realtime handler runs unchanged, and its two
 // OpenAI requests (client_secrets, then calls) are answered here. POST /__speech?mode=fail makes OpenAI refuse the
-// session description, as a stand-in for any handshake failure. Nothing leaves the runner.
+// session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
+// Nothing leaves the runner.
 const walkthrough = process.env.VOICE_WALKTHROUGH === '1';
-const voice = {mode: 'ok', calls: []};
+const voice = {mode: 'ok', calls: [], transcript: '明早八点去取快递'};
 if (walkthrough) {
   environment.OPENAI_API_KEY = 'synthetic-walkthrough-placeholder';
   environment.SPEECH_FETCH = async (url, init = {}) => {
@@ -184,6 +185,7 @@ const server = createServer(async (incoming, outgoing) => {
     }
     if (url.pathname === '/__speech' && walkthrough) {
       if (incoming.method === 'POST' && ['ok', 'fail'].includes(url.searchParams.get('mode'))) voice.mode = url.searchParams.get('mode');
+      if (incoming.method === 'POST' && url.searchParams.get('transcript')) voice.transcript = url.searchParams.get('transcript').slice(0, 200);
       outgoing.writeHead(200, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
       outgoing.end(JSON.stringify(voice));
       return;
@@ -204,7 +206,7 @@ const server = createServer(async (incoming, outgoing) => {
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
       const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
-        ? Response.json({data:{text:walkthrough ? '明早八点去取快递' : '合成语音'}}) : null;
+        ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
       const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
