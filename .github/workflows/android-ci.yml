@@ -212,6 +212,89 @@ jobs:
           name: pwa-apk-parity
           path: validation/pwa-parity/
           if-no-files-found: error
+  voice-walkthrough:
+    needs: preview
+    permissions:
+      contents: read
+      actions: read
+    # The App voice button used the way a person would (hold to speak, tap to record), on the CI-built APK with the
+    # haoduoyu-web change it ships with. The site's own /speech/realtime handler runs; only OpenAI's replies and the
+    # WebRTC peer are simulated. Screenshots at 360x800 CSS px. Nothing is sent to the production website.
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    env:
+      WEB_VOICE_COMMIT: cab77f26da8c6ccb15a69315719f043370d2c9cd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_VOICE_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/voice-walkthrough"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/voice-walkthrough/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        env:
+          VOICE_WALKTHROUGH: '1'
+        run: |
+          if [ -L node_modules ]; then unlink node_modules; fi
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/voice-walkthrough/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture > /dev/null
+          curl -sf http://127.0.0.1:8797/__speech
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Phone fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
+          XML
+          fc-cache -f > /dev/null
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Hold to speak, then tap with captions refused
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/voice_walkthrough.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_VOICE_COMMIT }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-walkthrough
+          path: validation/voice-walkthrough/
+          if-no-files-found: error
   widget-device:
     needs: preview
     permissions:
