@@ -223,7 +223,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
-      WEB_VOICE_COMMIT: cab77f26da8c6ccb15a69315719f043370d2c9cd
+      WEB_VOICE_COMMIT: 3fab72182d3f0ddab6f7b5d024ded3e922c3fcda
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
