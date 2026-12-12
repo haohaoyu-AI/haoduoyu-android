@@ -303,7 +303,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
-      WEB_LECTURE_COMMIT: 3bb20eb2fcc39842aba0fed3954a1e54678ca04c
+      WEB_LECTURE_COMMIT: e148ef7df77b9e860448ffde9e7f59438afbf39e
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -346,7 +346,7 @@ jobs:
       - name: Phone fonts
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio ffmpeg
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=ci_lecture
           pactl set-default-source ci_lecture.monitor

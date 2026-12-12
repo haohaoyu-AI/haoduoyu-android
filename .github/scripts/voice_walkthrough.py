@@ -154,7 +154,9 @@ def capture(name, title):
     full = OUT / f"{name}-full.png"
     full.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
     # Measured once: uiautomator waits for an idle screen, and the tap-mode button keeps pulsing.
-    box = WEBVIEW.setdefault("box", P.webview_box())
+    if "box" not in WEBVIEW:
+        WEBVIEW["box"] = P.webview_box()
+    box = WEBVIEW["box"]
     image = Image.open(full).convert("RGB")
     crop = image.crop(box) if box else image
     crop.save(OUT / f"{name}.png")

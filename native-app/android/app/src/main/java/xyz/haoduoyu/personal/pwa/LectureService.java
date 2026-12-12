@@ -12,7 +12,7 @@ import xyz.haoduoyu.personal.R;
 /** Only a visible activity may initiate recording. Never reopen a microphone on process restart. */
 public final class LectureService extends Service {
     static final String OPEN = "xyz.haoduoyu.personal.LECTURE";
-    private static final String CHANNEL = "lecture-recording";
+    static final String CHANNEL = "lecture-recording";
     private static final int NOTICE = 528;
     private static LectureService live;
     private final Handler main = new Handler(Looper.getMainLooper());

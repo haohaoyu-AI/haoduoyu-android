@@ -9,13 +9,15 @@ import java.nio.ByteBuffer;
 
 /** One continuous PCM input and AAC encoder per uninterrupted stretch. Rotate only the MP4 container. */
 final class LectureCapture {
-    static final int RATE = 16000, FRAME_MS = 64, FRAMES = 300000 / FRAME_MS;
+    static final int RATE = 16000, FRAME_MS = 64, FILE_MS = 300000;
+    // Five minutes is 4687.5 AAC frames. Alternate the rounding so 36 files cover exactly 3 hours.
+    static int framesFor(int index) { return FILE_MS / FRAME_MS + (index % 2 == 0 ? 1 : 0); }
     final LectureStore store;
     final String id;
     private MediaCodec codec;
     private MediaMuxer muxer;
     private MediaFormat format;
-    private int track, frames;
+    private int track, frames, fileIndex;
     private long saved, samples;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     volatile boolean stop;
@@ -49,7 +51,7 @@ final class LectureCapture {
             if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("麦克风不可用，请点继续");
             read(mic);
         } catch (IOException failure) {
-            reason = failure.getMessage();
+            reason = "录音中断，检查麦克风和可用空间后可继续";
         } catch (RuntimeException failure) {
             reason = "录音中断，请检查麦克风权限和手机空间";
         } finally {
@@ -63,7 +65,7 @@ final class LectureCapture {
     private void read(AudioRecord mic) throws IOException {
         final long start = saved;
         long lastInput = SystemClock.elapsedRealtime(), check = 0;
-        long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FRAMES * FRAME_MS;
+        long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FILE_MS;
         long maxSamples = Math.min(capacity, LectureStore.LIMIT - start) * RATE / 1000;
         byte[] buffer = new byte[2048];
         while (!stop && samples < maxSamples) {
@@ -78,7 +80,7 @@ final class LectureCapture {
             }
             int size = mic.read(buffer, 0, (int)Math.min(buffer.length, 2 * (maxSamples - samples)), AudioRecord.READ_NON_BLOCKING);
             if (size < 0) { reason = "麦克风已断开，请点继续"; break; }
-            if (size == 0) { SystemClock.sleep(12); continue; }
+            if (size == 0) { SystemClock.sleep(24); continue; }
             lastInput = now;
             feed(buffer, size);
             samples += size / 2;
@@ -128,7 +130,7 @@ final class LectureCapture {
                     }
                     info.presentationTimeUs = frames * FRAME_MS * 1000L;
                     muxer.writeSampleData(track, codec.getOutputBuffer(index), info);
-                    if (++frames >= FRAMES) {
+                    if (++frames >= framesFor(fileIndex)) {
                         seal();
                         org.json.JSONObject row = store.read(id);
                         if (LectureStore.full(row)) { stop = true; return true; }
@@ -149,7 +151,8 @@ final class LectureCapture {
         muxer = null;
         if (file == null) return;
         try { file.stop(); } finally { file.release(); }
-        long duration = frames == FRAMES ? frames * FRAME_MS : Math.max(1, elapsed - saved);
+        long duration = frames == framesFor(fileIndex) ? FILE_MS : Math.max(1, elapsed - saved);
+        fileIndex++;
         frames = 0;
         store.seal(id, duration);
         saved += duration;

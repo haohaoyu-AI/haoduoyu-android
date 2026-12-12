@@ -58,7 +58,7 @@ public final class LectureUpload extends Worker {
                 if (e.status == 401 || e.status == 403 || e.status == 404)
                     return problem("请用原账号打开录音库后再试", false);
                 if ("VERSION_CONFLICT".equals(e.code)) {
-                    try { store.update(id, "deleting", false, "site", false); }
+                    try { store.update(id, "deleting", false); }
                     catch (IOException ignored) { return Result.retry(); }
                     return problem("网站录音已更新，请核对后重新删除", false);
                 }
@@ -117,14 +117,17 @@ public final class LectureUpload extends Worker {
                     "native_lecture", true, "title", row.optString("title"), "duration_ms", 0, "started_at", row.getLong("started_at")));
             if (!id.equals(created.optString("id")) || created.getLong("started_at") != row.getLong("started_at"))
                 throw new Rejected("CONFLICT", 409);
-            row = store.update(id, "created", true);
+            row = store.update(id, "created", true, "version", created.optInt("version", 1));
         }
         if (deleting) {
             JSONObject remote = call("GET", path, null);
             if (remote.isNull("deleted_at")) {
                 int version = row.optInt("deleteVersion");
-                if (version == 0) version = remote.getInt("version");
-                if (version != remote.getInt("version")) throw new Rejected("VERSION_CONFLICT", 409);
+                if (version == 0) version = row.optInt("version", 1);
+                if (version != remote.getInt("version")) {
+                    store.update(id, "version", remote.getInt("version"), "title", remote.optString("title"));
+                    throw new Rejected("VERSION_CONFLICT", 409);
+                }
                 remote = call("DELETE", path, obj("version", version));
             }
             if (id.equals(remote.optString("id")) && remote.optLong("deleted_at") > 0) store.clear(id);
@@ -143,16 +146,20 @@ public final class LectureUpload extends Worker {
         JSONObject remote;
         if (row.optBoolean("site")) {
             remote = call("GET", path, null);
+            if (!id.equals(remote.optString("id")) || remote.optLong("started_at") != row.optLong("started_at"))
+                throw new Rejected("CONFLICT", 409);
             if (!remote.isNull("deleted_at")) {
                 store.update(id, "site", false, "error", "网站已删除，请在最近删除找回或确认删除手机原声");
                 return;
             }
             if ("done".equals(remote.optString("drive_state")) && "drive".equals(remote.optString("audio_store"))
                     && !remote.optString("drive_path").isEmpty() && id.equals(remote.optString("id"))
-                    && remote.optInt("segment_count") == row.optInt("sent")) {
-                store.clear(id);
+                    && remote.optInt("segment_count") == row.optInt("sent")
+                    && remote.optLong("duration_ms") == row.optLong("saved")) {
+                if (!current().optBoolean("deleting")) store.clear(id);
                 return;
             }
+            store.update(id, "version", remote.optInt("version", 1), "title", remote.optString("title"));
             if ("failed".equals(remote.optString("status")) && remote.isNull("confirmation") &&
                     (row.optBoolean("retry") || remote.optString("error").contains("免费"))) {
                 JSONArray files = remote.getJSONArray("segments");
@@ -191,7 +198,9 @@ public final class LectureUpload extends Worker {
             if (!ack.optBoolean("stored")) throw new IOException();
             store.update(id, "part", i + 1);
         }
-        JSONArray all = request("PUT", url, null, file, 0, size, meta, null).getJSONArray("segments");
+        JSONObject receipt = request("PUT", url, null, file, 0, size, meta, null);
+        if (!id.equals(receipt.optString("id"))) throw new IOException();
+        JSONArray all = receipt.getJSONArray("segments");
         for (int i = 0; i < all.length(); ++i) {
             JSONObject received = all.getJSONObject(i);
             String status = received.optString("status");
@@ -231,9 +240,9 @@ public final class LectureUpload extends Worker {
             if (file != null) {
                 c.setRequestProperty("Content-Type", "audio/mp4");
                 c.setRequestProperty("X-Audio-Sha256", meta.getString("sha"));
-                c.setRequestProperty("X-Audio-Bytes", meta.getString("size"));
-                c.setRequestProperty("X-Segment-Start-Ms", meta.getString("start"));
-                c.setRequestProperty("X-Segment-Duration-Ms", meta.getString("duration"));
+                c.setRequestProperty("X-Audio-Bytes", Long.toString(meta.getLong("size")));
+                c.setRequestProperty("X-Segment-Start-Ms", Long.toString(meta.getLong("start")));
+                c.setRequestProperty("X-Segment-Duration-Ms", Long.toString(meta.getLong("duration")));
                 c.setRequestProperty("X-Recording-Continues", "1");
                 if (count > PART) c.setRequestProperty("X-Audio-Staged", "1");
                 c.setDoOutput(true);
@@ -257,6 +266,8 @@ public final class LectureUpload extends Worker {
             }
             int status = c.getResponseCode();
             retrySeconds = Math.max(0, c.getHeaderFieldInt("Retry-After", 0));
+            long date = c.getHeaderFieldDate("Retry-After", 0);
+            if (date > 0) retrySeconds = Math.max(retrySeconds, (date - System.currentTimeMillis()) / 1000);
             boolean ok = status >= 200 && status < 300;
             try (InputStream in = ok ? c.getInputStream() : c.getErrorStream()) {
                 if (in == null) throw new Rejected("", status);

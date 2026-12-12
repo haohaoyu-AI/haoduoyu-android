@@ -479,6 +479,10 @@ public final class PwaShellActivity extends Activity {
                 lectureScope = command.optString("scope");
                 if (!lectures.bind(lectureAccount, lectureScope, command.optBoolean("offline"))) {
                     lectureScope = "";
+                    if (!old.startsWith(lectures.origin() + "/" + lectureAccount + "/")) {
+                        lectures.session.edit().remove("owner").commit();
+                        LectureService.freeze();
+                    }
                     return;
                 }
                 if (!old.equals(lectures.owner())) LectureService.freeze();
@@ -534,7 +538,9 @@ public final class PwaShellActivity extends Activity {
     }
 
     private boolean noticesAllowed() {
-        return getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel channel = manager.getNotificationChannel(LectureService.CHANNEL);
+        return manager.areNotificationsEnabled() && (channel == null || channel.getImportance() > 0);
     }
 
     private void sendLectures() {
@@ -554,6 +560,7 @@ public final class PwaShellActivity extends Activity {
                     deleting ? "等待删除" : row.optBoolean("site") ? row.optString("label") :
                     row.optLong("uploaded") < saved ? "已存手机，等待上传" : "已上传，等待整理";
             rows.put(LectureStore.obj("id", id, "active", active, "paused", paused, "title", row.optString("title"),
+                    "version", row.optInt("version"), "problem", !error.isEmpty(),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
                     "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
                     "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,
@@ -575,7 +582,7 @@ public final class PwaShellActivity extends Activity {
             else Toast.makeText(this, "请允许麦克风权限后再录", Toast.LENGTH_LONG).show();
         }
         sendLectures();
-        if (showLecture || (LectureService.running() && lectureScope.isEmpty())) handler.postDelayed(() -> {
+        if (showLecture || lectureScope.isEmpty()) handler.postDelayed(() -> {
             if (!resumed || (!showLecture && !lectureScope.isEmpty())) return;
             LectureStore store = new LectureStore(this);
             JSONObject row = store.current();
