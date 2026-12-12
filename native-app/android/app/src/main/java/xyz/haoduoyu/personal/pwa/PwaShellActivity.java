@@ -460,7 +460,7 @@ public final class PwaShellActivity extends Activity {
     private PhonePreview preview;
     private String lectureAccount = "", lectureScope = "";
     private JSONObject waitingLecture;
-    private boolean showLecture, requestingLecture;
+    private boolean showLecture, requestingLecture, interruptionShown;
     private android.app.AlertDialog lectureFallback;
 
     private void hideLectureFallback() {
@@ -552,6 +552,11 @@ public final class PwaShellActivity extends Activity {
 
     private void sendLectures() {
         if (!resumed || lectures == null || lectureScope.isEmpty() || !trustedPage()) return;
+        // Reveal the reason even if the user collapsed the recorder before leaving the app.
+        // Let them collapse it again without reopening it on each timer tick.
+        boolean interrupted = LectureService.interrupted();
+        if (interrupted && !interruptionShown) showLecture = true;
+        interruptionShown = interrupted;
         org.json.JSONArray rows = new org.json.JSONArray();
         for (JSONObject row : lectures.mine()) {
             String id = row.optString("id");
@@ -599,7 +604,9 @@ public final class PwaShellActivity extends Activity {
             JSONObject row = store.current();
             if (row == null) return;
             String id = row.optString("id");
-            lectureFallback = new android.app.AlertDialog.Builder(this).setTitle("长录音").setMessage("页面还没准备好，你可以在这里结束录音。")
+            lectureFallback = new android.app.AlertDialog.Builder(this)
+                    .setTitle(LectureService.interrupted() ? "录音已暂停" : "长录音")
+                    .setMessage("页面还没准备好，你可以在这里结束录音。")
                     .setNegativeButton("返回", null).setPositiveButton("结束并整理", (dialog, which) -> {
                         if (!store.owns(store.read(id))) return;
                         try { LectureService.control(store, id, true); }
@@ -741,6 +748,7 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onPause() {
         handler.removeCallbacks(refreshSurfaces);
         resumed = false;
+        interruptionShown = false;
         if (preview != null) preview.stop();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);

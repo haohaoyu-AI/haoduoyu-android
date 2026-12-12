@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.SystemClock;
@@ -24,8 +25,13 @@ public class CompetingMicrophoneTest {
                 .putExtra(SyntheticBackend.EXTRA, SyntheticBackend.LOOPBACK);
         assertNotNull(SyntheticBackend.from(app, launch));
         Activity activity = test.startActivitySync(launch);
+        AudioManager audio = app.getSystemService(AudioManager.class);
+        int original = audio.getRingerMode();
+        boolean silent = "true".equals(InstrumentationRegistry.getArguments().getString("silent"));
         try {
+            if (silent) audio.setRingerMode(AudioManager.RINGER_MODE_SILENT);
             SystemClock.sleep(1500);
+            if (silent) assertEquals(AudioManager.RINGER_MODE_SILENT, audio.getRingerMode());
             int channel = AudioFormat.CHANNEL_IN_MONO, encoding = AudioFormat.ENCODING_PCM_16BIT;
             AudioRecord mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
                     channel, encoding, Math.max(64000, AudioRecord.getMinBufferSize(16000, channel, encoding) * 2));
@@ -35,7 +41,11 @@ public class CompetingMicrophoneTest {
                 byte[] buffer = new byte[2048];
                 long until = SystemClock.elapsedRealtime() + 6000;
                 while (SystemClock.elapsedRealtime() < until) assertTrue(mic.read(buffer, 0, buffer.length) > 0);
+                if (silent) assertEquals(AudioManager.RINGER_MODE_SILENT, audio.getRingerMode());
             } finally { mic.release(); }
-        } finally { test.runOnMainSync(activity::finish); }
+        } finally {
+            if (silent) audio.setRingerMode(original);
+            test.runOnMainSync(activity::finish);
+        }
     }
 }

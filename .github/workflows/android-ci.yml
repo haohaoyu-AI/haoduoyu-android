@@ -57,6 +57,9 @@ jobs:
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
+          if grep -E 'android[.]permission[.](ACCESS_NOTIFICATION_POLICY|READ_PHONE_STATE|READ_CALL_LOG)' "$RUNNER_TEMP/preview-badging.txt"; then
+            exit 1
+          fi
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
       - name: Record APK checksum and verify the website is absent
         working-directory: native-app/android/app/build/outputs/apk/cloudPreview
@@ -303,7 +306,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
-      WEB_LECTURE_COMMIT: 9b1ed8fa9e1ed49cae16b0e6722ca85f3ae27577
+      WEB_LECTURE_COMMIT: 01fa3e47f82c0cf9be68a462bb9174f00ff32a4a
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

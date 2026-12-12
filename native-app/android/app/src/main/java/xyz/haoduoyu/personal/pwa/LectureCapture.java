@@ -83,6 +83,7 @@ final class LectureCapture {
 
     private void read(AudioRecord mic, PcmReader input) throws IOException {
         final long start = saved;
+        AudioManager audio = store.app.getSystemService(AudioManager.class);
         long emptySince = -1, check = 0;
         long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FILE_MS;
         long maxSamples = Math.min(capacity, LectureStore.LIMIT - start) * RATE / 1000;
@@ -91,8 +92,13 @@ final class LectureCapture {
             long now = SystemClock.elapsedRealtime();
             if (now >= check) {
                 check = now + 250;
+                // Some devices supply silent samples without flagging this client as silenced.
+                if (LectureInterruption.inCall(audio.getMode())) {
+                    reason = "通话打断了录音，挂断后点「继续」。";
+                    break;
+                }
                 if (silenced(mic) || mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                    reason = "麦克风被占用，通话结束或麦克风空闲后点「继续」。";
+                    reason = "麦克风被占用，空闲后点「继续」。";
                     break;
                 }
             }

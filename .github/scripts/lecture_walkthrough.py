@@ -154,35 +154,137 @@ def tap_notification(runner, title="长录音进行中", name="06-notification")
     touch_node(find_title(nodes))
 
 
+def audio_state():
+    return P.sh("dumpsys audio | grep -Ei 'Actual mode =|Requested mode =|mode .(external|internal). ='",
+                check=False).strip()
+
+
+def vibrations():
+    # Restrict the evidence to this APK's own alarm requests, not the dialer's ringing.
+    dump = P.sh("dumpsys vibrator_manager", check=False)
+    rows = [line.strip() for line in dump.splitlines() if P.PKG in line]
+    (OUT / "vibration-history.txt").write_text("\n".join(rows))
+    return [line for line in rows if re.search(r"usage\s*[:=]\s*(?:USAGE_)?ALARM\b", line, re.I)]
+
+
+def verify_motor(name, previous):
+    # Capture the framework result after the complete 350 + 180 + 550 ms pattern.
+    rows = V.wait_for(vibrations, lambda items: len(items) > len(previous)
+                      and not any("running" in item.lower() for item in items),
+                      "vibration from signed app " + name, 15, .4)
+    new = rows[len(previous):]
+    (OUT / (name + "-vibration.txt")).write_text("\n".join(new))
+    assert len(new) == 1, new
+    assert re.search(r"status\s*[:=]\s*finished\b", new[0], re.I), new
+    return len(new)
+
+
+def alert_evidence(name):
+    notices = P.sh("dumpsys notification --noredact")
+    details = "\n".join(line.strip() for line in notices.splitlines()
+                        if "lecture-interrupted" in line or "长录音已暂停" in line)
+    (OUT / (name + "-channel.txt")).write_text(details)
+    assert "长录音已暂停" in details and "mVibrationEnabled=false" in details, details
+    assert "|" + P.PKG + "|529|" in P.sh("cmd notification list")
+
+
+def verify_pause(before, name, caption):
+    V.wait_for(lambda: P.dom("document.visibilityState"), lambda s: s == "visible", "app is back")
+    see(status, "已暂停")
+    reason = see("document.querySelector('.rl-rec-tip')?.innerText", "录音已暂停")
+    see("document.querySelector('button[data-rl-action=pause]')?.innerText", "继续")
+    assert not P.dom("!!document.querySelector('.rl-rec.is-collapsed')")
+    assert "|" + P.PKG + "|529|" in P.sh("cmd notification list"), "notice must persist after open"
+    paused = P.dom(clock)
+    V.capture(name + "-paused", caption)
+    assert before <= paused == P.dom(clock)
+    click("pause")
+    see(status, "正在录音")
+    V.wait_for(lambda: P.dom(clock), lambda t: t > paused, "same clock resumes")
+    assert "|" + P.PKG + "|529|" not in P.sh("cmd notification list")
+    V.capture(name + "-resumed", "点继续后接着原来的时间录")
+    return dict(before=before, paused=paused, resumed=P.dom(clock), reason=reason)
+
+
 def exercise_interruption():
-    # An ordinary second app in the foreground, on a different UID, uses VOICE_COMMUNICATION.
+    # The debug probe changes the disposable AVD's ringer. No special access for the signed app.
     pkg = "xyz.haoduoyu.personal.nativepreview"
     P.sh("pm grant " + pkg + " android.permission.RECORD_AUDIO")
     P.sh("pm grant " + pkg + " android.permission.POST_NOTIFICATIONS")
     before = P.dom(clock)
     P.sh("input keyevent KEYCODE_HOME")
+    previous = vibrations()
     probe = "xyz.haoduoyu.personal.pwa.CompetingMicrophoneTest"
-    output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=90)
-    (OUT / "competing-microphone.txt").write_text(output)
-    assert "OK (1 test)" in output, output
-    notices = P.sh("dumpsys notification --noredact")
-    (OUT / "interrupt-channel.txt").write_text("\n".join(line.strip() for line in notices.splitlines()
-        if "lecture-interrupted" in line or "长录音已暂停" in line))
+    P.sh("cmd notification allow_dnd " + pkg)
+    try:
+        job = subprocess.Popen(["adb", "shell", f"am instrument -w -e silent true -e class {probe} {runner}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            state = V.wait_for(audio_state, lambda s: "(external) = SILENT" in s, "silent ringer", 20, .3)
+            (OUT / "silent-ringer.txt").write_text(state)
+        finally:
+            output = job.communicate(timeout=90)[0]
+            (OUT / "competing-microphone.txt").write_text(output)
+        assert "OK (1 test)" in output, output
+    finally:
+        P.sh("cmd notification disallow_dnd " + pkg)
+    count = verify_motor("silent", previous)
+    alert_evidence("interrupt")
     P.sh("cmd statusbar expand-notifications")
     time.sleep(1)
     tap_notification(runner, "长录音已暂停", "07a-alert")
-    V.wait_for(lambda: P.dom("document.visibilityState"), lambda s: s == "visible", "alert opens the lesson")
-    see(status, "已暂停")
-    reason = see("document.querySelector('.rl-rec-tip')?.innerText", "麦克风")
-    see("document.querySelector('button[data-rl-action=pause]')?.innerText", "继续")
-    paused = P.dom(clock)
-    V.capture("07b-paused", "麦克风被占用，回来后清楚显示已暂停")
-    assert before <= paused == P.dom(clock)
-    click("pause")
-    see(status, "正在录音")
-    V.wait_for(lambda: P.dom(clock), lambda t: t > paused, "same clock resumes")
-    V.capture("07c-resumed", "点继续后接着原来的时间录")
-    info["interruption"] = dict(before=before, paused=paused, resumed=P.dom(clock), reason=reason)
+    info["interruption"] = verify_pause(before, "07b", "静音时麦克风被占用，点通知后清楚显示已暂停")
+    info["interruption"].update(silent=True, vibrations=count)
+    assert "麦克风" in info["interruption"]["reason"]
+
+
+def exercise_call():
+    # No external calls. Only the emulated modem's synthetic incoming number is used.
+    number = "5550123"
+    before = P.dom(clock)
+    click("collapse")
+    assert P.dom("!!document.querySelector('.rl-rec.is-collapsed')")
+    P.sh("input keyevent KEYCODE_HOME")
+    previous = vibrations()
+    try:
+        P.adb("emu", "gsm", "call", number)
+        V.wait_for(lambda: P.adb("emu", "gsm", "list"), lambda listing: number in listing,
+                   "incoming emulator call", 15, .5)
+        time.sleep(4)
+        P.adb("emu", "gsm", "accept", number)
+        state = V.wait_for(audio_state, lambda s: "IN_CALL" in s, "answered voice call", 35, .5)
+        start = time.monotonic()
+        (OUT / "call-start.txt").write_text(state)
+        V.wait_for(lambda: P.sh("cmd notification list"), lambda s: "|" + P.PKG + "|529|" in s,
+                   "ongoing alert already present during the call", 20, .5)
+        alert_evidence("call")
+        P.sh("cmd statusbar expand-notifications")
+        screen("07d-in-call")
+        P.sh("cmd statusbar collapse")
+        time.sleep(max(0, 180 - (time.monotonic() - start)))
+        state = audio_state()
+        (OUT / "call-end.txt").write_text(state)
+        assert "IN_CALL" in state, state
+        assert vibrations() == previous, "must not consume any reminders while on the phone"
+        alert_evidence("call-end")
+        seconds = round(time.monotonic() - start, 1)
+    finally:
+        P.adb("emu", "gsm", "cancel", number, check=False)
+    ended = time.monotonic()
+    V.wait_for(audio_state, lambda s: "NORMAL" in s and "IN_CALL" not in s, "call ended", 25, .4)
+    count = verify_motor("after-call", previous)
+    latency = round(time.monotonic() - ended, 2)
+    P.sh("input keyevent KEYCODE_WAKEUP")
+    P.sh("wm dismiss-keyguard")
+    P.sh("cmd statusbar expand-notifications")
+    screen("07e-hung-up")
+    P.sh("cmd statusbar collapse")
+    # Launch normally, without tapping the notification: the collapsed recorder must reopen.
+    P.sh("am start-activity -W -n " + P.PKG + "/" + P.LAUNCHER
+         + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+    info["call"] = verify_pause(before, "07f", "通话后从应用图标回来，收起过的录音自动展开")
+    info["call"].update(seconds=seconds, vibrations=count, observed_after_hangup_seconds=latency)
+    P.save_report()
 
 
 def reopen_with_weak_signal():
@@ -334,6 +436,7 @@ def exercise(args):
     info["sleep"] = [before, after]
     V.capture("07-return", "点通知回到原来的课")
     exercise_interruption()
+    exercise_call()
     click("pause")
     see(status, "已暂停")
     saved = P.dom(clock)

@@ -24,11 +24,14 @@ public final class LectureService extends Service {
     private long began;
 
     static boolean running() { return live != null; }
+    static boolean interrupted() {
+        return live != null && live.interruption != null && !live.interruption.message().isEmpty();
+    }
     static boolean owns(String id) { return live != null && id.equals(live.id); }
     static boolean recording(String id) { return owns(id) && live.capture != null; }
     static long elapsed(String id, long saved) { return recording(id) ? Math.max(saved, live.capture.elapsed) : saved; }
     static String warning(String id) {
-        if (!recording(id)) return "";
+        if (!recording(id)) return owns(id) && interrupted() ? live.interruption.message() : "";
         if (live.capture.last) return "暂停次数较多，下一次暂停或几分钟后将自动结束。";
         if (live.capture.elapsed >= LectureStore.LIMIT - 300000) return "快满 3 小时了，录满会自动结束并整理。";
         return "";
@@ -47,6 +50,7 @@ public final class LectureService extends Service {
             else if (finish) live.complete();
         } else if (finish) {
             store.recover(id);
+            if (!running()) store.app.getSystemService(NotificationManager.class).cancel(LectureInterruption.NOTICE);
         }
     }
 
@@ -129,16 +133,16 @@ public final class LectureService extends Service {
             JSONObject row = store.read(id);
             if (!store.owns(row)) { shutdown(); return; }
             if (finishing || row.optBoolean("finishing") || LectureStore.full(row)) { complete(); return; }
-            if (!active.reason.isEmpty()) interruption.start();
+            if (!active.reason.isEmpty()) interruption.start(active.reason);
             long sec = row.optLong("saved") / 1000;
             String clock = String.format(Locale.ROOT, " %02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
             getSystemService(NotificationManager.class).notify(NOTICE,
                     notification("录音已暂停" + clock, false));
-            store.update(id, "tip", active.reason.isEmpty() ? "课间休息，点继续接着录。" : active.reason,
+            store.update(id, "tip", active.reason.isEmpty() ? "课间休息，点继续接着录。" : interruption.message(),
                     "paused_at", System.currentTimeMillis());
         } catch (IOException e) {
             // A full disk must not dismiss an interruption alert or leave the timer running.
-            if (active.reason.isEmpty()) interruption.start();
+            if (active.reason.isEmpty()) interruption.start("请检查手机可用空间。");
         }
     }
 
