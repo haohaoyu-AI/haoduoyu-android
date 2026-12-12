@@ -154,7 +154,9 @@ def capture(name, title):
     full = OUT / f"{name}-full.png"
     full.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
     # Measured once: uiautomator waits for an idle screen, and the tap-mode button keeps pulsing.
-    box = WEBVIEW.setdefault("box", P.webview_box())
+    if "box" not in WEBVIEW:
+        WEBVIEW["box"] = P.webview_box()
+    box = WEBVIEW["box"]
     image = Image.open(full).convert("RGB")
     crop = image.crop(box) if box else image
     crop.save(OUT / f"{name}.png")
@@ -333,7 +335,7 @@ def tap_with_refused_captions():
 
 
 def summary():
-    lines = ["# App 录音按钮走查（5.2.7，CI 模拟器）", "",
+    lines = ["# App 录音按钮走查（5.2.8，CI 模拟器）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`",
              f"- 屏幕：{report.get('display')}", ""]

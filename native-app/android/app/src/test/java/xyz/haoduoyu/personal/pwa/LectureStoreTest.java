@@ -1,0 +1,75 @@
+package xyz.haoduoyu.personal.pwa;
+
+import java.io.IOException;
+import java.util.UUID;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class LectureStoreTest {
+    private static String uuid() { return UUID.randomUUID().toString(); }
+
+    @Test public void noBlindOfflineStartAndOnlyOneActiveLecturePerOwner() throws Exception {
+        LectureStore first = new LectureStore(RuntimeEnvironment.getApplication());
+        String id = uuid(), scope = uuid();
+        assertFalse(first.bind("one", scope, true));
+        assertTrue(first.bind("one", scope, false));
+        first.create(id, "第一堂课");
+        assertThrows(IOException.class, () -> first.create(uuid(), "第二堂课"));
+        LectureStore restart = new LectureStore(RuntimeEnvironment.getApplication());
+        assertTrue(restart.bind("one", scope, true));
+        assertEquals(id, restart.current().getString("id"));
+        assertFalse(restart.bind("two", scope, true));
+        assertTrue(restart.bind("two", scope, false));
+        assertNull(restart.current());
+        restart.requestDelete(id, 0);
+        assertTrue(restart.bind("one", scope, false));
+        assertEquals("第一堂课", restart.current().getString("title"));
+        restart.update(id, "ended", true);
+        restart.requestDelete(id, 0);
+        assertNull(restart.read(id));
+    }
+
+    @Test public void independentUpdatesPreserveFinishIntentAndUploadReceipts() throws Exception {
+        LectureStore recorder = new LectureStore(RuntimeEnvironment.getApplication());
+        String id = uuid();
+        recorder.bind("one", uuid(), false);
+        recorder.create(id, "");
+        LectureStore network = new LectureStore(RuntimeEnvironment.getApplication());
+        recorder.update(id, "finishing", true);
+        network.update(id, "sent", 1, "part", 4);
+        recorder.update(id, "ended", true);
+        JSONObject restored = network.read(id);
+        assertTrue(restored.getBoolean("finishing"));
+        assertTrue(restored.getBoolean("ended"));
+        assertEquals(4, restored.getInt("part"));
+        assertEquals(1, restored.getInt("sent"));
+        assertNull(network.current());
+        network.clear(id);
+    }
+
+    @Test public void threeHoursOfAacAndInterruptedFileLimit() throws Exception {
+        long ms = 0;
+        for (int i = 0; i < 36; i++) {
+            ms += LectureCapture.framesFor(i) * LectureCapture.FRAME_MS;
+            assertTrue(Math.abs(ms - (i + 1L) * 300000L) <= 32);
+        }
+        assertEquals(LectureStore.LIMIT, ms);
+        JSONArray files = new JSONArray();
+        for (int i = 0; i < 63; i++) files.put(i);
+        JSONObject row = LectureStore.obj("saved", ms - 1, "files", files);
+        assertFalse(LectureStore.full(row));
+        assertTrue(LectureStore.full(row.put("saved", ms)));
+        files.put(63);
+        assertTrue(LectureStore.full(row.put("saved", 1000)));
+        assertFalse(LectureStore.valid("../state.json"));
+        assertTrue(AppUpdate.newer("5.2.8", "5.2.7"));
+    }
+}
