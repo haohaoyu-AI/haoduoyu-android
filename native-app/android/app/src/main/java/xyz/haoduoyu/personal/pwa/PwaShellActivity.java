@@ -257,7 +257,8 @@ public final class PwaShellActivity extends Activity {
                 + "if (detail?.type !== 'native-record') return;"
                 + "const {type, action, id, maxMs, stream} = detail;"
                 + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,nativeRecord:connected,nativeRecordStream:"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,localPreview:"
+                + (PhonePreview.available(this) ? "connected" : "false") + ",nativeRecord:connected,nativeRecordStream:"
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
@@ -278,6 +279,18 @@ public final class PwaShellActivity extends Activity {
                                 JSONObject data = new JSONObject(message.getData());
                                 if ("native-record".equals(data.optString("type"))) handleNativeRecord(data);
                                 else if ("lecture".equals(data.optString("type"))) lectureCommand(data);
+                                else if ("preview".equals(data.optString("type")) && Build.VERSION.SDK_INT >= 33
+                                        && resumed && hasMicrophone() && !LectureService.running()) {
+                                    if ("start".equals(data.optString("action"))) {
+                                        if (preview != null) preview.stop();
+                                        preview = new PhonePreview(this, handler, result -> {
+                                            if (trustedPage() && resumed) web.evaluateJavascript(
+                                                    "location.origin===" + JSONObject.quote(origin) +
+                                                    " && window.__haoduoyuPreview && window.__haoduoyuPreview(" + result + ")", null);
+                                        });
+                                    }
+                                    if (preview != null) preview.command(data);
+                                }
                             } catch (JSONException ignored) { }
                         });
                 voicePortInstalled = true;
@@ -444,6 +457,7 @@ public final class PwaShellActivity extends Activity {
 
     private static final int LECTURE_PERMISSION = 528;
     private LectureStore lectures;
+    private PhonePreview preview;
     private String lectureAccount = "", lectureScope = "";
     private JSONObject waitingLecture;
     private boolean showLecture, requestingLecture;
@@ -612,6 +626,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void leaveVoiceDocument() {
+        if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
         waitingLecture = null;
         handler.removeCallbacks(retryVoiceDelivery);
@@ -707,6 +722,7 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onPause() {
         handler.removeCallbacks(refreshSurfaces);
         resumed = false;
+        if (preview != null) preview.stop();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
         if (!audioPromptOpen && trustedPage())
