@@ -6,6 +6,7 @@ import math
 import os
 import re
 import subprocess
+import threading
 import time
 import wave
 import xml.etree.ElementTree as ET
@@ -32,8 +33,8 @@ def wav(name, pcm, rate):
 
 
 def count_aloud():
-    # Eight seconds of variable-cadence speech, repeated. A steady sine can be
-    # almost completely suppressed by the virtual device's microphone processing.
+    # Eight seconds of speech with a distinct rhythm, repeated to check the
+    # shape of the decoded signal even when recording starts mid-cycle.
     reference = bytearray()
     durations = [700, 900, 800, 700, 900, 800, 900, 700, 700, 900]
     for digit, ms in zip("一二三四五六七八九十", durations):
@@ -63,12 +64,23 @@ def speech_match(source, decoded):
 def microphone():
     """Feed the virtual device's microphone before the app opens AudioRecord.
 
-    The runner has no physical input. Use the SDK's audio injection RPC on this
-    test AVD, or the local PulseAudio test monitor if an SDK lacks the RPC.
+    The runner has no physical input. Feed the same counting to the AVD's
+    injection RPC and the isolated null-sink monitor used by its audio driver.
     """
     import grpc
     from lecture_tone_pb2 import AudioFormat, AudioPacket
     from lecture_tone_pb2_grpc import EmulatorControllerStub
+    data = bytes(count_aloud())
+    player = subprocess.Popen(["pacat", "--playback", "--raw", "--device=ci_lecture", "--channels=1",
+                               "--rate=48000", "--format=s16le"], stdin=subprocess.PIPE)
+
+    def play():
+        try:
+            while player.poll() is None:
+                player.stdin.write(data)
+        except BrokenPipeError:
+            pass
+    threading.Thread(target=play, daemon=True).start()
     user = os.environ.get("USER", "runner")
     roots = [Path(os.environ["XDG_RUNTIME_DIR"]), Path("/run/user") / str(os.getuid()),
              Path("/tmp/android-" + user), Path.home() / ".android", Path.home() / ".cache" / "android"]
@@ -80,7 +92,6 @@ def microphone():
             if fields.get("grpc.port") != "8556" or not fields.get("grpc.token"):
                 continue
             channel = grpc.insecure_channel("127.0.0.1:8556")
-            data = bytes(count_aloud())
             fmt = AudioFormat(sampling_rate=48000, format=AudioFormat.SIGNED_16)
             cycle = [AudioPacket(format=fmt, audio=data[i:i + 9600]) for i in range(0, len(data), 9600)]
 
@@ -91,13 +102,12 @@ def microphone():
                 metadata=(("authorization", "Bearer " + fields["grpc.token"]),))
             time.sleep(1)
             if not call.done():
-                info["input"] = "Android emulator injectAudio, synthetic Mandarin counting, 48 kHz"
-                return channel, call, data
+                info["input"] = "Android emulator injectAudio + ci_mic, synthetic Mandarin counting, 48 kHz"
+                return channel, call, data, player
             print("Audio injection unavailable:", call.code().name, flush=True)
             channel.close()
-    info["input"] = "PulseAudio ci_mic, 440 Hz"
-    P.adb("emu", "avd", "hostmicon", check=False)
-    return None
+    info["input"] = "PulseAudio ci_mic, synthetic Mandarin counting, 48 kHz"
+    return None, None, data, player
 
 
 def screen(name):
@@ -199,7 +209,9 @@ def exercise(args):
     P.adb("install", args.old, timeout=240)
     P.fit_viewport()  # completes before creating any data
     P.sh(f"pm grant {P.PKG} android.permission.RECORD_AUDIO")
-    P.adb("emu", "avd", "hostmicoff", check=False)
+    # AVD mute also replaces injected samples with a faint non-zero signal.
+    # The only configured source on this runner is the synthetic monitor.
+    P.adb("emu", "avd", "hostmicon", check=False)
     P.launch("before", extra=P.EMULATOR_HOST)
     P.wait_for_worker()
     P.dom("localStorage.setItem('upgrade-draft','课后整理笔记'); document.cookie='fixture=lecture; path=/; Max-Age=3600'")
@@ -402,7 +414,8 @@ def exercise_recovery():
     V.capture("18-deleted", "确认删除后，网站收到的课在最近删除保留 30 天")
     info["recovered_id"] = key
     info["deleted"] = True
-    assert all(entry["peak"] > 0 for entry in info["rotation"]), "the microphone input was silent"
+    assert all(entry["peak"] > 200 and max(entry["speech_match"]) > .25 for entry in info["rotation"]), \
+        "no recognizable counting on both sides of the file change"
     assert not P.report["failures"]
 
 
@@ -426,6 +439,9 @@ if __name__ == "__main__":
         raise
     finally:
         if tone:
-            tone[1].cancel()
-            tone[0].close()
+            if tone[1] is not None:
+                tone[1].cancel()
+                tone[0].close()
+            tone[3].terminate()
+            tone[3].wait(timeout=5)
         P.save_report()

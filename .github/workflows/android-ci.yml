@@ -354,10 +354,11 @@ jobs:
           pactl load-module module-null-sink sink_name=ci_lecture
           pactl load-module module-remap-source master=ci_lecture.monitor source_name=ci_mic
           pactl set-default-source ci_mic
-          pactl load-module module-sine sink=ci_lecture frequency=440
           socket=$(LC_ALL=C pactl info | sed -n 's/^Server String: //p')
           echo "PULSE_SERVER=$socket" >> "$GITHUB_ENV"
           echo "PULSE_SOURCE=ci_mic" >> "$GITHUB_ENV"
+          echo "QEMU_PA_SERVER=$socket" >> "$GITHUB_ENV"
+          echo "QEMU_PA_SOURCE=ci_mic" >> "$GITHUB_ENV"
           test -n "$socket"
           python -m pip install --quiet grpcio==1.71.0 grpcio-tools==1.71.0
           python -m grpc_tools.protoc -I.github/scripts --python_out=.github/scripts --grpc_python_out=.github/scripts .github/scripts/lecture_tone.proto
@@ -395,7 +396,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -grpc 8556 -grpc-use-token -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -grpc 8556 -grpc-use-token -no-boot-anim -camera-back none -no-snapshot
           script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.2.7.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
       - uses: actions/upload-artifact@v4
         if: always()
