@@ -140,6 +140,7 @@ public final class AppUpdate {
 
     /** Also called on resume, so the install continues after the user allows "安装未知应用". */
     static void install(Activity activity) {
+        if (LectureService.running()) return;
         String path = prefs(activity).getString("pending", null);
         if (path == null) return;
         File file = new File(path);

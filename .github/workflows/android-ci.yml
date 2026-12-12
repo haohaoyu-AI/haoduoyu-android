@@ -53,8 +53,8 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50208' versionName='5.2.7'" "$RUNNER_TEMP/preview-badging.txt"
-          for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50209' versionName='5.2.8'" "$RUNNER_TEMP/preview-badging.txt"
+          for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
@@ -294,6 +294,100 @@ jobs:
         with:
           name: voice-walkthrough
           path: validation/voice-walkthrough/
+          if-no-files-found: error
+  lecture-walkthrough:
+    needs: preview
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    env:
+      WEB_LECTURE_COMMIT: 3bb20eb2fcc39842aba0fed3954a1e54678ca04c
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_LECTURE_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/lecture-walkthrough"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/lecture-walkthrough/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        env:
+          VOICE_WALKTHROUGH: '1'
+          LECTURE_WALKTHROUGH: '1'
+        run: |
+          if [ -L node_modules ]; then unlink node_modules; fi
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/lecture-walkthrough/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture > /dev/null
+          curl -sf http://127.0.0.1:8797/__speech
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Phone fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_lecture
+          pactl set-default-source ci_lecture.monitor
+          pactl load-module module-sine sink=ci_lecture frequency=440
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
+          XML
+          fc-cache -f > /dev/null
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check the official 5.2.7 upgrade source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v5.2.7 --dir "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && sha256sum -c SHA256SUMS.txt)
+          for apk in "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' >> validation/lecture-walkthrough/certs.txt
+          done
+          test "$(sort -u validation/lecture-walkthrough/certs.txt | wc -l)" -eq 1
+      - name: Upgrade in place, record, pause, return from notification and resume offline
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.2.7.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lecture-walkthrough
+          path: validation/lecture-walkthrough/
           if-no-files-found: error
   widget-device:
     needs: preview

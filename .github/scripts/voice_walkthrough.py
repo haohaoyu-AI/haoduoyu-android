@@ -333,7 +333,7 @@ def tap_with_refused_captions():
 
 
 def summary():
-    lines = ["# App 录音按钮走查（5.2.7，CI 模拟器）", "",
+    lines = ["# App 录音按钮走查（5.2.8，CI 模拟器）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`",
              f"- 屏幕：{report.get('display')}", ""]

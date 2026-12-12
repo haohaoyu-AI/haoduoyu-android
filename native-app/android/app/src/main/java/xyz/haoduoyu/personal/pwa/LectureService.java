@@ -1,0 +1,163 @@
+package xyz.haoduoyu.personal.pwa;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.os.*;
+import java.io.IOException;
+import java.util.Locale;
+import org.json.JSONObject;
+import xyz.haoduoyu.personal.R;
+
+/** Only a visible activity may initiate recording. Never reopen a microphone on process restart. */
+public final class LectureService extends Service {
+    static final String OPEN = "xyz.haoduoyu.personal.LECTURE";
+    private static final String CHANNEL = "lecture-recording";
+    private static final int NOTICE = 528;
+    private static LectureService live;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private LectureStore store;
+    private String id;
+    private LectureCapture capture;
+    private boolean finishing, warned;
+    private long began;
+
+    static boolean running() { return live != null; }
+    static boolean owns(String id) { return live != null && id.equals(live.id); }
+    static boolean recording(String id) { return owns(id) && live.capture != null; }
+    static long elapsed(String id, long saved) { return recording(id) ? Math.max(saved, live.capture.elapsed) : saved; }
+    static String warning(String id) {
+        if (!recording(id)) return "";
+        if (live.capture.last) return "暂停次数较多，下一次暂停或几分钟后将自动结束。";
+        if (live.capture.elapsed >= LectureStore.LIMIT - 300000) return "快满 3 小时了，录满会自动结束并整理。";
+        return "";
+    }
+
+    static void start(Context context, String id) {
+        if (owns(id)) { live.begin(); return; }
+        if (!running()) context.startForegroundService(new Intent(context, LectureService.class).putExtra("id", id));
+    }
+
+    static void control(LectureStore store, String id, boolean finish) throws IOException {
+        if (finish) store.update(id, "finishing", true);
+        if (owns(id)) {
+            live.finishing |= finish;
+            if (live.capture != null) live.capture.stop = true;
+            else if (finish) live.complete();
+        } else if (finish) {
+            store.recover(id);
+        }
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (live != null) return START_NOT_STICKY;
+        store = new LectureStore(this);
+        id = intent == null ? "" : intent.getStringExtra("id");
+        JSONObject row = id != null && LectureStore.valid(id) ? store.read(id) : null;
+        if (!store.owns(row) || row.optBoolean("ended")) { stopSelf(); return START_NOT_STICKY; }
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "长录音", NotificationManager.IMPORTANCE_LOW);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        manager.createNotificationChannel(channel);
+        live = this;
+        try {
+            Notification notice = notification("正在准备录音", false);
+            if (Build.VERSION.SDK_INT >= 30) startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            else startForeground(NOTICE, notice);
+            begin();
+        } catch (RuntimeException denied) { shutdown(); }
+        return START_NOT_STICKY;
+    }
+
+    private void begin() {
+        if (capture != null || finishing || !store.owns(store.read(id))) return;
+        try {
+            store.recover(id);
+            if (store.read(id).optBoolean("ended")) { shutdown(); return; }
+            store.update(id, "tip", "");
+        } catch (IOException e) { shutdown(); return; }
+        capture = new LectureCapture(store, id);
+        began = System.currentTimeMillis() - capture.elapsed;
+        LectureCapture active = capture;
+        new Thread(() -> {
+            try { active.run(); }
+            finally { main.post(() -> stopped(active)); }
+        }, "lecture-aac").start();
+        tick.run();
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (live != LectureService.this || capture == null) return;
+            String alert = warning(id);
+            if (!alert.isEmpty() && !warned) {
+                warned = true;
+                Vibrator vibrator = getSystemService(Vibrator.class);
+                if (vibrator != null) vibrator.vibrate(VibrationEffect.createOneShot(250, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+            getSystemService(NotificationManager.class).notify(NOTICE, notification(
+                    alert.isEmpty() ? "长录音进行中" : "即将自动结束录音", true));
+            main.postDelayed(this, 5000);
+        }
+    };
+
+    private Notification notification(String title, boolean active) {
+        PendingIntent open = PendingIntent.getActivity(this, NOTICE, new Intent(this, PwaShellActivity.class)
+                .setAction(OPEN).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle(title).setContentText("点此返回录音").setOngoing(true).setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open).setShowWhen(active)
+                .setUsesChronometer(active).setWhen(active ? began : System.currentTimeMillis());
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        return builder.build();
+    }
+
+    private void stopped(LectureCapture active) {
+        main.removeCallbacks(tick);
+        capture = null;
+        if (live != this) return;
+        try {
+            JSONObject row = store.read(id);
+            if (finishing || row.optBoolean("finishing") || LectureStore.full(row)) { complete(); return; }
+            boolean broken = active.reason != null && !active.reason.isEmpty();
+            store.update(id, "tip", broken ? active.reason : "课间休息，点继续接着录。", "paused_at", System.currentTimeMillis());
+            if (!store.owns(row)) { shutdown(); return; }
+            long sec = row.optLong("saved") / 1000;
+            String clock = String.format(Locale.ROOT, " %02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+            getSystemService(NotificationManager.class).notify(NOTICE,
+                    notification((broken ? "录音中断，点此继续" : "录音已暂停") + clock, false));
+        } catch (IOException e) { shutdown(); }
+    }
+
+    private void complete() {
+        try {
+            if (store.tail(id).exists() || store.audio(id, store.read(id).optJSONArray("files").length() + 1).exists())
+                store.recover(id);
+            if (!store.read(id).optBoolean("ended")) store.end(id);
+        } catch (IOException e) { /* The durable finish intent is replayed on next open. */ }
+        shutdown();
+    }
+
+    static void freeze() {
+        if (live == null) return;
+        if (live.capture != null) live.capture.stop = true;
+        else live.shutdown();
+    }
+
+    private void shutdown() {
+        main.removeCallbacks(tick);
+        live = null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    @Override public void onDestroy() {
+        main.removeCallbacks(tick);
+        if (capture != null) capture.stop = true;
+        if (live == this) live = null;
+        super.onDestroy();
+    }
+}

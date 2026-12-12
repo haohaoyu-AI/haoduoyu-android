@@ -45,6 +45,15 @@ const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owne
 // OpenAI requests (client_secrets, then calls) are answered here. POST /__speech?mode=fail makes OpenAI refuse the
 // session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
 // Nothing leaves the runner.
+const lecture = process.env.LECTURE_WALKTHROUGH === '1';
+if (lecture) {
+  environment.RECORDING_LIBRARY = '1';
+  environment.RECORDING_AUDIO = app.db;
+  environment.RECORDING_FREE_AI = {run: async model => model.includes('whisper')
+    ? {text: '今天我们从一杯咖啡的价格，来理解需求变化和市场供给之间的关系。'}
+    : {response: JSON.stringify({title:'供给与需求',one_line:'从咖啡的价格理解市场供需。',points:['价格会影响购买意愿。'],
+      outline:[{at:'00:00',text:'咖啡价格与需求'}]})}};
+}
 const walkthrough = process.env.VOICE_WALKTHROUGH === '1';
 const voice = {mode: 'ok', calls: [], transcript: '明早八点去取快递'};
 if (walkthrough) {
@@ -181,6 +190,11 @@ const server = createServer(async (incoming, outgoing) => {
       if (incoming.method === 'POST') release?.();
       outgoing.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
       outgoing.end(JSON.stringify(interrupted));
+      return;
+    }
+    if (lecture && url.pathname === '/__lecture' && incoming.method === 'POST') {
+      environment.RECORDING_AI_HARD_FREE = '1';
+      outgoing.end('true');
       return;
     }
     if (url.pathname === '/__speech' && walkthrough) {
