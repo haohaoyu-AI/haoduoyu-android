@@ -185,6 +185,7 @@ def alert_evidence(name):
                         if "lecture-interrupted" in line or "长录音已暂停" in line)
     (OUT / (name + "-channel.txt")).write_text(details)
     assert "长录音已暂停" in details and "mVibrationEnabled=false" in details, details
+    assert re.search(r"id=529 .*importance=4 .*flags=0x2\b", details), details
     assert "|" + P.PKG + "|529|" in P.sh("cmd notification list")
 
 
@@ -248,10 +249,14 @@ def exercise_call():
     previous = vibrations()
     try:
         P.adb("emu", "gsm", "call", number)
-        V.wait_for(lambda: P.adb("emu", "gsm", "list"), lambda listing: number in listing,
-                   "incoming emulator call", 15, .5)
-        time.sleep(4)
-        P.adb("emu", "gsm", "accept", number)
+        # New modem emulators return just OK to "gsm list", even when Android is ringing.
+        # Check Android's own telephony state and answer through the phone's call button.
+        ringing = V.wait_for(lambda: P.sh("dumpsys telephony.registry | grep mCallState", check=False),
+                             lambda s: re.search(r"mCallState\s*=\s*1\b", s),
+                             "incoming emulator call", 20, .5)
+        (OUT / "call-ringing.txt").write_text(ringing)
+        time.sleep(2)
+        P.sh("input keyevent KEYCODE_CALL")
         state = V.wait_for(audio_state, lambda s: "IN_CALL" in s, "answered voice call", 35, .5)
         start = time.monotonic()
         (OUT / "call-start.txt").write_text(state)
