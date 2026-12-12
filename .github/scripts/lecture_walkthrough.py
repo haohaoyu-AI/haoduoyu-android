@@ -2,12 +2,15 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 from array import array
 from pathlib import Path
 import voice_walkthrough as V
 import pwa_parity as P
+import widget_device as W
 
 OUT = V.OUT = P.OUT = Path("validation/lecture-walkthrough")
 P.report["lecture"] = {}
@@ -38,6 +41,26 @@ def click(action):
 def touch_node(node):
     left, top, right, bottom = P.bounds(node)
     P.tap((left + right) // 2, (top + bottom) // 2)
+
+
+def tap_notification(runner):
+    # The system chronometer never goes idle. Use the same read-only instrumentation
+    # probe as the widget test, in a separate package from the upgraded signed APK.
+    def find_title(nodes):
+        return next((n for n in nodes if "长录音进行中" in n.get("text", "")), None)
+    def capture():
+        return V.wait_for(lambda: W.shade_nodes(runner), lambda tree: find_title(tree) is not None,
+                          "visible microphone notification", 40, .5)
+    nodes = capture()
+    group = next((n for n in nodes if n.get("resource-id") == "android:id/expand_button_number"), None)
+    if group is not None:
+        touch_node(group)
+        time.sleep(1)
+        nodes = capture()
+    screen("06-notification")
+    ET.ElementTree(nodes[0]).write(OUT / "notification.xml", encoding="utf-8")
+    assert all("宏观经济学" not in label for label in P.node_labels(nodes))
+    touch_node(find_title(nodes))
 
 
 def version(expected, name):
@@ -76,10 +99,12 @@ def installer_preview(apk):
             switch = next((n for n in nodes if n.get("checkable") == "true" and n.get("checked") == "false"), None)
             if switch is not None:
                 touch_node(switch)
-                screen("01-allow")
-            P.sh("input keyevent BACK")
             time.sleep(2)
             nodes = P.ui_nodes(save_as="installer-after-permission")
+            if not any("更新" in s for s in P.node_labels(nodes)):
+                P.sh("input keyevent BACK")
+                time.sleep(2)
+                nodes = P.ui_nodes(save_as="installer-after-return")
         labels = P.node_labels(nodes)
         if any("更新" in label or "Update" in label for label in labels):
             screen("01-update")
@@ -123,6 +148,10 @@ def exercise(args):
     P.dom("HaoduoyuVoicePort.postMessage(JSON.stringify({type:'native-record',id:'lecture-upgrade',action:'ack'}))")
     V.wait_for(lambda: P.sh("ls " + cache), lambda text: ".m4a.json" not in text, "old receipt acknowledged")
     info["preview"] = P.dom("!!HaoduoyuApp.localPreview")
+    P.adb("install", "-r", args.probe + "/debug/app-debug.apk")
+    P.adb("install", "-r", "-t", args.probe + "/androidTest/debug/app-debug-androidTest.apk")
+    runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
+                       P.sh("pm list instrumentation"))[1]
     tap(".mobile-nav-item[data-nav=notes]")
     tap('[data-notes-view="recordings"]')
     V.capture("03-library", "碎碎念里的录音")
@@ -144,16 +173,7 @@ def exercise(args):
     P.sh("wm dismiss-keyguard")
     P.sh("cmd statusbar expand-notifications")
     time.sleep(1)
-    nodes = P.ui_nodes(save_as="notification")
-    group = next((n for n in nodes if n.get("resource-id") == "android:id/expand_button_number"), None)
-    if group is not None:
-        touch_node(group)
-        time.sleep(1)
-        nodes = P.ui_nodes(save_as="notification")
-    screen("06-notification")
-    node = next(n for n in nodes if "长录音进行中" in n.get("text", ""))
-    assert all("宏观经济学" not in label for label in P.node_labels(nodes))
-    touch_node(node)
+    tap_notification(runner)
     time.sleep(2)
     V.wait_for(lambda: P.dom("document.visibilityState"), lambda state: state == "visible", "notification returned to the app")
     see(status, "正在录音")
@@ -298,7 +318,7 @@ def exercise_recovery():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for name in ("apk", "old", "web-commit"):
+    for name in ("apk", "old", "web-commit", "probe"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
