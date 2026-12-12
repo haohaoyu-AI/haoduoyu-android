@@ -1,0 +1,19 @@
+syntax = "proto3";
+package android.emulation.control;
+
+// Wire subset of the Android Emulator's emulator_controller.proto. Only the
+// runner uses this. No code or audio from the test is included in either APK.
+import "google/protobuf/empty.proto";
+service EmulatorController {
+  rpc injectAudio(stream AudioPacket) returns (google.protobuf.Empty);
+}
+message AudioPacket {
+  AudioFormat format = 1;
+  bytes audio = 3;
+}
+message AudioFormat {
+  uint64 sampling_rate = 1;
+  enum Encoding { UNSIGNED_8 = 0; SIGNED_16 = 1; }
+  Encoding format = 3;
+  // Defaults select mono audio and delivery paced by the guest audio device.
+}

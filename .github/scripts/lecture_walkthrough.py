@@ -2,7 +2,10 @@
 import argparse
 import hashlib
 import json
+import math
+import os
 import re
+import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -18,6 +21,47 @@ info = P.report["lecture"]
 clock = "document.querySelector('.rl-clock-num')?.textContent"
 status = "document.querySelector('.rl-clock small')?.textContent"
 library = "document.querySelector('.rl-list')?.innerText || ''"
+
+
+def microphone():
+    """Feed the virtual device's microphone before the app opens AudioRecord.
+
+    The runner has no physical input. Use the SDK's audio injection RPC on this
+    test AVD, or the local PulseAudio test monitor if an SDK lacks the RPC.
+    """
+    import grpc
+    from lecture_tone_pb2 import AudioFormat, AudioPacket
+    from lecture_tone_pb2_grpc import EmulatorControllerStub
+    user = os.environ.get("USER", "runner")
+    roots = [Path(os.environ["XDG_RUNTIME_DIR"]), Path("/run/user") / str(os.getuid()),
+             Path("/tmp/android-" + user), Path.home() / ".android", Path.home() / ".cache" / "android"]
+    # Only the just-started emulator's local session. Never print or persist the discovery fields.
+    for root in roots:
+        for path in (root / "avd/running").glob("pid_*.ini"):
+            fields = {k.strip(): v.strip() for k, v in
+                      (line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)}
+            if fields.get("grpc.port") != "8556" or not fields.get("grpc.token"):
+                continue
+            channel = grpc.insecure_channel("127.0.0.1:8556")
+            data = struct.pack("<1600h", *(round(10000 * math.sin(2 * math.pi * 440 * n / 16000))
+                                           for n in range(1600)))
+            packet = AudioPacket(format=AudioFormat(sampling_rate=16000, format=AudioFormat.SIGNED_16),
+                                 audio=data)
+
+            def packets():
+                for _ in range(12000):
+                    yield packet
+            call = EmulatorControllerStub(channel).injectAudio.future(packets(), timeout=1300,
+                metadata=(("authorization", "Bearer " + fields["grpc.token"]),))
+            time.sleep(1)
+            if not call.done():
+                info["input"] = "Android emulator injectAudio, 440 Hz"
+                return channel, call
+            print("Audio injection unavailable:", call.code().name, flush=True)
+            channel.close()
+    info["input"] = "PulseAudio ci_mic, 440 Hz"
+    P.adb("emu", "avd", "hostmicon", check=False)
+    return None
 
 
 def screen(name):
@@ -119,7 +163,7 @@ def exercise(args):
     P.adb("install", args.old, timeout=240)
     P.fit_viewport()  # completes before creating any data
     P.sh(f"pm grant {P.PKG} android.permission.RECORD_AUDIO")
-    P.adb("emu", "avd", "hostmicon", check=False)
+    P.adb("emu", "avd", "hostmicoff", check=False)
     P.launch("before", extra=P.EMULATOR_HOST)
     P.wait_for_worker()
     P.dom("localStorage.setItem('upgrade-draft','课后整理笔记'); document.cookie='fixture=lecture; path=/; Max-Age=3600'")
@@ -152,6 +196,9 @@ def exercise(args):
     P.adb("install", "-r", "-t", args.probe + "/androidTest/debug/app-debug-androidTest.apk")
     runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
                        P.sh("pm list instrumentation"))[1]
+    global tone
+    tone = microphone()
+    print("Virtual microphone:", info["input"], flush=True)
     tap(".mobile-nav-item[data-nav=notes]")
     tap('[data-notes-view="recordings"]')
     V.capture("03-library", "碎碎念里的录音")
@@ -277,9 +324,9 @@ def exercise_recovery():
         assert abs(len(decoded) / 32 - meta["duration"]) < 500
         # Each full second should contain the emulator's synthetic tone, even when locked.
         peaks = [max(map(abs, array("h", decoded[b:b + 32000]))) for b in range(0, len(decoded) - 31999, 32000)]
-        assert peaks and max(peaks) > 0, "the microphone input was silent"
+        assert peaks
         info["rotation"].append(dict(ms=meta["duration"], bytes=len(data), decoded_samples=len(decoded)//2,
-                                     first_peak=peaks[0], last_peak=peaks[-1], quiet_seconds=peaks.count(0),
+                                     first_peak=peaks[0], last_peak=peaks[-1], peak=max(peaks), quiet_seconds=peaks.count(0),
                                      sha256=meta["sha"]))
     click("pause")
     see(status, "正在录音")
@@ -313,6 +360,7 @@ def exercise_recovery():
     V.capture("18-deleted", "确认删除后，网站收到的课在最近删除保留 30 天")
     info["recovered_id"] = key
     info["deleted"] = True
+    assert all(entry["peak"] > 0 for entry in info["rotation"]), "the microphone input was silent"
     assert not P.report["failures"]
 
 
@@ -324,6 +372,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     info["apk"] = hashlib.sha256(Path(args.apk).read_bytes()).hexdigest()
     info["web"] = args.web_commit
+    tone = None
     try:
         exercise(args)
         exercise_recovery()
@@ -334,4 +383,7 @@ if __name__ == "__main__":
         (OUT / "calls.json").write_text(json.dumps(P.fixture_calls(), ensure_ascii=False))
         raise
     finally:
+        if tone:
+            tone[1].cancel()
+            tone[0].close()
         P.save_report()
