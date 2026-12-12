@@ -377,7 +377,21 @@ def recover_note(value):
         opened = dom("""(() => { const el = document.querySelector('#notes-active-entry textarea');
               return el?.getClientRects().length ? el.value : null; })()""")
         if opened == value:
+            # An edit tap restores the draft text before Android finishes opening the IME.
+            # Wait for the resize before Back, otherwise the keyboard can open just after
+            # hide_keyboard() returns and the site's mobile nav stays hidden.
+            until = time.monotonic() + 3
+            while not keyboard_visible() and time.monotonic() < until:
+                time.sleep(.1)
             hide_keyboard()
+            until = time.monotonic() + 5
+            while not visible_box(".mobile-nav-item[data-nav=todos]"):
+                if time.monotonic() >= until:
+                    state = dom("({height:innerHeight, keyboard:document.documentElement.dataset.mobileKeyboard})")
+                    (OUT / "draft-keyboard.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+                    fail(f"恢复碎碎念草稿后未能收起键盘并显示底栏 {state}")
+                    return False
+                time.sleep(.1)
             return True
         row = dom("""Array.from(document.querySelectorAll('#notes-unpublished [data-draft=true]')).find(
           el => el.getClientRects().length && el.querySelector('.note-entry-reader')?.textContent === """

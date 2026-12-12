@@ -312,12 +312,17 @@ def exercise(args):
     time.sleep(5)
     V.capture("05-record", "正在录音")
     before = P.dom(clock)
+    # This disposable CI image normally wakes directly to the launcher. Enable its
+    # swipe screen, without setting credentials or changing any notification policy.
+    P.sh("locksettings set-disabled false", check=False)
     P.sh("input keyevent KEYCODE_HOME")
     P.sh("input keyevent KEYCODE_SLEEP")
     time.sleep(16)
     P.sh("input keyevent KEYCODE_WAKEUP")
     screen("06-lock")
+    (OUT / "keyguard.txt").write_text(P.sh("dumpsys window policy | grep -Ei 'keyguard|showing=|occluded='", check=False))
     P.sh("wm dismiss-keyguard")
+    time.sleep(1)
     P.sh("cmd statusbar expand-notifications")
     time.sleep(1)
     tap_notification(runner)
