@@ -195,7 +195,7 @@ final class LectureStore {
             JSONObject row = read(id);
             if (!owns(row) || !row.optBoolean("ended")) return;
             if (!row.optBoolean("attempted")) { clear(id); return; }
-            update(id, "deleting", true, "deleteVersion", version, "error", "");
+            update(id, "deleting", true, "deleteVersion", version, "error", "", "next", 0, "retry", false);
         }
         LectureUpload.enqueue(app, id, 0);
     }

@@ -2,10 +2,9 @@
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import time
-import xml.etree.ElementTree as ET
+from array import array
 from pathlib import Path
 import voice_walkthrough as V
 import pwa_parity as P
@@ -36,6 +35,11 @@ def click(action):
     tap('button[data-rl-action="' + action + '"]')
 
 
+def touch_node(node):
+    left, top, right, bottom = P.bounds(node)
+    P.tap((left + right) // 2, (top + bottom) // 2)
+
+
 def version(expected, name):
     assert expected in P.sh("dumpsys package " + P.PKG + " | grep versionName")
     P.sh("am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:" + P.PKG)
@@ -55,15 +59,28 @@ def installer_preview(apk):
     # verified install below is always install -r and requires no user interaction.
     name = "haoduoyu-android-5.2.8.apk"
     P.adb("push", apk, "/sdcard/Download/" + name)
-    P.sh("cmd appops set com.android.documentsui REQUEST_INSTALL_PACKAGES allow", check=False)
     P.sh("am start -W -a android.intent.action.VIEW_DOWNLOADS", check=False)
     time.sleep(2)
     node = P.find_node(P.ui_nodes(save_as="downloads"), name)
     if node is not None:
-        left, top, right, bottom = P.bounds(node)
-        P.tap((left + right) // 2, (top + bottom) // 2)
+        screen("01-download")
+        touch_node(node)
         time.sleep(3)
-        labels = P.node_labels(P.ui_nodes(save_as="installer"))
+        nodes = P.ui_nodes(save_as="installer")
+        settings = P.find_node(nodes, "设置")
+        if settings is not None and any("未知应用" in label for label in P.node_labels(nodes)):
+            screen("01-source")
+            touch_node(settings)
+            time.sleep(1)
+            nodes = P.ui_nodes(save_as="source-permission")
+            switch = next((n for n in nodes if n.get("checkable") == "true" and n.get("checked") == "false"), None)
+            if switch is not None:
+                touch_node(switch)
+                screen("01-allow")
+            P.sh("input keyevent BACK")
+            time.sleep(2)
+            nodes = P.ui_nodes(save_as="installer-after-permission")
+        labels = P.node_labels(nodes)
         if any("更新" in label or "Update" in label for label in labels):
             screen("01-update")
         P.sh("input keyevent BACK")
@@ -95,6 +112,8 @@ def exercise(args):
     assert "Success" in P.adb("install", "-r", args.apk, timeout=240)
     info["install"] = "adb install -r"
     P.launch("after", extra=P.EMULATOR_HOST)
+    P.wait_for_worker()
+    time.sleep(3)
     screen("02-after")
     assert info["uid"] == version("5.2.8", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
@@ -118,19 +137,25 @@ def exercise(args):
     time.sleep(5)
     V.capture("05-record", "正在录音")
     before = P.dom(clock)
+    P.sh("input keyevent KEYCODE_HOME")
     P.sh("input keyevent KEYCODE_SLEEP")
     time.sleep(16)
     P.sh("input keyevent KEYCODE_WAKEUP")
     P.sh("wm dismiss-keyguard")
     P.sh("cmd statusbar expand-notifications")
-    tree = P.sh("uiautomator dump /sdcard/lecture.xml >/dev/null; cat /sdcard/lecture.xml")
+    time.sleep(1)
+    nodes = P.ui_nodes(save_as="notification")
+    group = next((n for n in nodes if n.get("resource-id") == "android:id/expand_button_number"), None)
+    if group is not None:
+        touch_node(group)
+        time.sleep(1)
+        nodes = P.ui_nodes(save_as="notification")
     screen("06-notification")
-    (OUT / "notification.xml").write_text(tree)
-    node = next(n for n in ET.fromstring(tree).iter() if "长录音进行中" in n.get("text", ""))
-    assert "宏观经济学" not in tree
-    x, y, right, bottom = map(int, re.findall(r'\d+', node.get("bounds")))
-    P.tap((x + right) // 2, (y + bottom) // 2)
+    node = next(n for n in nodes if "长录音进行中" in n.get("text", ""))
+    assert all("宏观经济学" not in label for label in P.node_labels(nodes))
+    touch_node(node)
     time.sleep(2)
+    V.wait_for(lambda: P.dom("document.visibilityState"), lambda state: state == "visible", "notification returned to the app")
     see(status, "正在录音")
     after = P.dom(clock)
     assert after > before and before > "00:00:00", (before, after)
@@ -158,6 +183,8 @@ def exercise(args):
     click("delete")
     V.capture("12-confirm", "确认删除前还可以取消")
     click("cancel")
+    assert not any("/retry" in c["path"] or c["method"] == "DELETE" for c in P.fixture_calls()
+                   if c["path"].startswith("/api/v1/recordings/"))
     V.fixture("/__lecture", "POST")
     click("retry")
     see(library, "AI 整理好了")
@@ -165,21 +192,29 @@ def exercise(args):
     V.capture("13-done", "补传后仍是一堂课")
     tap(".rl-item")
     see("document.querySelector('.rl-detail')?.innerText", "咖啡")
+    V.wait_for(lambda: P.visible_box(".rl-detail .rl-back"), bool, "detail on screen")
+    time.sleep(2)
     V.capture("14-summary", "整理好的要点与提纲")
     tap('[data-rl-action="tab"][data-tab="text"]')
+    time.sleep(1)
     V.capture("15-text", "完整原文")
     info["calls"] = [c for c in P.fixture_calls() if "/recordings" in c["path"]]
     assert len(set(c.get("id") for c in info["calls"] if c["path"] == "/api/v1/recordings" and c["method"] == "POST")) == 1
     assert any(c["path"].endswith("/parts/0") for c in info["calls"])
     assert not P.report["failures"]
 
+
 def exercise_recovery():
     # Second take, using the existing large button. Cross a real five-minute file boundary,
     # then simulate the OS killing the process while a later file is still open.
     click("back")
+    V.fixture("/__lecture?enabled=0", "POST")
     V.quick_tap(V.button_point())
     see("document.querySelector('#rl-sheet-layer')?.innerText", "长录音")
-    tap('.rl-mode-card[data-mode="long"]')
+    time.sleep(1)
+    assert not P.dom("!!document.querySelector('#rl-rec-layer')"), "tap started a recording before confirmation"
+    assert P.dom("!!document.querySelector('.rl-mode-card.is-on[data-mode=long]')")
+    V.capture("03-microphone", "点一下大麦克风只打开面板，等待本人确认")
     assert P.fill_web("#rl-title", "课堂练习")
     P.dom("document.activeElement.blur()")
     time.sleep(1)
@@ -220,8 +255,12 @@ def exercise_recovery():
             audio.flush()
             decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-i", audio.name, "-f", "s16le", "-"])
         assert abs(len(decoded) / 32 - meta["duration"]) < 500
+        # Each full second should contain the emulator's synthetic tone, even when locked.
+        peaks = [max(map(abs, array("h", decoded[b:b + 32000]))) for b in range(0, len(decoded) - 31999, 32000)]
+        assert peaks and max(peaks) > 0, "the microphone input was silent"
         info["rotation"].append(dict(ms=meta["duration"], bytes=len(data), decoded_samples=len(decoded)//2,
-                                     nonzero=any(decoded), sha256=meta["sha"]))
+                                     first_peak=peaks[0], last_peak=peaks[-1], quiet_seconds=peaks.count(0),
+                                     sha256=meta["sha"]))
     click("pause")
     see(status, "正在录音")
     time.sleep(4)
@@ -237,7 +276,23 @@ def exercise_recovery():
     see(library, "课堂练习")
     V.wait_for(lambda: [c for c in P.fixture_calls() if c["path"].endswith(key + "/finish") and c["status"] == 200],
                bool, "same id finished after recovery", 120, 1)
+    see(library, "免费")
     assert P.dom("document.querySelectorAll('.rl-list .rl-item').length") == 2
+    tap('button[data-rl-action="delete"][data-id="' + key + '"]')
+    click("confirm-delete")
+    V.wait_for(lambda: [c for c in P.fixture_calls() if c["path"].endswith("/" + key)
+                        and c["method"] == "DELETE" and c["status"] == 200],
+               bool, "confirmation removes only the selected lesson", 90, 1)
+    V.wait_for(lambda: P.sh("test -d " + folder + " && echo kept || echo removed").strip(),
+               lambda s: s == "removed", "local copy cleared after website confirmation")
+    V.wait_for(lambda: P.dom("document.querySelectorAll('.rl-list .rl-item').length"),
+               lambda count: count == 1, "other lesson still present")
+    click("deleted")
+    see(library, "30 天")
+    assert "课堂练习" in P.dom(library)
+    V.capture("18-deleted", "确认删除后，网站收到的课在最近删除保留 30 天")
+    info["recovered_id"] = key
+    info["deleted"] = True
     assert not P.report["failures"]
 
 

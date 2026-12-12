@@ -50,7 +50,12 @@ public final class LectureUpload extends Worker {
                 deleting = row.optBoolean("deleting");
                 if (!deleting && row.optLong("saved") == 0) return Result.success();
                 long due = row.optLong("next") - System.currentTimeMillis();
-                if (due > 1000 && !deleting && !row.optBoolean("retry")) return Result.success();
+                if (due > 1000 && !row.optBoolean("retry")) {
+                    // A reconnect, page bind or a second seal can enqueue another sender.
+                    // Keep the original retry date even if the process died before scheduling it.
+                    enqueue(store.app, id, (due + 999) / 1000);
+                    return Result.success();
+                }
                 authorize();
                 sync();
             } catch (Rejected e) {
@@ -181,7 +186,9 @@ public final class LectureUpload extends Worker {
             remote = request("POST", path + "/finish", null, null, 0, 0, null, "return=minimal");
         String status = remote.getString("status");
         if (!id.equals(remote.getString("id")) || !("failed".equals(status) || "done".equals(status))) throw new IOException();
-        store.update(id, "site", true, "status", status, "error", "", "retry", false, "attempt", 0, "next", 0,
+        // Persist the hourly archive/allowance check. Opening the app must not keep retrying AI.
+        store.update(id, "site", true, "status", status, "error", "", "retry", false, "attempt", 0,
+                "next", System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1),
                 "label", remote.optString("status_label"));
         enqueue(store.app, id, 3600);
     }

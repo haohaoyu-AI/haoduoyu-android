@@ -193,7 +193,7 @@ const server = createServer(async (incoming, outgoing) => {
       return;
     }
     if (lecture && url.pathname === '/__lecture' && incoming.method === 'POST') {
-      environment.RECORDING_AI_HARD_FREE = '1';
+      environment.RECORDING_AI_HARD_FREE = url.searchParams.get('enabled') === '0' ? '0' : '1';
       outgoing.end('true');
       return;
     }

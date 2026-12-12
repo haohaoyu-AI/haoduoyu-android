@@ -461,12 +461,19 @@ public final class PwaShellActivity extends Activity {
     private String lectureAccount = "", lectureScope = "";
     private JSONObject waitingLecture;
     private boolean showLecture, requestingLecture;
+    private android.app.AlertDialog lectureFallback;
+
+    private void hideLectureFallback() {
+        if (lectureFallback != null) lectureFallback.dismiss();
+        lectureFallback = null;
+    }
 
     private void lectureCommand(JSONObject command) {
         if (lectures == null) lectures = new LectureStore(this);
         String action = command.optString("action"), id = command.optString("id");
         try {
             if ("logout".equals(action)) {
+                hideLectureFallback();
                 lectureScope = lectureAccount = "";
                 waitingLecture = null;
                 lectures.session.edit().remove("owner").commit();
@@ -570,7 +577,10 @@ public final class PwaShellActivity extends Activity {
         JSONObject data = LectureStore.obj("scope", lectureScope, "account", lectureAccount, "rows", rows, "open", showLecture);
         web.evaluateJavascript("location.origin===" + JSONObject.quote(lectures.origin()) +
                 " && !!window.__haoduoyuLecture && (window.__haoduoyuLecture(" + data + "),true)", result -> {
-            if ("true".equals(result)) showLecture = false;
+            if ("true".equals(result)) {
+                showLecture = false;
+                hideLectureFallback();
+            }
         });
     }
 
@@ -583,13 +593,15 @@ public final class PwaShellActivity extends Activity {
         }
         sendLectures();
         if (showLecture || lectureScope.isEmpty()) handler.postDelayed(() -> {
-            if (!resumed || (!showLecture && !lectureScope.isEmpty())) return;
+            if (!resumed || (!showLecture && !lectureScope.isEmpty()) ||
+                    (lectureFallback != null && lectureFallback.isShowing())) return;
             LectureStore store = new LectureStore(this);
             JSONObject row = store.current();
             if (row == null) return;
             String id = row.optString("id");
-            new android.app.AlertDialog.Builder(this).setTitle("长录音").setMessage("页面还没准备好，你可以在这里结束录音。")
+            lectureFallback = new android.app.AlertDialog.Builder(this).setTitle("长录音").setMessage("页面还没准备好，你可以在这里结束录音。")
                     .setNegativeButton("返回", null).setPositiveButton("结束并整理", (dialog, which) -> {
+                        if (!store.owns(store.read(id))) return;
                         try { LectureService.control(store, id, true); }
                         catch (IOException e) { Toast.makeText(this, "请检查手机空间后重试", Toast.LENGTH_LONG).show(); }
                     }).show();
@@ -749,6 +761,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        hideLectureFallback();
         leaveVoiceDocument();
         handler.removeCallbacksAndMessages(null);
         if (connectivity != null && networkCallback != null) {
