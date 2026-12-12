@@ -5,9 +5,9 @@ import json
 import math
 import os
 import re
-import struct
 import subprocess
 import time
+import wave
 import xml.etree.ElementTree as ET
 from array import array
 from pathlib import Path
@@ -21,6 +21,43 @@ info = P.report["lecture"]
 clock = "document.querySelector('.rl-clock-num')?.textContent"
 status = "document.querySelector('.rl-clock small')?.textContent"
 library = "document.querySelector('.rl-list')?.innerText || ''"
+
+
+def wav(name, pcm, rate):
+    with wave.open(str(OUT / name), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(pcm)
+
+
+def count_aloud():
+    # Eight seconds of variable-cadence speech, repeated. A steady sine can be
+    # almost completely suppressed by the virtual device's microphone processing.
+    reference = bytearray()
+    durations = [700, 900, 800, 700, 900, 800, 900, 700, 700, 900]
+    for digit, ms in zip("一二三四五六七八九十", durations):
+        speech = subprocess.check_output(["espeak-ng", "--stdout", "-v", "cmn", "-s", "140", "-z", digit])
+        pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "48000", "-ac", "1",
+                                       "-f", "s16le", "-"], input=speech)
+        reference.extend(pcm[:96 * ms].ljust(96 * ms, b"\0"))
+    wav("source.wav", reference, 48000)
+    return reference
+
+
+def speech_match(source, decoded):
+    # Correlate the volume pattern against the input at all offsets within one
+    # cycle. A silent file or a few non-zero samples alone are not proof of speech.
+    def envelope(raw, rate):
+        size = rate // 25  # 20 ms of mono signed 16-bit samples
+        peaks = [max(map(abs, array("h", raw[b:b + size]))) for b in range(0, len(raw) - size + 1, size)]
+        mean = sum(peaks) / len(peaks)
+        norm = math.sqrt(sum((p - mean) ** 2 for p in peaks)) or 1
+        return [(p - mean) / norm for p in peaks]
+    reference = envelope(source, 48000)
+    signal = envelope(decoded[:8 * 32000], 16000)
+    repeat = reference * 2
+    return round(max(sum(a * b for a, b in zip(signal, repeat[i:])) for i in range(len(reference))), 3)
 
 
 def microphone():
@@ -43,20 +80,19 @@ def microphone():
             if fields.get("grpc.port") != "8556" or not fields.get("grpc.token"):
                 continue
             channel = grpc.insecure_channel("127.0.0.1:8556")
-            data = struct.pack("<1600h", *(round(10000 * math.sin(2 * math.pi * 440 * n / 16000))
-                                           for n in range(1600)))
-            packet = AudioPacket(format=AudioFormat(sampling_rate=16000, format=AudioFormat.SIGNED_16),
-                                 audio=data)
+            data = bytes(count_aloud())
+            fmt = AudioFormat(sampling_rate=48000, format=AudioFormat.SIGNED_16)
+            cycle = [AudioPacket(format=fmt, audio=data[i:i + 9600]) for i in range(0, len(data), 9600)]
 
             def packets():
-                for _ in range(12000):
-                    yield packet
+                for _ in range(150):
+                    yield from cycle
             call = EmulatorControllerStub(channel).injectAudio.future(packets(), timeout=1300,
                 metadata=(("authorization", "Bearer " + fields["grpc.token"]),))
             time.sleep(1)
             if not call.done():
-                info["input"] = "Android emulator injectAudio, 440 Hz"
-                return channel, call
+                info["input"] = "Android emulator injectAudio, synthetic Mandarin counting, 48 kHz"
+                return channel, call, data
             print("Audio injection unavailable:", call.code().name, flush=True)
             channel.close()
     info["input"] = "PulseAudio ci_mic, 440 Hz"
@@ -313,6 +349,7 @@ def exercise_recovery():
     manifest = json.loads(P.sh("cat " + folder + "/state.json"))
     assert len(manifest["files"]) == 2 and manifest["files"][1]["start"] == 300000
     info["rotation"] = []
+    boundary = bytearray()
     for i, meta in enumerate(manifest["files"], 1):
         data = subprocess.check_output(["adb", "exec-out", "cat", folder + "/" + str(i) + ".m4a"])
         assert hashlib.sha256(data).hexdigest() == meta["sha"]
@@ -322,12 +359,17 @@ def exercise_recovery():
             audio.flush()
             decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-i", audio.name, "-f", "s16le", "-"])
         assert abs(len(decoded) / 32 - meta["duration"]) < 500
-        # Each full second should contain the emulator's synthetic tone, even when locked.
+        # Save only the synthetic audio around the exact AAC container switch, without gain adjustment.
+        boundary.extend(decoded[-6 * 32000:] if i == 1 else decoded[:6 * 32000])
         peaks = [max(map(abs, array("h", decoded[b:b + 32000]))) for b in range(0, len(decoded) - 31999, 32000)]
         assert peaks
         info["rotation"].append(dict(ms=meta["duration"], bytes=len(data), decoded_samples=len(decoded)//2,
                                      first_peak=peaks[0], last_peak=peaks[-1], peak=max(peaks), quiet_seconds=peaks.count(0),
                                      sha256=meta["sha"]))
+        if tone:
+            info["rotation"][-1]["speech_match"] = [speech_match(tone[2], block) for block in
+                (decoded, decoded[len(decoded)//4*2:], decoded[-8 * 32000:])]
+    wav("boundary.wav", boundary, 16000)
     click("pause")
     see(status, "正在录音")
     time.sleep(4)
