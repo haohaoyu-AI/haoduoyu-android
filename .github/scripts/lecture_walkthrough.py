@@ -102,6 +102,7 @@ def microphone():
                 metadata=(("authorization", "Bearer " + fields["grpc.token"]),))
             time.sleep(1)
             if not call.done():
+                P.adb("emu", "avd", "hostmicon", check=False)
                 info["input"] = "Android emulator injectAudio + ci_mic, synthetic Mandarin counting, 48 kHz"
                 return channel, call, data, player
             print("Audio injection unavailable:", call.code().name, flush=True)
@@ -203,6 +204,7 @@ def installer_preview(apk):
 
 
 def exercise(args):
+    global tone, runner
     P.prepare_phone()
     P.root_adb()
     P.set_network(True)
@@ -244,7 +246,6 @@ def exercise(args):
     P.adb("install", "-r", "-t", args.probe + "/androidTest/debug/app-debug-androidTest.apk")
     runner = re.search(r"instrumentation:(\S+/androidx.test.runner.AndroidJUnitRunner)",
                        P.sh("pm list instrumentation"))[1]
-    global tone
     tone = microphone()
     print("Virtual microphone:", info["input"], flush=True)
     tap(".mobile-nav-item[data-nav=notes]")
@@ -381,7 +382,7 @@ def exercise_recovery():
         if tone:
             info["rotation"][-1]["speech_match"] = [speech_match(tone[2], block) for block in
                 (decoded, decoded[len(decoded)//4*2:], decoded[-8 * 32000:])]
-    wav("boundary.wav", boundary, 16000)
+    wav("device-boundary.wav", boundary, 16000)
     click("pause")
     see(status, "正在录音")
     time.sleep(4)
@@ -414,8 +415,60 @@ def exercise_recovery():
     V.capture("18-deleted", "确认删除后，网站收到的课在最近删除保留 30 天")
     info["recovered_id"] = key
     info["deleted"] = True
-    assert all(entry["peak"] > 200 and max(entry["speech_match"]) > .25 for entry in info["rotation"]), \
-        "no recognizable counting on both sides of the file change"
+    info["microphone_match"] = all(entry["peak"] > 200 and max(entry["speech_match"]) > .25
+                                   for entry in info["rotation"])
+    assert not P.report["failures"]
+
+
+def exercise_encoding():
+    # Isolate the Android PCM -> AAC -> journal path from the virtual device driver.
+    # None of this changes the signed app or any of the real-time checks above.
+    P.set_network(False)
+    pkg = "xyz.haoduoyu.personal.nativepreview"
+    P.sh("pm grant " + pkg + " android.permission.RECORD_AUDIO")
+    P.sh("pm grant " + pkg + " android.permission.POST_NOTIFICATIONS")
+    raw = OUT / "counting.pcm"
+    subprocess.check_call(["ffmpeg", "-v", "error", "-i", str(OUT / "source.wav"), "-ar", "16000",
+                           "-ac", "1", "-f", "s16le", "-y", str(raw)])
+    P.adb("push", str(raw), "/data/local/tmp/counting.pcm")
+    P.sh("chmod 644 /data/local/tmp/counting.pcm")
+    raw.unlink()
+    started = time.monotonic()
+    probe = "xyz.haoduoyu.personal.pwa.LectureEncodingTest"
+    output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=1200)
+    (OUT / "encoding-test.txt").write_text(output)
+    assert "OK (1 test)" in output, output
+    folder = "/data/user/0/" + pkg
+    device = subprocess.check_output(["adb", "exec-out", "cat", folder + "/files/device.pcm"])
+    direct_peak = max(map(abs, array("h", device)))
+    info["raw_device"] = {"peak": direct_peak, "match": speech_match(tone[2], device)}
+    # If the comparator microphone is usable, require real speech in BOTH signed recordings.
+    # If this AVD supplies only muted samples, record that limitation explicitly.
+    if not info["microphone_match"]:
+        assert direct_peak < 200, "signed recording lost audible input from a working emulator microphone"
+        print("::warning::The AVD's own raw input is muted. The signed APK validated timing and file recovery only.")
+    manifest = json.loads(P.sh("cat " + folder + "/no_backup/lectures/*/state.json"))
+    info["accelerated"] = dict(seconds=round(time.monotonic() - started, 2), files=[], duration=manifest["saved"])
+    assert len(manifest["files"]) == 36 and manifest["saved"] == 10800000
+    boundary = bytearray()
+    for seq, meta in enumerate(manifest["files"], 1):
+        assert meta["start"] == (seq - 1) * 300000 and meta["duration"] == 300000
+        file = folder + "/no_backup/lectures/" + manifest["id"] + "/" + str(seq) + ".m4a"
+        data = subprocess.check_output(["adb", "exec-out", "cat", file])
+        assert len(data) == meta["size"] and hashlib.sha256(data).hexdigest() == meta["sha"]
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".m4a") as item:
+            item.write(data)
+            item.flush()
+            pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", item.name, "-f", "s16le", "-"])
+        if seq == 1:
+            boundary.extend(pcm[-6 * 32000:])
+        if seq == 2:
+            boundary.extend(pcm[:6 * 32000])
+        matches = [speech_match(tone[2], pcm[x:]) for x in (0, len(pcm)//4*2, len(pcm) - 8*32000)]
+        info["accelerated"]["files"].append(dict(**meta, matches=matches, samples=len(pcm)//2))
+        assert min(matches) > .4 and abs(len(pcm) / 32 - 300000) < 500, (seq, matches)
+    wav("boundary.wav", boundary, 16000)
     assert not P.report["failures"]
 
 
@@ -431,6 +484,7 @@ if __name__ == "__main__":
     try:
         exercise(args)
         exercise_recovery()
+        exercise_encoding()
     except Exception:
         screen("error")
         (OUT / "logcat.txt").write_text(P.adb("logcat", "-d", "-t", "2500", check=False))

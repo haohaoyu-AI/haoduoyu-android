@@ -32,8 +32,16 @@ final class LectureCapture {
         last = store.read(id).optJSONArray("files").length() >= LectureStore.FILES - 1;
     }
 
-    @SuppressLint("MissingPermission")
+    interface PcmReader {
+        int read(AudioRecord microphone, byte[] target, int count);
+    }
+
     void run() {
+        run((mic, target, count) -> mic.read(target, 0, count, AudioRecord.READ_NON_BLOCKING));
+    }
+
+    @SuppressLint("MissingPermission")
+    void run(PcmReader input) {
         AudioRecord mic = null;
         try {
             if (store.root.getUsableSpace() < 12L * 1024 * 1024) throw new IOException("空间不足，请腾出空间后继续");
@@ -49,7 +57,7 @@ final class LectureCapture {
             if (stop) return;
             mic.startRecording();
             if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("麦克风不可用，请点继续");
-            read(mic);
+            read(mic, input);
         } catch (IOException failure) {
             reason = "录音中断，检查麦克风和可用空间后可继续";
         } catch (RuntimeException failure) {
@@ -62,7 +70,7 @@ final class LectureCapture {
         }
     }
 
-    private void read(AudioRecord mic) throws IOException {
+    private void read(AudioRecord mic, PcmReader input) throws IOException {
         final long start = saved;
         long lastInput = SystemClock.elapsedRealtime(), check = 0;
         long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FILE_MS;
@@ -78,7 +86,7 @@ final class LectureCapture {
                 }
                 if (now - lastInput > 3000) { reason = "麦克风已断开，请检查设备后继续"; break; }
             }
-            int size = mic.read(buffer, 0, (int)Math.min(buffer.length, 2 * (maxSamples - samples)), AudioRecord.READ_NON_BLOCKING);
+            int size = input.read(mic, buffer, (int)Math.min(buffer.length, 2 * (maxSamples - samples)));
             if (size < 0) { reason = "麦克风已断开，请点继续"; break; }
             if (size == 0) { SystemClock.sleep(24); continue; }
             lastInput = now;
