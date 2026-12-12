@@ -46,6 +46,7 @@ const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owne
 // session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
 // Nothing leaves the runner.
 const lecture = process.env.LECTURE_WALKTHROUGH === '1';
+let slowFlag = false, lastDelayedCheck = 0;
 if (lecture) {
   environment.RECORDING_LIBRARY = '1';
   environment.RECORDING_AUDIO = app.db;
@@ -192,6 +193,14 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end(JSON.stringify(interrupted));
       return;
     }
+    if (lecture && url.pathname === '/__lecture-signal') {
+      if (incoming.method === 'POST') {
+        slowFlag = url.searchParams.get('slow') === '1';
+        lastDelayedCheck = 0;
+      }
+      outgoing.end(JSON.stringify({slowFlag, elapsed: lastDelayedCheck ? NativeDate.now() - lastDelayedCheck : 0}));
+      return;
+    }
     if (lecture && url.pathname === '/__lecture' && incoming.method === 'POST') {
       environment.RECORDING_AI_HARD_FREE = url.searchParams.get('enabled') === '0' ? '0' : '1';
       outgoing.end('true');
@@ -217,6 +226,10 @@ const server = createServer(async (incoming, outgoing) => {
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
+      if (lecture && slowFlag && url.pathname === '/api/v1/recordings/enabled') {
+        lastDelayedCheck = NativeDate.now();
+        await new Promise(resolve => setTimeout(resolve, 12000));
+      }
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
       const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')

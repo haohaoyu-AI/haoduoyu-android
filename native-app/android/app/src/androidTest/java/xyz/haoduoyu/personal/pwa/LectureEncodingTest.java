@@ -41,7 +41,13 @@ public class LectureEncodingTest {
             assertTrue(store.bind("audio-fixture", UUID.randomUUID().toString(), false));
             String id = UUID.randomUUID().toString();
             store.create(id, "原生编码合成报数");
-            LectureCapture encoder = new LectureCapture(store, id);
+            long[] firstSave = {0};
+            LectureCapture encoder = new LectureCapture(store, id, (key, duration) -> {
+                long start = SystemClock.elapsedRealtime();
+                if (firstSave[0] == 0) SystemClock.sleep(3800);
+                store.seal(key, duration);
+                if (firstSave[0] == 0) firstSave[0] = SystemClock.elapsedRealtime() - start;
+            });
             ByteArrayOutputStream device = new ByteArrayOutputStream(speech.length);
             int[] offset = {0};
             encoder.run((mic, buffer, count) -> {
@@ -61,6 +67,10 @@ public class LectureEncodingTest {
                 return count;
             });
             assertEquals("", encoder.reason);
+            assertTrue(firstSave[0] >= 3800);
+            try (FileOutputStream stream = app.openFileOutput("slow-save.txt", Context.MODE_PRIVATE)) {
+                stream.write(Long.toString(firstSave[0]).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
             assertEquals(speech.length, device.size());
             try (FileOutputStream stream = app.openFileOutput("device.pcm", Context.MODE_PRIVATE)) {
                 device.writeTo(stream);

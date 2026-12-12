@@ -19,6 +19,7 @@ public final class LectureService extends Service {
     private LectureStore store;
     private String id;
     private LectureCapture capture;
+    private LectureInterruption interruption;
     private boolean finishing, warned;
     private long began;
 
@@ -63,6 +64,7 @@ public final class LectureService extends Service {
         manager.createNotificationChannel(channel);
         live = this;
         try {
+            interruption = new LectureInterruption(this, openLecture());
             Notification notice = notification("正在准备录音", false);
             if (Build.VERSION.SDK_INT >= 30) startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             else startForeground(NOTICE, notice);
@@ -73,6 +75,7 @@ public final class LectureService extends Service {
 
     private void begin() {
         if (capture != null || finishing || !store.owns(store.read(id))) return;
+        interruption.cancel();
         try {
             store.recover(id);
             if (store.read(id).optBoolean("ended")) { shutdown(); return; }
@@ -103,13 +106,16 @@ public final class LectureService extends Service {
         }
     };
 
-    private Notification notification(String title, boolean active) {
-        PendingIntent open = PendingIntent.getActivity(this, NOTICE, new Intent(this, PwaShellActivity.class)
+    private PendingIntent openLecture() {
+        return PendingIntent.getActivity(this, NOTICE, new Intent(this, PwaShellActivity.class)
                 .setAction(OPEN).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification notification(String title, boolean active) {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
                 .setContentTitle(title).setContentText("点此返回录音").setOngoing(true).setOnlyAlertOnce(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open).setShowWhen(active)
+                .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openLecture()).setShowWhen(active)
                 .setUsesChronometer(active).setWhen(active ? began : System.currentTimeMillis());
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return builder.build();
@@ -121,15 +127,19 @@ public final class LectureService extends Service {
         if (live != this) return;
         try {
             JSONObject row = store.read(id);
-            if (finishing || row.optBoolean("finishing") || LectureStore.full(row)) { complete(); return; }
-            boolean broken = active.reason != null && !active.reason.isEmpty();
-            store.update(id, "tip", broken ? active.reason : "课间休息，点继续接着录。", "paused_at", System.currentTimeMillis());
             if (!store.owns(row)) { shutdown(); return; }
+            if (finishing || row.optBoolean("finishing") || LectureStore.full(row)) { complete(); return; }
+            if (!active.reason.isEmpty()) interruption.start();
             long sec = row.optLong("saved") / 1000;
             String clock = String.format(Locale.ROOT, " %02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
             getSystemService(NotificationManager.class).notify(NOTICE,
-                    notification((broken ? "录音中断，点此继续" : "录音已暂停") + clock, false));
-        } catch (IOException e) { shutdown(); }
+                    notification("录音已暂停" + clock, false));
+            store.update(id, "tip", active.reason.isEmpty() ? "课间休息，点继续接着录。" : active.reason,
+                    "paused_at", System.currentTimeMillis());
+        } catch (IOException e) {
+            // A full disk must not dismiss an interruption alert or leave the timer running.
+            if (active.reason.isEmpty()) interruption.start();
+        }
     }
 
     private void complete() {
@@ -149,6 +159,7 @@ public final class LectureService extends Service {
 
     private void shutdown() {
         main.removeCallbacks(tick);
+        if (interruption != null) interruption.cancel();
         live = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
@@ -157,7 +168,10 @@ public final class LectureService extends Service {
     @Override public void onDestroy() {
         main.removeCallbacks(tick);
         if (capture != null) capture.stop = true;
-        if (live == this) live = null;
+        if (live == this) {
+            interruption.cancel();
+            live = null;
+        }
         super.onDestroy();
     }
 }

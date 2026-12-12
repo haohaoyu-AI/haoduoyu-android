@@ -134,11 +134,11 @@ def touch_node(node):
     P.tap((left + right) // 2, (top + bottom) // 2)
 
 
-def tap_notification(runner):
+def tap_notification(runner, title="长录音进行中", name="06-notification"):
     # The system chronometer never goes idle. Use the same read-only instrumentation
     # probe as the widget test, in a separate package from the upgraded signed APK.
     def find_title(nodes):
-        return next((n for n in nodes if "长录音进行中" in n.get("text", "")), None)
+        return next((n for n in nodes if title in n.get("text", "")), None)
     def capture():
         return V.wait_for(lambda: W.shade_nodes(runner), lambda tree: find_title(tree) is not None,
                           "visible microphone notification", 40, .5)
@@ -148,10 +148,60 @@ def tap_notification(runner):
         touch_node(group)
         time.sleep(1)
         nodes = capture()
-    screen("06-notification")
-    ET.ElementTree(nodes[0]).write(OUT / "notification.xml", encoding="utf-8")
+    screen(name)
+    ET.ElementTree(nodes[0]).write(OUT / (name + ".xml"), encoding="utf-8")
     assert all("宏观经济学" not in label for label in P.node_labels(nodes))
     touch_node(find_title(nodes))
+
+
+def exercise_interruption():
+    # An ordinary second app in the foreground, on a different UID, uses VOICE_COMMUNICATION.
+    pkg = "xyz.haoduoyu.personal.nativepreview"
+    P.sh("pm grant " + pkg + " android.permission.RECORD_AUDIO")
+    P.sh("pm grant " + pkg + " android.permission.POST_NOTIFICATIONS")
+    before = P.dom(clock)
+    P.sh("input keyevent KEYCODE_HOME")
+    probe = "xyz.haoduoyu.personal.pwa.CompetingMicrophoneTest"
+    output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=90)
+    (OUT / "competing-microphone.txt").write_text(output)
+    assert "OK (1 test)" in output, output
+    notices = P.sh("dumpsys notification --noredact")
+    (OUT / "interrupt-channel.txt").write_text("\n".join(line.strip() for line in notices.splitlines()
+        if "lecture-interrupted" in line or "长录音已暂停" in line))
+    P.sh("cmd statusbar expand-notifications")
+    time.sleep(1)
+    tap_notification(runner, "长录音已暂停", "07a-alert")
+    V.wait_for(lambda: P.dom("document.visibilityState"), lambda s: s == "visible", "alert opens the lesson")
+    see(status, "已暂停")
+    reason = see("document.querySelector('.rl-rec-tip')?.innerText", "麦克风")
+    see("document.querySelector('button[data-rl-action=pause]')?.innerText", "继续")
+    paused = P.dom(clock)
+    V.capture("07b-paused", "麦克风被占用，回来后清楚显示已暂停")
+    assert before <= paused == P.dom(clock)
+    click("pause")
+    see(status, "正在录音")
+    V.wait_for(lambda: P.dom(clock), lambda t: t > paused, "same clock resumes")
+    V.capture("07c-resumed", "点继续后接着原来的时间录")
+    info["interruption"] = dict(before=before, paused=paused, resumed=P.dom(clock), reason=reason)
+
+
+def reopen_with_weak_signal():
+    # Android reports online, but the capability response takes longer than the site's five-second timeout.
+    V.fixture("/__lecture-signal?slow=1", "POST")
+    try:
+        P.sh("am force-stop " + P.PKG)
+        P.launch("weak-signal", extra=P.EMULATOR_HOST)
+        signal = V.wait_for(lambda: V.fixture("/__lecture-signal"), lambda r: r["elapsed"] > 6000,
+                            "capability request timed out", 20, .4)
+        assert P.dom("navigator.onLine")
+        tap(".mobile-nav-item[data-nav=notes]")
+        V.wait_for(lambda: P.visible_box('[data-notes-view="recordings"]'), bool, "recording tab still available")
+        V.quick_tap(V.button_point())
+        see("document.querySelector('#rl-sheet-layer')?.innerText", "最长 3 小时")
+        V.capture("15a-weak-signal", "有信号但网站超时，仍能选择最长 3 小时")
+        info["weak_signal"] = dict(online=True, waited_ms=signal["elapsed"])
+    finally:
+        V.fixture("/__lecture-signal?slow=0", "POST")
 
 
 def version(expected, name):
@@ -266,6 +316,7 @@ def exercise(args):
     P.sh("input keyevent KEYCODE_SLEEP")
     time.sleep(16)
     P.sh("input keyevent KEYCODE_WAKEUP")
+    screen("06-lock")
     P.sh("wm dismiss-keyguard")
     P.sh("cmd statusbar expand-notifications")
     time.sleep(1)
@@ -277,6 +328,7 @@ def exercise(args):
     assert after > before and before > "00:00:00", (before, after)
     info["sleep"] = [before, after]
     V.capture("07-return", "点通知回到原来的课")
+    exercise_interruption()
     click("pause")
     see(status, "已暂停")
     saved = P.dom(clock)
@@ -284,6 +336,7 @@ def exercise(args):
     see("document.querySelector('.rl-segs p')?.innerText", "已上传")
     V.capture("08-pause", "课间暂停，已存手机并上传")
     assert saved == P.dom(clock)
+    assert "|" + P.PKG + "|529|" not in P.sh("cmd notification list")
     P.set_network(False)
     click("pause")
     see(status, "正在录音")
@@ -325,8 +378,7 @@ def exercise_recovery():
     # then simulate the OS killing the process while a later file is still open.
     click("back")
     V.fixture("/__lecture?enabled=0", "POST")
-    V.quick_tap(V.button_point())
-    see("document.querySelector('#rl-sheet-layer')?.innerText", "长录音")
+    reopen_with_weak_signal()
     time.sleep(1)
     assert not P.dom("!!document.querySelector('#rl-rec-layer')"), "tap started a recording before confirmation"
     assert P.dom("!!document.querySelector('.rl-mode-card.is-on[data-mode=long]')")
@@ -383,6 +435,19 @@ def exercise_recovery():
             info["rotation"][-1]["speech_match"] = [speech_match(tone[2], block) for block in
                 (decoded, decoded[len(decoded)//4*2:], decoded[-8 * 32000:])]
     wav("device-boundary.wav", boundary, 16000)
+    P.set_network(False)
+    P.sh("am force-stop " + P.PKG)
+    P.launch("offline-restart", extra=P.EMULATOR_HOST)
+    see(status, "已暂停")
+    assert not P.dom("navigator.onLine")
+    V.capture("16a-offline-paused", "断网重开仍能看到暂停的课")
+    click("pause")
+    see(status, "正在录音")
+    V.wait_for(lambda: P.dom(clock), lambda t: t > saved, "offline clock resumes")
+    V.capture("16b-offline-resumed", "没有网络也能继续同一堂课")
+    click("pause")
+    see(status, "已暂停")
+    P.set_network(True)
     click("pause")
     see(status, "正在录音")
     time.sleep(4)
@@ -449,6 +514,8 @@ def exercise_encoding():
         print("::warning::The AVD's own raw input is muted. The signed APK validated timing and file recovery only.")
     manifest = json.loads(P.sh("cat " + folder + "/no_backup/lectures/*/state.json"))
     info["accelerated"] = dict(seconds=round(time.monotonic() - started, 2), files=[], duration=manifest["saved"])
+    info["accelerated"]["slow_save_ms"] = int(P.sh("cat " + folder + "/files/slow-save.txt"))
+    assert info["accelerated"]["slow_save_ms"] >= 3800
     assert len(manifest["files"]) == 36 and manifest["saved"] == 10800000
     boundary = bytearray()
     for seq, meta in enumerate(manifest["files"], 1):

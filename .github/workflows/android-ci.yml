@@ -303,7 +303,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
-      WEB_LECTURE_COMMIT: 3116ea98b439a0e3e4b0dfaf523486c3195be61d
+      WEB_LECTURE_COMMIT: 9b1ed8fa9e1ed49cae16b0e6722ca85f3ae27577
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

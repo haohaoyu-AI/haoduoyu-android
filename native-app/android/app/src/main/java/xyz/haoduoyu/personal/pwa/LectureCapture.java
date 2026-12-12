@@ -18,7 +18,8 @@ final class LectureCapture {
     private MediaMuxer muxer;
     private MediaFormat format;
     private int track, frames, fileIndex;
-    private long saved, samples;
+    private long saved, samples, lastOutput;
+    private final FileSaver saver;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     volatile boolean stop;
     volatile long elapsed;
@@ -26,8 +27,17 @@ final class LectureCapture {
     volatile String reason = "";
 
     LectureCapture(LectureStore store, String id) {
+        this(store, id, store::seal);
+    }
+
+    interface FileSaver {
+        void seal(String id, long duration) throws IOException;
+    }
+
+    LectureCapture(LectureStore store, String id, FileSaver saver) {
         this.store = store;
         this.id = id;
+        this.saver = saver;
         saved = elapsed = store.read(id).optLong("saved");
         last = store.read(id).optJSONArray("files").length() >= LectureStore.FILES - 1;
     }
@@ -52,8 +62,9 @@ final class LectureCapture {
             codec.configure(config, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             codec.start();
             int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            // Eight seconds of mono PCM16 lets the device keep capturing through a slow file save.
             mic = new AudioRecord(MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(4 * RATE, min * 2));
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(8 * RATE * 2, min * 2));
             if (stop) return;
             mic.startRecording();
             if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("麦克风不可用，请点继续");
@@ -72,7 +83,7 @@ final class LectureCapture {
 
     private void read(AudioRecord mic, PcmReader input) throws IOException {
         final long start = saved;
-        long lastInput = SystemClock.elapsedRealtime(), check = 0;
+        long emptySince = -1, check = 0;
         long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FILE_MS;
         long maxSamples = Math.min(capacity, LectureStore.LIMIT - start) * RATE / 1000;
         byte[] buffer = new byte[2048];
@@ -81,15 +92,20 @@ final class LectureCapture {
             if (now >= check) {
                 check = now + 250;
                 if (silenced(mic) || mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                    reason = "麦克风被占用，已暂停。通话结束后请点继续";
+                    reason = "麦克风被占用，通话结束或麦克风空闲后点「继续」。";
                     break;
                 }
-                if (now - lastInput > 3000) { reason = "麦克风已断开，请检查设备后继续"; break; }
             }
             int size = input.read(mic, buffer, (int)Math.min(buffer.length, 2 * (maxSamples - samples)));
             if (size < 0) { reason = "麦克风已断开，请点继续"; break; }
-            if (size == 0) { SystemClock.sleep(24); continue; }
-            lastInput = now;
+            if (size == 0) {
+                // Count only consecutive empty reads. A slow seal between successful reads is safe.
+                if (emptySince < 0) emptySince = now;
+                if (now - emptySince >= 3000) { reason = "麦克风已断开，请检查设备后继续"; break; }
+                SystemClock.sleep(24);
+                continue;
+            }
+            emptySince = -1;
             feed(buffer, size);
             samples += size / 2;
             elapsed = start + samples * 1000 / RATE;
@@ -97,8 +113,8 @@ final class LectureCapture {
         mic.stop();
         if (samples > 0 && saved < LectureStore.LIMIT && !LectureStore.full(store.read(id))) {
             feed(buffer, 0);
-            long deadline = SystemClock.elapsedRealtime() + 2500;
-            while (!drain(10000) && SystemClock.elapsedRealtime() < deadline) { /* flush final AAC frames */ }
+            long waiting = SystemClock.elapsedRealtime();
+            while (!drain(10000)) checkEncoder(waiting);
         }
     }
 
@@ -108,12 +124,17 @@ final class LectureCapture {
         return active != null && active.isClientSilenced();
     }
 
+    private void checkEncoder(long waiting) throws IOException {
+        if (SystemClock.elapsedRealtime() - Math.max(waiting, lastOutput) >= 2500)
+            throw new IOException("录音编码中断，请继续");
+    }
+
     private void feed(byte[] buffer, int length) throws IOException {
-        long deadline = SystemClock.elapsedRealtime() + 2500;
+        long waiting = SystemClock.elapsedRealtime();
         int index;
         while ((index = codec.dequeueInputBuffer(10000)) < 0) {
             drain(0);
-            if (SystemClock.elapsedRealtime() > deadline) throw new IOException("录音编码中断，请继续");
+            checkEncoder(waiting);
         }
         ByteBuffer input = codec.getInputBuffer(index);
         input.clear();
@@ -150,7 +171,11 @@ final class LectureCapture {
                     }
                 }
                 if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return true;
-            } finally { codec.releaseOutputBuffer(index, false); }
+            } finally {
+                codec.releaseOutputBuffer(index, false);
+                // Output made progress. Start counting stalls only after muxing and saving finish.
+                lastOutput = SystemClock.elapsedRealtime();
+            }
         }
     }
 
@@ -162,7 +187,7 @@ final class LectureCapture {
         long duration = frames == framesFor(fileIndex) ? FILE_MS : Math.max(1, elapsed - saved);
         fileIndex++;
         frames = 0;
-        store.seal(id, duration);
+        saver.seal(id, duration);
         saved += duration;
     }
 }
