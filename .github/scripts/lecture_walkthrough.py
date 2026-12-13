@@ -230,7 +230,10 @@ def vibrations():
     dump = P.sh("dumpsys vibrator_manager", check=False)
     rows = [line.strip() for line in dump.splitlines() if P.PKG in line]
     (OUT / "vibration-history.txt").write_text("\n".join(rows))
-    return [line for line in rows if re.search(r"usage\s*[:=]\s*(?:USAGE_)?ALARM\b", line, re.I)]
+    alarms = [line for line in rows if re.search(r"usage\s*[:=]\s*(?:USAGE_)?ALARM\b", line, re.I)]
+    # Just after a pattern ends, the service can list that one request twice: once as the
+    # current vibration and once in the alarm history. Count each request once.
+    return list(dict.fromkeys(alarms))
 
 
 def verify_motor(name, previous):
@@ -238,7 +241,7 @@ def verify_motor(name, previous):
     rows = V.wait_for(vibrations, lambda items: len(items) > len(previous)
                       and not any("running" in item.lower() for item in items),
                       "vibration from signed app " + name, 15, .4)
-    new = rows[len(previous):]
+    new = [row for row in rows if row not in previous]
     (OUT / (name + "-vibration.txt")).write_text("\n".join(new))
     assert len(new) == 1, new
     assert re.search(r"status\s*[:=]\s*finished\b", new[0], re.I), new
