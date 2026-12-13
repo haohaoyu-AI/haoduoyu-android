@@ -646,6 +646,7 @@ def exercise_recovery():
     see(library, "免费")
     assert P.dom("document.querySelectorAll('.rl-list .rl-item').length") == 2
     tap('button[data-rl-action="delete"][data-id="' + key + '"]')
+    info["delete_notice"] = see("document.querySelector('.rl-dialog')?.innerText", "30 天")
     click("confirm-delete")
     V.wait_for(lambda: [c for c in P.fixture_calls() if c["path"].endswith("/" + key)
                         and c["method"] == "DELETE" and c["status"] == 200],
@@ -655,9 +656,11 @@ def exercise_recovery():
     V.wait_for(lambda: P.dom("document.querySelectorAll('.rl-list .rl-item').length"),
                lambda count: count == 1, "other lesson still present")
     click("deleted")
-    see(library, "30 天")
-    assert "课堂练习" in P.dom(library)
-    V.capture("18-deleted", "确认删除后，网站收到的课在最近删除保留 30 天")
+    # 网站 97：最近删除里的手机长录音只显示种类、时间和「找回」，不再露出标题和正文。保留 30 天写在上面的确认框里。
+    see(library, "找回")
+    assert P.dom("document.querySelectorAll('.rl-list [data-rl-action=restore]').length") == 1
+    assert P.dom("document.querySelector('.rl-list [data-rl-action=restore]').dataset.id") == key
+    V.capture("18-deleted", "确认删除后，这堂课在「最近删除」里，可以找回")
     info["recovered_id"] = key
     info["deleted"] = True
     info["microphone_match"] = all(entry["peak"] > 200 and max(entry["speech_match"]) > .25

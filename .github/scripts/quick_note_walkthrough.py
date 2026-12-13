@@ -137,13 +137,16 @@ NAVIGATION = """Array.from(document.querySelectorAll('.mobile-nav-item'), node =
 
 
 def compare_with_app():
-    box = P.webview_box()
+    # Measured while the screen is still: the pulsing button of a running take keeps uiautomator waiting,
+    # and a take over 55 seconds is saved from the whole recording instead of its captions.
+    box = V.WEBVIEW["box"] = P.webview_box()
     titles = {"today": "今日：同一版网站，网页与 App", "notes": "碎碎念：同一版网站，网页与 App"}
     for name in ("today", "notes"):
         if name == "notes":
             assert P.tap_web(".mobile-nav-item[data-nav=notes]")
             V.wait_for(lambda: P.dom("!!document.querySelector('.mobile-nav-item.active[data-nav=notes]')"), bool, "碎碎念 open")
         P.wait_for_apk_records(name)
+        P.dom("document.activeElement?.blur()")  # the touch leaves the tapped tab highlighted for a moment
         V.settle()
         time.sleep(1.5)
         P.screencap(name, box)
