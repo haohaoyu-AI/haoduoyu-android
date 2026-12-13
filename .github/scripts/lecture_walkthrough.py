@@ -22,6 +22,8 @@ info = P.report["lecture"]
 clock = "document.querySelector('.rl-clock-num')?.textContent"
 status = "document.querySelector('.rl-clock small')?.textContent"
 library = "document.querySelector('.rl-list')?.innerText || ''"
+sheet = "document.querySelector('#rl-sheet-layer')?.innerText"
+lessons = "/data/user/0/" + P.PKG + "/no_backup/lectures"
 
 
 def wav(name, pcm, rate):
@@ -129,6 +131,32 @@ def click(action):
     tap('button[data-rl-action="' + action + '"]')
 
 
+def open_long_sheet(steps=False):
+    """碎碎念 → 录音 → 录一段 → 长录音. Stops at the sheet: nothing records until 开始 is tapped.
+
+    The large microphone no longer opens this sheet (haoduoyu-web #358, #344): a tap there records a short
+    note with captions, so both lessons below enter through the recording tab.
+    """
+    tap('[data-notes-view="recordings"]')
+    if steps:
+        V.capture("03b-library", "第 2 下：碎碎念顶上的「录音」")
+    click("record")
+    see(sheet, "录一段")
+    cards = P.dom("""Array.from(document.querySelectorAll('#rl-sheet-layer .rl-mode-card'), card => {
+      const box = card.getBoundingClientRect();
+      return {name: card.querySelector('.rl-mode-name').textContent.trim(), cap: card.querySelector('.rl-mode-cap').textContent.trim(),
+        on_screen: box.height > 0 && box.top >= 0 && box.bottom <= innerHeight};
+    })""")
+    # The card must be there without scrolling, and say what this App adds over the web page's 60 minutes.
+    assert [card["name"] for card in cards] == ["随手记", "日记", "长录音"], cards
+    assert cards[2]["cap"] == "最长 3 小时" and cards[2]["on_screen"], cards
+    if steps:
+        V.capture("03c-sheet", "第 3 下：「录一段」，第三张卡是长录音，最长 3 小时")
+    tap('.rl-mode-card[data-mode="long"]')
+    see(sheet, "点一下开始长录音")
+    return cards
+
+
 def touch_node(node):
     left, top, right, bottom = P.bounds(node)
     P.tap((left + right) // 2, (top + bottom) // 2)
@@ -152,6 +180,44 @@ def tap_notification(runner, title="长录音进行中", name="06-notification")
     ET.ElementTree(nodes[0]).write(OUT / (name + ".xml"), encoding="utf-8")
     assert all("宏观经济学" not in label for label in P.node_labels(nodes))
     touch_node(find_title(nodes))
+
+
+def exercise_collapsed():
+    """收起 the lesson, then touch where the large microphone is. The same lesson keeps recording
+    and no second microphone opens. Records whether that touch reaches the button on this site version."""
+    button = """(() => {
+      const node = document.getElementById('app-voice-button');
+      if (!node || !node.getClientRects().length) return null;
+      const r = node.getBoundingClientRect(), point = [r.x + r.width / 2, r.y + r.height / 2];
+      const top = document.elementFromPoint(...point);
+      return {point, reachable: node.contains(top), top: top?.id || String(top?.className || top?.tagName)};
+    })()"""
+    collapsed = "!!document.querySelector('#rl-rec-layer .rl-rec.is-collapsed')"
+    ids = P.sh("ls " + lessons).split()
+    microphones = P.active_recordings()["clients"]
+    started = len([c for c in P.fixture_calls() if c["path"] == "/api/v1/recordings" and c["method"] == "POST"])
+    assert len(ids) == 1 and microphones, (ids, microphones)
+    before = P.dom(clock)
+    click("collapse")
+    V.wait_for(lambda: P.dom(collapsed), bool, "lesson collapsed")
+    spot = V.wait_for(lambda: P.dom(button), bool, "large microphone position")
+    V.capture("05a-collapsed", "收起后课还在录")
+    V.quick_tap(spot["point"])
+    time.sleep(2)
+    assert P.dom(V.OVERLAY) is None, "the touch started a short note while a lesson records"
+    assert not P.dom("!!document.querySelector('#rl-sheet-layer')")
+    if P.dom(collapsed):
+        # This site version keeps its dimmed layer above the button, so the touch lands on the layer.
+        tap('#rl-rec-layer button[data-rl-action="collapse"]')
+    V.wait_for(lambda: P.dom(collapsed), lambda value: not value, "lesson expanded again")
+    see(status, "正在录音")
+    after = V.wait_for(lambda: P.dom(clock), lambda t: t > before, "same clock keeps counting")
+    assert P.sh("ls " + lessons).split() == ids
+    assert P.active_recordings()["clients"] == microphones, "a second microphone opened"
+    assert started == len([c for c in P.fixture_calls() if c["path"] == "/api/v1/recordings" and c["method"] == "POST"])
+    V.capture("05b-expanded", "点大麦克风的位置没有另开录音，展开后仍是同一堂课")
+    info["collapsed"] = dict(id=ids[0], before=before, after=after, microphones=len(microphones),
+                             button_reachable=spot["reachable"], touch_landed_on=spot["top"])
 
 
 def audio_state():
@@ -303,9 +369,8 @@ def reopen_with_weak_signal():
         assert P.dom("navigator.onLine")
         tap(".mobile-nav-item[data-nav=notes]")
         V.wait_for(lambda: P.visible_box('[data-notes-view="recordings"]'), bool, "recording tab still available")
-        V.quick_tap(V.button_point())
-        see("document.querySelector('#rl-sheet-layer')?.innerText", "最长 3 小时")
-        V.capture("15a-weak-signal", "有信号但网站超时，仍能选择最长 3 小时")
+        open_long_sheet()
+        V.capture("15a-weak-signal", "有信号但网站超时，仍能从「录音 → 录一段」选长录音，最长 3 小时")
         info["weak_signal"] = dict(online=True, waited_ms=signal["elapsed"])
     finally:
         V.fixture("/__lecture-signal?slow=0", "POST")
@@ -405,19 +470,21 @@ def exercise(args):
                        P.sh("pm list instrumentation"))[1]
     tone = microphone()
     print("Virtual microphone:", info["input"], flush=True)
+    # From the first screen to a running lesson, one screenshot per tap.
+    V.capture("03-home", "打开 App：首页和 5.2.7 一样，大麦克风仍是录随手记")
     tap(".mobile-nav-item[data-nav=notes]")
-    tap('[data-notes-view="recordings"]')
-    V.capture("03-library", "碎碎念里的录音")
-    click("record")
-    tap('.rl-mode-card[data-mode="long"]')
-    see("document.querySelector('#rl-sheet-layer')?.innerText", "3 小时")
+    V.capture("03a-notes", "第 1 下：底栏「碎碎念」")
+    cards = open_long_sheet(steps=True)
+    V.capture("03d-long", "第 4 下：选「长录音」，按钮变成「点一下开始长录音」")
     assert P.fill_web("#rl-title", "宏观经济学 第 7 讲")
     P.dom("document.activeElement.blur()")
-    V.capture("04-name", "给这堂课起名字")
+    V.capture("04-name", "名字可填可不填")
     click("start")
     see(status, "正在录音")
+    info["entry"] = dict(path="碎碎念 → 录音 → 录一段 → 长录音 → 开始", taps_to_card=4, taps_to_recording=5, cards=cards)
     time.sleep(5)
     V.capture("05-record", "正在录音")
+    exercise_collapsed()
     before = P.dom(clock)
     # This disposable CI image normally wakes directly to the launcher. Enable its
     # swipe screen, without setting credentials or changing any notification policy.
@@ -487,15 +554,15 @@ def exercise(args):
 
 
 def exercise_recovery():
-    # Second take, using the existing large button. Cross a real five-minute file boundary,
-    # then simulate the OS killing the process while a later file is still open.
+    # Second take, entered the same way: 录音 → 录一段 → 长录音. Cross a real five-minute file
+    # boundary, then simulate the OS killing the process while a later file is still open.
     click("back")
     V.fixture("/__lecture?enabled=0", "POST")
     reopen_with_weak_signal()
     time.sleep(1)
-    assert not P.dom("!!document.querySelector('#rl-rec-layer')"), "tap started a recording before confirmation"
+    assert not P.dom("!!document.querySelector('#rl-rec-layer')"), "choosing 长录音 started a recording before 开始 was tapped"
     assert P.dom("!!document.querySelector('.rl-mode-card.is-on[data-mode=long]')")
-    V.capture("03-microphone", "点一下大麦克风只打开面板，等待本人确认")
+    V.capture("15b-long-sheet", "录音 → 录一段 → 长录音，等待本人点开始")
     assert P.fill_web("#rl-title", "课堂练习")
     P.dom("document.activeElement.blur()")
     time.sleep(1)
