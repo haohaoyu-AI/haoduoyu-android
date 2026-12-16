@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50208' versionName='5.2.7'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50300' versionName='5.3.0'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -211,6 +211,54 @@ jobs:
         with:
           name: pwa-apk-parity
           path: validation/pwa-parity/
+          if-no-files-found: error
+  icon-shots:
+    # 换图标时才跑：模拟器里拍应用列表和桌面图标、长按快捷菜单、启动画面、快捷设置磁贴。全程断网，不连网站。
+    needs: preview
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check whether the launcher icons changed
+        id: icons
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only "$BASE" HEAD | grep -E '^native-app/android/app/src/main/res/(drawable/ic_(fish|launcher)|mipmap-|values/launcher\.xml)|^\.github/scripts/icon_shots\.py$'; then
+            echo changed=true >> "$GITHUB_OUTPUT"
+          else
+            echo changed=false >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.icons.outputs.changed == 'true'
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Enable KVM for the emulator
+        if: steps.icons.outputs.changed == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture the launcher icon, shortcuts, splash and tile
+        if: steps.icons.outputs.changed == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/icon_shots.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.icons.outputs.changed == 'true'
+        with:
+          name: android-icon-shots
+          path: validation/icon-shots/
           if-no-files-found: error
   voice-walkthrough:
     needs: preview
