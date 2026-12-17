@@ -54,7 +54,8 @@ public final class TodayWidget extends AppWidgetProvider {
             RemoteViews view = new RemoteViews(c.getPackageName(), R.layout.live_today_widget);
             view.setTextViewText(R.id.live_heading, TodaySurfaces.heading(c, WidgetTags.filtered(c).length()));
             view.setTextViewText(R.id.live_stamp, TodayData.stamp(c));
-            view.setTextViewText(R.id.live_empty, "全部".equals(WidgetTags.selected(c)) ? TodaySurfaces.empty(c) : "当前标签没有待办");
+            boolean out = TodayData.signedOut(c);
+            view.setTextViewText(R.id.live_empty, out || "全部".equals(WidgetTags.selected(c)) ? TodaySurfaces.empty(c) : "当前标签没有待办");
             view.setOnClickPendingIntent(R.id.live_heading, TodaySurfaces.open(c));
             view.setRemoteAdapter(R.id.live_list, new Intent(c, TodayList.class));
             view.setEmptyView(R.id.live_list, R.id.live_empty);
@@ -66,7 +67,7 @@ public final class TodayWidget extends AppWidgetProvider {
             view.setOnClickPendingIntent(R.id.live_focus, entry(c,"focus"));
             view.setOnClickPendingIntent(R.id.live_add, entry(c,"add"));
             view.removeAllViews(R.id.live_tags);
-            java.util.List<String> tags = WidgetTags.names(c);
+            java.util.List<String> tags = out ? java.util.Collections.emptyList() : WidgetTags.names(c); // 没登录：标签也不摆
             int width = manager.getAppWidgetOptions(widget).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,110) - 20;
             android.graphics.Paint paint = new android.graphics.Paint();
             paint.setTextSize(13 * c.getResources().getDisplayMetrics().scaledDensity);

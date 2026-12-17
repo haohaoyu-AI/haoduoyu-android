@@ -234,6 +234,9 @@ final class Focus {
                 acknowledge(c,cmd,session);
             } catch (TodayData.ApiError e) {
                 if (e.retryable()) { retry = true; break; }
+                // 没登录（2026-12-17 网站要登录）：核对命令和离线时段都留在手机里，不算被网站拒绝；
+                // 回 App 登录后第一次读到待办就补交（TodayWorker.refreshRows），打开 App 时也会再试（TodayWorker.schedule）。
+                if (e.status == 401) return false;
                 acknowledge(c,cmd,null);
                 // The sync worker reads /focus/current after draining the queue.
                 if (!(e.status == 409 && cmd.optBoolean("automatic")))
@@ -246,6 +249,7 @@ final class Focus {
             try { TodayData.api(c,"/focus/records","POST",read(c,key)); }
             catch (TodayData.ApiError e) {
                 if (e.retryable()) { retry = true; continue; }
+                if (e.status == 401) return false; // 没登录：这一段和后面的都留着，登录后再交
                 boolean overlap = e.status == 409 && "FOCUS_OVERLAP".equals(e.code);
                 SharedPreferences.Editor edit = prefs.edit().remove(key);
                 if (!overlap) edit.putString("rejected-"+key,prefs.getString(key,"{}"));

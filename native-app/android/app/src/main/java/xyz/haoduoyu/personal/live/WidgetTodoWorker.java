@@ -41,11 +41,13 @@ public final class WidgetTodoWorker extends Worker {
             return Result.success();
         } catch (TodayData.ApiError e) {
             if (e.retryable()) return Result.retry();
+            boolean login = e.status == 401; // 没登录：原文照样留着，回 App 登录后点挂件「＋待办」再发
             JSONObject draft = new JSONObject(data.getKeyValueMap());
-            try { draft.put("created",created).put("reason",e.code.isEmpty() ? "HTTP " + e.status : e.code); }
+            try { draft.put("created",created).put("reason",login ? "未登录" : e.code.isEmpty() ? "HTTP " + e.status : e.code); }
             catch (JSONException invalid) { throw new IllegalStateException(invalid); }
             prefs.edit().putString(FAILED+id,draft.toString()).commit();
-            TodaySurfaces.message(c,(created ? "待办已保存，标签未保存" : "添加失败，已保留原文") + "。点挂件「＋待办」可处理");
+            TodaySurfaces.message(c,(created ? "待办已保存，标签未保存" : login ? "未登录，已保留原文" : "添加失败，已保留原文")
+                    + (login ? "。回 App 登录后点挂件「＋待办」再发" : "。点挂件「＋待办」可处理"));
             return Result.failure();
         } catch (IOException | JSONException e) { return Result.retry(); }
         finally {

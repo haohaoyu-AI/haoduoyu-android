@@ -64,11 +64,14 @@ public final class TodaySurfaces {
 
     static String heading(Context c, int count) {
         String date = TodayData.prefs(c).getString("date", "");
-        if (date.isEmpty()) return "今日待办";
+        if (date.isEmpty() || TodayData.signedOut(c)) return "今日待办";
         return (date.equals(TodayData.day(java.time.Instant.now())) ? "今日待办" : date + " 待办") + " · " + count;
     }
 
+    static final String SIGNED_OUT_TEXT = "请回 App 登录后查看";
+
     static String empty(Context c) {
+        if (TodayData.signedOut(c)) return SIGNED_OUT_TEXT;
         if (TodayData.prefs(c).getLong("updated", 0) == 0) return "暂未取得待办";
         return TodayData.day(java.time.Instant.now()).equals(TodayData.prefs(c).getString("date", ""))
                 ? "今天的待办都完成了" : "上次没有未完成待办";
@@ -116,6 +119,27 @@ public final class TodaySurfaces {
             view.setViewVisibility(R.id.live_notice_more, android.view.View.VISIBLE);
         }
         return view;
+    }
+
+    /**
+     * App 里的网页说登录没了（退出、退出所有设备、网站答「请先登录」）：挂件和通知栏马上遮住正文，提示回 App 登录，
+     * 没发出去的都留着（TodayData.signOut）。网页的消息在主线程上，挂件可能正拿着锁读网站，放到后台做。
+     */
+    public static void signedOut(Context c) {
+        Context app = c.getApplicationContext();
+        new Thread(() -> hide(app), "today-signed-out").start();
+    }
+
+    static void hide(Context c) {
+        TodayData.signOut(c);
+        TodayWidget.draw(c);
+        notifyToday(c);
+        Focus.notify(c);
+    }
+
+    /** 离开 App 时（PwaShellActivity.onPause）：挂件还停在「未登录」就马上重读一次，刚在 App 里登录好的，回到桌面就能看到。 */
+    public static void leaving(Context c) {
+        if (TodayData.signedOut(c)) TodayWorker.refresh(c);
     }
 
     public static void notifyToday(Context c) {

@@ -23,11 +23,31 @@ final class TodayData {
     }
 
     static JSONArray rows(Context c) {
+        if (signedOut(c)) return new JSONArray();
         try { return new JSONArray(prefs(c).getString("rows", "[]")); }
         catch (JSONException invalid) { return new JSONArray(); }
     }
 
+    /** 网站登录没了（App 里网页退出、在别处被退出、过期，或者挂件自己的请求最终被拒 401）。 */
+    static final String SIGNED_OUT = "site-signed-out";
+    static boolean signedOut(Context c) { return prefs(c).getBoolean(SIGNED_OUT, false); }
+
+    /**
+     * 登录没了：挂件、通知栏不再露正文，等回 App 登录（2026-12-17 网站要登录）。
+     * 手机里存的待办列表、标签对照、跨设备专注的快照（带待办正文）删掉；还没发出去的都留着：
+     * 挂件加的待办草稿（widget-todo-failed-）、专注的核对命令（focus-command）、离线专注时段（record-）、本机专注。
+     * 登录回来第一次读到待办（TodayWorker.refreshRows）就恢复。
+     */
+    static void signOut(Context c) {
+        synchronized (TodayWorker.class) { // 和挂件读写待办列表同一把锁：正在读的那次读完再清，清完不会被它写回去
+            synchronized (Focus.class) {
+                prefs(c).edit().putBoolean(SIGNED_OUT, true).remove("rows").remove("cached-labels").remove("focus").commit();
+            }
+        }
+    }
+
     static String stamp(Context c) {
+        if (signedOut(c)) return "未登录";
         long millis = prefs(c).getLong("updated", 0);
         if (millis == 0) return "等待更新";
         String timestamp = Instant.ofEpochMilli(millis).atZone(ZONE)
@@ -118,8 +138,17 @@ final class TodayData {
             @Override public boolean get() { return prefs.getBoolean(LOGIN_FLAG, false); }
             @Override public void set(boolean on) { prefs.edit().putBoolean(LOGIN_FLAG, on).apply(); }
         };
-        return withSiteLogin(base, cookies, flag, cookie -> send(base, path, method, change, cookie));
+        try {
+            return withSiteLogin(base, cookies, flag, cookie -> wire.send(base, path, method, change, cookie));
+        } catch (ApiError refused) {
+            if (refused.status == 401) signOut(c); // 带不带 App 里网页的登录都被拒：这台没登录了
+            throw refused;
+        }
     }
+
+    /** 真正发请求的那一步；测试里换成假的。 */
+    interface Wire { JSONObject send(String base, String path, String method, JSONObject change, String cookie) throws IOException, JSONException; }
+    static Wire wire = TodayData::send;
 
     private static JSONObject send(String base, String path, String method, JSONObject change, String cookie)
             throws IOException, JSONException {

@@ -62,8 +62,10 @@ public final class TodayWorker extends Worker {
                     TodayData.request(c, "/" + android.net.Uri.encode(id), new JSONObject()
                             .put("completed", true).put("version", getInputData().getLong("version", -1)));
                 } catch (IOException | JSONException error) {
+                    boolean login = error instanceof TodayData.ApiError && ((TodayData.ApiError) error).status == 401;
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                            android.widget.Toast.makeText(c, "未能勾选，请查看最新待办后重试", android.widget.Toast.LENGTH_SHORT).show());
+                            android.widget.Toast.makeText(c, login ? "未登录，请回 App 登录后再勾选" : "未能勾选，请查看最新待办后重试",
+                                    android.widget.Toast.LENGTH_SHORT).show());
                 }
             }
             refreshRows(c);
@@ -77,6 +79,8 @@ public final class TodayWorker extends Worker {
             JSONArray rows = TodayData.unfinished(TodayData.request(c, "?date=" + date, null), date);
             if (TodayWidget.ids(c).length > 0) {
                 try { WidgetTags.refresh(c,rows); } catch (IOException | JSONException unavailable) {
+                    // 读标签时登录没了：这次读到的待办也不摆出来。
+                    if (unavailable instanceof TodayData.ApiError && ((TodayData.ApiError) unavailable).status == 401) throw unavailable;
                     JSONObject cached = Focus.read(c,"cached-labels");
                     for (int i=0; i<rows.length(); i++) {
                         JSONObject row = rows.getJSONObject(i);
@@ -90,8 +94,13 @@ public final class TodayWorker extends Worker {
                 }
                 TodayData.prefs(c).edit().putString("cached-labels",labels.toString()).apply();
             }
+            boolean back = TodayData.signedOut(c);
             TodayData.prefs(c).edit().putString("rows", rows.toString()).putString("date", date)
-                    .putLong("updated", System.currentTimeMillis()).putBoolean("stale", false).apply();
+                    .putLong("updated", System.currentTimeMillis()).putBoolean("stale", false)
+                    .putBoolean(TodayData.SIGNED_OUT, false).commit();
+            // 登录回来了：没登录时留着的专注核对命令、离线专注时段马上补交（之前遇到 401 的那次没有排重试）。
+            if (back && TodayData.prefs(c).getAll().keySet().stream().anyMatch(k -> k.startsWith("record-") || k.equals("focus-command")))
+                FocusWorker.sync(c);
         } catch (IOException | JSONException offline) {
             TodayData.prefs(c).edit().putBoolean("stale", true).apply();
         }

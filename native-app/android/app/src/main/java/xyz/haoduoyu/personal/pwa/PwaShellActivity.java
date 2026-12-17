@@ -85,6 +85,7 @@ public final class PwaShellActivity extends Activity {
     private SyntheticBackend synthetic;
     private NativeRecording voice;
     private boolean resumed;
+    private Runnable slowProbe;
     private final ArrayDeque<JSONObject> pausedVoiceEvents = new ArrayDeque<>();
     private final Runnable retryVoiceDelivery = this::resumeVoiceDelivery;
     private PermissionRequest pendingAudio;
@@ -333,7 +334,12 @@ public final class PwaShellActivity extends Activity {
             } else if (attempt < 150) {
                 handler.postDelayed(() -> probeReady(attempt + 1, load), 100);
             } else {
-                Log.i(TAG, "today not ready");
+                if (attempt == 150) Log.i(TAG, "today not ready");
+                // 2026-12-17 网站要登录：停在登录页时，登录好了网页原地换成工作台、不重新打开页面。
+                // 之后在前台每秒再看一次，登录好了就接上（挂件刷新、草稿、键盘这些）；退到后台就停，回来再接着看。只留一条。
+                if (slowProbe != null) handler.removeCallbacks(slowProbe);
+                slowProbe = resumed ? () -> probeReady(attempt + 1, load) : null;
+                if (slowProbe != null) handler.postDelayed(slowProbe, 1000);
             }
         });
     }
@@ -350,6 +356,7 @@ public final class PwaShellActivity extends Activity {
                     JSONObject data = new JSONObject(message.getData());
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
+                    if (data.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(PwaShellActivity.this);
                     if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
                     if (data.optBoolean("offlineFocus")) startActivity(new Intent(PwaShellActivity.this,
                             xyz.haoduoyu.personal.live.WidgetEntry.class).setAction("focus"));
@@ -549,6 +556,7 @@ public final class PwaShellActivity extends Activity {
         super.onResume();
         traceAudio("resume");
         TodaySurfaces.foreground(this);
+        if (web != null && hostPort == null && trustedPage()) probeReady(151, generation); // 停在登录页时退到后台又回来
         if (!loopbackTest()) {
             AppUpdate.install(this);
             AppUpdate.checkQuietly(this);
@@ -562,6 +570,8 @@ public final class PwaShellActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(refreshSurfaces);
+        if (slowProbe != null) handler.removeCallbacks(slowProbe);
+        TodaySurfaces.leaving(this);
         resumed = false;
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
