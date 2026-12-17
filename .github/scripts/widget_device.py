@@ -91,6 +91,75 @@ def assert_locked_shade(name):
     phone.sh("cmd statusbar collapse")
 
 
+def candidate_recording(login):
+    # #422's current recorder is in the notes tab and uses WebView MediaRecorder.
+    # A separate tab signs out, so the foreground recorder has an unfinished tail.
+    phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
+    phone.adb("emu", "avd", "hostmicon", check=False)
+
+    def reopen():
+        phone.sh(f"am force-stop {phone.PKG}")
+        login()
+        phone.launch("candidate recording", extra=phone.HOST)
+        assert not phone.report["failures"], phone.report["failures"]
+
+    reopen()
+    owner = phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.recordingScope)")
+    assert re.fullmatch("[0-9a-f]{64}", owner)
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
+    assert phone.tap_web('#record-bar [data-rl-action="open-sheet"]')
+    phone.wait_value(lambda: bool(phone.visible_box('[data-rl-action="stop"]')), True, "recording in WebView")
+    since = len(phone.fixture_calls())
+    time.sleep(3.2)
+    (OUT / "candidate-recording.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    with urlopen(Request(phone.HOST + "/api/v1/auth/sign-out", method="POST",
+                         headers={"Origin":phone.HOST, "X-Public-Business":"1"})) as response:
+        assert response.status == 200
+    phone.dom("new BroadcastChannel('haoduoyu-site-login').postMessage('signed-out')")
+    wait_node(lambda n: "用户名" in n.get("text", "") or "没传完的录音" in n.get("text", ""))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#login-form')"), True, "signed out")
+    snap("candidate-recording-locked")
+    rows = phone.dom("""new Promise((resolve,reject)=>{
+      const open=indexedDB.open('haoduoyu-recording-outbox');
+      open.onsuccess=()=>{
+        const db=open.result, read=db.transaction('pending').objectStore('pending').getAll();
+        read.onsuccess=async()=>{
+          db.close();
+          resolve(await Promise.all(read.result.map(async r=>({
+            id:r.recordingId, seq:r.seq, owner:r.owner, durationMs:r.durationMs, bytes:r.blob?.size,
+            sha256:r.blob && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await r.blob.arrayBuffer())),
+                                        b=>b.toString(16).padStart(2,'0')).join('')
+          }))));
+        };
+        read.onerror=reject;
+      };
+      open.onerror=reject;
+    })""")
+    assert len(rows) == 1, len(rows)
+    clip = rows[0]
+    assert json.loads(clip.pop("owner")) == ["login", owner]
+    assert clip["bytes"] > 128 and clip["durationMs"] >= 3000 and clip["seq"] == 1, clip
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
+    phone.report["candidate_recording"] = {"saved_on_logout":clip}
+    phone.save_report()
+    reopen()
+    assert phone.tap_web('[data-rl-action="kind"][data-mode="long"]')
+    assert phone.tap_web('button.btn.primary[data-rl-action="kind-done"]')
+    path = "/api/v1/recordings/" + clip["id"]
+    def sent(endpoint):
+        return [c for c in phone.fixture_calls()[since:] if c["path"] == path + endpoint and c["method"] in ("PUT", "POST")]
+    phone.wait_value(lambda: bool(sent("/finish")), True, "same owner finished the pending recording")
+    uploaded, finished = sent("/segments/1"), sent("/finish")
+    # Long recordings may require a second, return=minimal request to the same
+    # endpoint after an asynchronous receipt. Never accept a duplicate segment.
+    assert len(uploaded) == 1 and len(finished) in (1, 2), (uploaded, finished)
+    assert [c["prefer"] for c in finished] == ["respond-async", "return=minimal"][:len(finished)]
+    assert all(200 <= c["status"] < 300 and c["sameOwner"] for c in uploaded + finished), (uploaded, finished)
+    assert uploaded[0]["sha256"] == clip["sha256"], uploaded
+    phone.report["candidate_recording"].update(segment=uploaded[0], finish=finished)
+    phone.save_report()
+
+
 def main(apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
@@ -110,6 +179,11 @@ def main(apk, debug_apk, tests):
     recovery = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.SurfaceRecoveryTest {runner}")
     (OUT / "surface-recovery.txt").write_text(recovery)
     assert "OK (1 test)" in recovery, recovery
+    # SurfaceRecoveryTest posts under a different application ID. Stop it before
+    # measuring the signed candidate, otherwise its independent notification remains.
+    target = runner.split("/")[0].removesuffix(".test")
+    assert target == "xyz.haoduoyu.personal.nativepreview" and target != phone.PKG
+    phone.sh(f"am force-stop {target}")
     calls = phone.fixture_calls()
     created = [c for c in calls if c["method"] == "POST" and c.get("text") == "widget-recovery-test"]
     assert len(created) == 1, created
@@ -257,6 +331,7 @@ def main(apk, debug_apk, tests):
     phone.report["widget_login"] = {"web_commit": "3a976d38", "synthetic_session": "loopback",
                                     "logout_hidden": True, "same_owner_restored": True, "expired_focus_hidden": True}
     phone.save_report()
+    candidate_recording(login)
 
 
 if __name__ == "__main__":

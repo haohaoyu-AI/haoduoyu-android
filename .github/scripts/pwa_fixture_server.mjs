@@ -150,25 +150,28 @@ async function periodFault(method, path, payload) {
   if (title === '还图书') await new Promise(resolve => { release = resolve; });
   return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
 }
-// The voice and widget jobs inject synthetic sessions only at loopback.
+// Only the widget job injects synthetic sessions only at loopback.
 // No test credential is sent to the device or its logs.
 let syntheticSession;
 const recordingScope = createHash('sha256').update('recording-owner:' + owner).digest('hex');
-if (walkthrough) {
-  syntheticSession = session;
-  environment.LOGIN_REQUIRED = '1';
+const loginTest = process.env.WIDGET_LOGIN_TEST === '1';
+if (loginTest) {
+  // Synthetic D1 only. Do not provide external service credentials.
+  environment.RECORDING_LIBRARY = '1';
+  environment.RECORDING_AUDIO = app.db;
+  environment.ANDROID_LONG_RECORDING = '0';
 }
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
-    if (process.env.WIDGET_LOGIN_TEST === '1' && incoming.method === 'POST' && url.pathname === '/__widget_login') {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';
       outgoing.writeHead(204);
       outgoing.end();
       return;
     }
-    if (process.env.WIDGET_LOGIN_TEST === '1' && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
       await app.db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE user_id=?')
         .bind('2000-01-01T00:00:00.000Z',owner).run();
       outgoing.writeHead(204);
@@ -229,7 +232,7 @@ const server = createServer(async (incoming, outgoing) => {
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
       const sameOwner = headers.get('X-Recording-Owner') === recordingScope;
-      const speechReply = speech && walkthrough && !sameOwner
+      const speechReply = speech && loginTest && !sameOwner
         ? Response.json({error:{code:'RECORDING_OWNER_CHANGED'}}, {status:403})
         : speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
         ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
@@ -242,6 +245,8 @@ const server = createServer(async (incoming, outgoing) => {
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
         ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),
+        ...(loginTest && url.pathname.startsWith('/api/v1/recordings/') && ['POST','PUT'].includes(incoming.method)
+          ? {sameOwner, prefer:headers.get('Prefer'), sha256:createHash('sha256').update(body).digest('hex')} : {}),
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
       if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {

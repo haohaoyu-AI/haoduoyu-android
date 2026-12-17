@@ -328,7 +328,7 @@ def tap_with_refused_captions():
     assert diagnostics["detail"]["stage"] == "secret" and diagnostics["detail"]["upstream"]["code"] == "synthetic_refusal", diagnostics
     assert any(e.get("sent") == "stream-off" for e in events), events
     assert finished["mime"] == "audio/mp4" and finished["durationMs"] > 2500 and finished["bytes"] > 128, finished
-    assert len(transcribed) == 1 and transcribed[0]["sameOwner"] and transcribed[0]["mime"] == "audio/mp4" and transcribed[0]["status"] == 200, transcribed
+    assert len(transcribed) == 1 and transcribed[0]["mime"] == "audio/mp4" and transcribed[0]["status"] == 200, transcribed
     assert not toast_shown("没有听清")
 
 
