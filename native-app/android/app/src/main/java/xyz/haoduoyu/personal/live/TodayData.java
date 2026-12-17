@@ -2,6 +2,7 @@ package xyz.haoduoyu.personal.live;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.webkit.CookieManager;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -62,6 +63,25 @@ final class TodayData {
         }
     }
 
+    /** 读 App 里网页登录留下的 cookie。 */
+    interface CookieSource { String get(String origin); }
+    static CookieSource cookies = origin -> {
+        // WebView 正在更新这类情况拿不到：不带 cookie 照旧发，网站要登录时会回 401，挂件按原来的办法保留内容。
+        try { return CookieManager.getInstance().getCookie(origin); }
+        catch (RuntimeException unavailable) { return null; }
+    };
+
+    /**
+     * 网站要登录以后（2026-12-17）：挂件直接发给正式网站的请求也带上 App 里网页登录留下的 cookie，
+     * 和同步那条路（AndroidApiTransport）一样。合成测试网站不带。
+     */
+    static String loginCookie(String base, CookieSource source) {
+        if (!LiveSite.ORIGIN.equals(base)) return null;
+        String value = source.get(base);
+        if (value == null || value.isEmpty() || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) return null;
+        return value;
+    }
+
     static JSONObject api(Context c, String path, String method, JSONObject change) throws IOException, JSONException {
         SyntheticBackend fixture = SyntheticBackend.from(c, null);
         String base = fixture == null ? LiveSite.ORIGIN : fixture.base();
@@ -71,6 +91,8 @@ final class TodayData {
             http.setUseCaches(false);
             http.setConnectTimeout(6000);
             http.setReadTimeout(6000);
+            String cookie = loginCookie(base, cookies);
+            if (cookie != null) http.setRequestProperty("Cookie", cookie);
             if (change != null) {
                 http.setRequestMethod(method);
                 http.setDoOutput(true);
