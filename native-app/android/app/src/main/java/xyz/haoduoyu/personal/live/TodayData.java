@@ -32,20 +32,6 @@ final class TodayData {
     static final String SIGNED_OUT = "site-signed-out";
     static boolean signedOut(Context c) { return prefs(c).getBoolean(SIGNED_OUT, false); }
 
-    /**
-     * 登录没了：挂件、通知栏不再露正文，等回 App 登录（2026-12-17 网站要登录）。
-     * 手机里存的待办列表、标签对照、跨设备专注的快照（带待办正文）删掉；还没发出去的都留着：
-     * 挂件加的待办草稿（widget-todo-failed-）、专注的核对命令（focus-command）、离线专注时段（record-）、本机专注。
-     * 登录回来第一次读到待办（TodayWorker.refreshRows）就恢复。
-     */
-    static void signOut(Context c) {
-        synchronized (TodayWorker.class) { // 和挂件读写待办列表同一把锁：正在读的那次读完再清，清完不会被它写回去
-            synchronized (Focus.class) {
-                prefs(c).edit().putBoolean(SIGNED_OUT, true).remove("rows").remove("cached-labels").remove("focus").commit();
-            }
-        }
-    }
-
     static String stamp(Context c) {
         if (signedOut(c)) return "未登录";
         long millis = prefs(c).getLong("updated", 0);
@@ -99,51 +85,121 @@ final class TodayData {
         return value;
     }
 
-    /** 记着「网站要登录了」（存在本机，App 重开也记得）。 */
-    interface LoginFlag { boolean get(); void set(boolean on); }
-    /** 发一次请求，带不带登录 cookie 由调用方定（null 就不带）。 */
-    interface Sender { JSONObject send(String cookie) throws IOException, JSONException; }
     static final String LOGIN_FLAG = "site-login-required";
+    static final String OWNER = "site-owner";
+    static final String EPOCH = "site-epoch";
+    static String owner(Context c) { return prefs(c).getString(OWNER, ""); }
+    static long epoch(Context c) { return prefs(c).getLong(EPOCH, 0); }
+    static boolean allowed(Context c, long epoch) {
+        return !signedOut(c) && epoch == epoch(c);
+    }
 
-    /**
-     * 网站要登录以后（2026-12-17）挂件怎么带登录，和桌面端一样：
-     * 网站还公开时什么也不带，跟以前一模一样（App 里网页如果留着管理员登录，带上反而会被当成管理员、缺安全码被拒）；
-     * 收到 401 LOGIN_REQUIRED（网站那边什么也没做）就记下，带上 App 里网页的登录再发一次，之后一开始就带；
-     * 带着登录被 403 CSRF 拒（网站退回公开模式），就不再带，照以前那样再发一次。
-     */
-    static JSONObject withSiteLogin(String base, CookieSource source, LoginFlag flag, Sender sender) throws IOException, JSONException {
-        String cookie = flag.get() ? loginCookie(base, source) : null;
-        try {
-            return sender.send(cookie);
-        } catch (ApiError refused) {
-            if (cookie == null && refused.status == 401 && "LOGIN_REQUIRED".equals(refused.code)) {
-                flag.set(true);
-                String login = loginCookie(base, source);
-                if (login == null) throw refused;
-                return sender.send(login);
+    // Focus.class 只保护本地状态和绘制。网络等候期间退出不能被阻塞。
+    static void signOut(Context c) {
+        synchronized (Focus.class) {
+            prefs(c).edit().putBoolean(SIGNED_OUT, true).putBoolean(LOGIN_FLAG, true)
+                    .putLong(EPOCH, epoch(c) + 1).remove("rows").remove("cached-labels")
+                    .remove("tags").remove("selected").remove("focus").remove("focus-feedback").commit();
+        }
+    }
+
+    // 一次读列表（包含标签）或一次写操作使用同一个 cookie，网站切换账号时不能把旧请求交给新账号。
+    // 只有完整的待办刷新可以解锁。公开时期的工作不能仅凭第一个登录人认领。
+    static final class Session {
+        final Context c;
+        final String base;
+        final long epoch;
+        final boolean restore;
+        final String original;
+        String verified = "";
+        private String cookie;
+        private boolean checked;
+
+        Session(Context c, boolean restore) {
+            this.c = c;
+            this.restore = restore;
+            SyntheticBackend fixture = SyntheticBackend.from(c, null);
+            base = fixture == null ? LiveSite.ORIGIN : fixture.base();
+            synchronized (Focus.class) {
+                epoch = epoch(c);
+                original = owner(c);
             }
-            if (cookie != null && refused.status == 403 && "CSRF".equals(refused.code)) {
-                flag.set(false);
-                return sender.send(null);
+        }
+
+        boolean current() {
+            return epoch == epoch(c) && original.equals(owner(c)) && (restore || !signedOut(c));
+        }
+
+        private void requireCurrent() throws ApiError {
+            if (!current()) throw new ApiError(401, "STALE_SESSION");
+        }
+
+        private void verify() throws IOException, JSONException {
+            cookie = loginCookie(base, cookies);
+            if (cookie == null && LiveSite.ORIGIN.equals(base)) throw new ApiError(401,"LOGIN_REQUIRED");
+            JSONObject me;
+            try {
+                me = wire.send(base, "/auth/me", "GET", null, cookie);
+            } catch (ApiError error) {
+                // 身份查询的拒绝不等于专注或待办写入失败，不能据此核销本机命令。
+                if (error.retryable()) throw new IOException("Identity check unavailable",error);
+                throw new ApiError(401, "LOGIN_REQUIRED");
             }
-            throw refused;
+            String scope = me.optString("recordingScope");
+            if (!me.optBoolean("login") || !scope.matches("[a-f0-9]{64}")
+                    || (original.isEmpty() ? !restore : !scope.equals(original)))
+                throw new ApiError(401, "OWNER_CHANGED");
+            verified = scope;
+        }
+
+        JSONObject send(String path, String method, JSONObject change) throws IOException, JSONException {
+            requireCurrent();
+            try {
+                if (!checked && (!original.isEmpty() || prefs(c).getBoolean(LOGIN_FLAG, false))) verify();
+                checked = true;
+                requireCurrent();
+                JSONObject result;
+                try {
+                    result = wire.send(base,path,method,change,cookie);
+                } catch (ApiError first) {
+                    // 网站从公开切到登录时，只允许重新核验后重读，旧队列不能跟着重发。
+                    if (first.status != 401 || !"LOGIN_REQUIRED".equals(first.code)
+                            || !restore || !verified.isEmpty() || !path.startsWith("/todos?")) throw first;
+                    prefs(c).edit().putBoolean(LOGIN_FLAG,true).apply();
+                    verify();
+                    requireCurrent();
+                    result = wire.send(base,path,method,change,cookie);
+                }
+                requireCurrent();
+                return result;
+            } catch (ApiError refused) {
+                synchronized (Focus.class) {
+                    requireCurrent();
+                    if (refused.status == 401) TodaySurfaces.hide(c);
+                }
+                throw refused;
+            }
+        }
+
+        void unlock(SharedPreferences.Editor edit) throws ApiError {
+            requireCurrent();
+            if (original.isEmpty() && !verified.isEmpty()) {
+                for (java.util.Map.Entry<String,?> entry : prefs(c).getAll().entrySet()) {
+                    String key = entry.getKey();
+                    if (key.startsWith(WidgetTodoWorker.FAILED) || key.startsWith("record-")
+                            || key.equals("focus-command") || key.equals("local-focus")) {
+                        edit.putString("unverified-" + key, (String) entry.getValue()).remove(key);
+                    }
+                }
+                edit.putString(OWNER,verified).putLong(EPOCH,epoch+1).remove("selected")
+                        .remove("focus").remove("focus-feedback").remove("tags").remove("cached-labels");
+            }
+            edit.putBoolean(SIGNED_OUT,false);
         }
     }
 
     static JSONObject api(Context c, String path, String method, JSONObject change) throws IOException, JSONException {
-        SyntheticBackend fixture = SyntheticBackend.from(c, null);
-        String base = fixture == null ? LiveSite.ORIGIN : fixture.base();
-        SharedPreferences prefs = prefs(c);
-        LoginFlag flag = new LoginFlag() {
-            @Override public boolean get() { return prefs.getBoolean(LOGIN_FLAG, false); }
-            @Override public void set(boolean on) { prefs.edit().putBoolean(LOGIN_FLAG, on).apply(); }
-        };
-        try {
-            return withSiteLogin(base, cookies, flag, cookie -> wire.send(base, path, method, change, cookie));
-        } catch (ApiError refused) {
-            if (refused.status == 401) signOut(c); // 带不带 App 里网页的登录都被拒：这台没登录了
-            throw refused;
-        }
+        return new Session(c,false).send(path,method,change);
     }
 
     /** 真正发请求的那一步；测试里换成假的。 */
@@ -178,7 +234,7 @@ final class TodayData {
                     for (String line; (line = in.readLine()) != null;) body.append(line);
                     JSONObject details = new JSONObject(body.toString()).optJSONObject("error");
                     if (details != null) code = details.optString("code");
-                } catch (JSONException ignored) { }
+                } catch (IOException | JSONException ignored) { }
                 throw new ApiError(status, code);
             }
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(http.getInputStream(), StandardCharsets.UTF_8))) {

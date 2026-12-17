@@ -89,8 +89,8 @@ public final class TodaySurfaces {
 
     /** Tapping a row completes it, the same broadcast the desktop widget uses. */
     static PendingIntent completeRow(Context c, String date, org.json.JSONObject row, int index) {
-        Intent check = new Intent(c, TodayWidget.class).setAction(TodayWidget.CHECK)
-                .setData(new android.net.Uri.Builder().scheme("notice").appendPath(row.optString("id")).build())
+        Intent check = new Intent(c, TodayWidget.class).setAction(TodayWidget.CHECK).putExtra(TodayData.EPOCH, TodayData.epoch(c))
+                .setData(new android.net.Uri.Builder().scheme("notice").appendPath(Long.toString(TodayData.epoch(c))).appendPath(row.optString("id")).build())
                 .putExtra("date", date).putExtra("id", row.optString("id")).putExtra("version", row.optLong("version"));
         return PendingIntent.getBroadcast(c, 200 + index, check, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
@@ -121,20 +121,30 @@ public final class TodaySurfaces {
         return view;
     }
 
-    /**
-     * App 里的网页说登录没了（退出、退出所有设备、网站答「请先登录」）：挂件和通知栏马上遮住正文，提示回 App 登录，
-     * 没发出去的都留着（TodayData.signOut）。网页的消息在主线程上，挂件可能正拿着锁读网站，放到后台做。
-     */
-    public static void signedOut(Context c) {
-        Context app = c.getApplicationContext();
-        new Thread(() -> hide(app), "today-signed-out").start();
-    }
+    // 先同步关掉旧入口，不能让紧跟着的 onPause 或迟到的网络响应抢先。
+    public static void signedOut(Context c) { hide(c.getApplicationContext()); }
 
     static void hide(Context c) {
-        TodayData.signOut(c);
-        TodayWidget.draw(c);
-        notifyToday(c);
-        Focus.notify(c);
+        synchronized (Focus.class) {
+            TodayData.signOut(c);
+            Focus.notify(c);
+            notifyToday(c);
+            TodayWidget.draw(c);
+        }
+    }
+
+    public static void loginSeen(Context c) {
+        if (TodayData.owner(c).isEmpty() && !TodayData.signedOut(c)) hide(c);
+        TodayWorker.refresh(c);
+    }
+
+    public static void recheck(Context c) {
+        hide(c);
+        TodayWorker.refresh(c);
+    }
+
+    public static void openFocus(Activity activity) {
+        activity.startActivity(WidgetEntry.intent(activity,"focus"));
     }
 
     /** 离开 App 时（PwaShellActivity.onPause）：挂件还停在「未登录」就马上重读一次，刚在 App 里登录好的，回到桌面就能看到。 */
@@ -143,8 +153,12 @@ public final class TodaySurfaces {
     }
 
     public static void notifyToday(Context c) {
+        synchronized (Focus.class) { showToday(c); }
+    }
+
+    private static void showToday(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (!enabled(c) || !nm.areNotificationsEnabled()) return;
+        if (!enabled(c) || !nm.areNotificationsEnabled()) { nm.cancel(NOTICE); return; }
         NotificationChannel channel = new NotificationChannel(CHANNEL, "今日待办", NotificationManager.IMPORTANCE_LOW);
         channel.setSound(null, null);
         channel.enableVibration(false);
@@ -158,9 +172,10 @@ public final class TodaySurfaces {
                 .setCustomBigContentView(expanded(c, rows))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open(c))
                 .setShowWhen(false).setOnlyAlertOnce(true).setOngoing(true);
-        b.addAction(0, "＋待办", TodayWidget.entry(c, "add"));
-        // Same dialog as the widget's 今日专注: starts a focus, or says one is already running.
-        b.addAction(0, "开始专注", TodayWidget.entry(c, "focus"));
+        if (!TodayData.signedOut(c)) {
+            b.addAction(0, "＋待办", TodayWidget.entry(c, "add"));
+            b.addAction(0, "开始专注", TodayWidget.entry(c, "focus"));
+        }
         nm.notify(NOTICE, b.build());
     }
 }

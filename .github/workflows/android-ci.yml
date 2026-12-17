@@ -118,7 +118,7 @@ jobs:
           for icon in masked layers-safe-zone monochrome; do test -s "validation/launcher/ic_launcher-$icon.png"; done
           test -s validation/native-ai-daily-renders/ai-daily-reminders-360.png
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event.repository.private
         with:
           name: android-visual-after
           path: |
@@ -210,7 +210,12 @@ jobs:
         if: always()
         with:
           name: pwa-apk-parity
-          path: validation/pwa-parity/
+          path: |
+            validation/pwa-parity/
+            !validation/pwa-parity/**/*.png
+            !validation/pwa-parity/**/*.jpg
+            !validation/pwa-parity/**/*.webp
+            !validation/pwa-parity/**/*.mp4
           if-no-files-found: error
   icon-shots:
     # 换图标时才跑：模拟器里拍应用列表和桌面图标、长按快捷菜单、启动画面、快捷设置磁贴。全程断网，不连网站。
@@ -258,7 +263,12 @@ jobs:
         if: always() && steps.icons.outputs.changed == 'true'
         with:
           name: android-icon-shots
-          path: validation/icon-shots/
+          path: |
+            validation/icon-shots/
+            !validation/icon-shots/**/*.png
+            !validation/icon-shots/**/*.jpg
+            !validation/icon-shots/**/*.webp
+            !validation/icon-shots/**/*.mp4
           if-no-files-found: error
   voice-walkthrough:
     needs: preview
@@ -271,7 +281,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
-      WEB_VOICE_COMMIT: 94a0c0e68838df427ddbdce6ffe977817ff85d6e
+      WEB_VOICE_COMMIT: 3a976d381eefef87483a650698d31a821513dc9b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -341,7 +351,12 @@ jobs:
         if: always()
         with:
           name: voice-walkthrough
-          path: validation/voice-walkthrough/
+          path: |
+            validation/voice-walkthrough/
+            !validation/voice-walkthrough/**/*.png
+            !validation/voice-walkthrough/**/*.jpg
+            !validation/voice-walkthrough/**/*.webp
+            !validation/voice-walkthrough/**/*.mp4
           if-no-files-found: error
   widget-device:
     needs: preview
@@ -351,7 +366,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: a4670c28fbce2f7dd51004cd595d69b7bb66d942
+      WEB_COMMIT: 3a976d381eefef87483a650698d31a821513dc9b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -379,6 +394,8 @@ jobs:
           if [ -L node_modules ]; then unlink node_modules; fi
           npm ci --no-audit --no-fund
           node scripts/build.mjs
+          node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs
+          export WIDGET_LOGIN_TEST=1
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &
@@ -411,7 +428,12 @@ jobs:
         if: always()
         with:
           name: live-widget
-          path: validation/live-widget/
+          path: |
+            validation/live-widget/
+            !validation/live-widget/**/*.png
+            !validation/live-widget/**/*.jpg
+            !validation/live-widget/**/*.webp
+            !validation/live-widget/**/*.mp4
           if-no-files-found: error
   cold-start:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
@@ -497,27 +519,19 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head ${PUBLISHED_COMMIT:-$HEAD_SHA}" > validation/cold-start/builds.txt
-      - name: Build the installed upgrade baseline
+      - name: Verify the actual 5.3.1 release as the installed upgrade baseline
         env:
-          # PR checks cover 5.2.2. For the published asset, upgrade the final 5.2.3 preview.
-          INSTALLED_SHA: ${{ github.event_name == 'workflow_dispatch' && '1c23b19382efd75adba717cfeb87a5f95f490b7a' || 'b1d54c6' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git worktree add "$RUNNER_TEMP/installed" "$INSTALLED_SHA"
-          git -C "$RUNNER_TEMP/installed" rev-parse HEAD > validation/cold-start/upgrade-base-source.txt
-          cd "$RUNNER_TEMP/installed/native-app/android"
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleCloudPreview
-      - name: Sign the installed upgrade baseline
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          cd "$RUNNER_TEMP/installed"
-          bash .github/scripts/sign_cloud_preview.sh
-          cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/upgrade-base.apk" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-badging.txt
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download v5.3.1 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.1.apk
+          echo "12c06fe6b0301ddd5cc4982d61b7c51054dbb7a15f4e44ed536976df9200099e  haoduoyu-android-5.3.1.apk" | sha256sum -c -
+          mv haoduoyu-android-5.3.1.apk upgrade-base.apk
+          out="$GITHUB_WORKSPACE/validation/cold-start"
+          echo "v5.3.1/haoduoyu-android-5.3.1.apk" > "$out/upgrade-base-source.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging upgrade-base.apk > "$out/upgrade-base-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50301' versionName='5.3.1'" "$out/upgrade-base-badging.txt"
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"
@@ -563,7 +577,12 @@ jobs:
         if: always()
         with:
           name: android-cold-start
-          path: validation/cold-start/
+          path: |
+            validation/cold-start/
+            !validation/cold-start/**/*.png
+            !validation/cold-start/**/*.jpg
+            !validation/cold-start/**/*.webp
+            !validation/cold-start/**/*.mp4
           if-no-files-found: error
   baseline:
     if: github.event_name == 'pull_request'

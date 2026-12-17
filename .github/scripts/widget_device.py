@@ -197,6 +197,34 @@ def main(apk, debug_apk, tests):
     phone.wait_value(lambda: sum(c["path"] == "/api/v1/focus/records" and c["status"] == 200
                                  for c in phone.fixture_calls()) == 2, True, "offline focus submitted")
 
+    # Switch this same isolated Worker to #422 login. Its server-side fixture supplies
+    # the synthetic session. The actual WebView fetch bridge must lock the launcher.
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily before logout")
+    def login():
+        with urlopen(Request(phone.HOST + "/__widget_login", method="POST")) as response:
+            assert response.status == 204
+    login()
+    assert phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.login && x.data.recordingScope.length===64)")
+    phone.sh("input keyevent KEYCODE_HOME")
+    wait_node(lambda n: n.get("text") == "今日待办 · 4")
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 4"))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "signed in before logout")
+    assert phone.dom("fetch('/api/v1/auth/sign-out',{method:'POST',headers:{'X-Public-Business':'1'}}).then(r=>r.status)") == 200
+    phone.sh("input keyevent KEYCODE_HOME")
+    locked = wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", first) for n in phone.ui_nodes())
+    snap("desktop-locked")
+    login()
+    click(locked)
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "same owner")
+    phone.sh("input keyevent KEYCODE_HOME")
+    wait_node(lambda n: n.get("text") == "今日待办 · 4")
+    snap("desktop-restored")
+    phone.report["widget_login"] = {"web_commit": "3a976d38", "synthetic_session": "loopback",
+                                    "logout_hidden": True, "same_owner_restored": True}
+    phone.save_report()
+
 
 if __name__ == "__main__":
     try:

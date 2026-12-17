@@ -76,7 +76,19 @@ public class TodayWidget extends AppWidgetProvider {
         }
         return widget;
     }
+    public static void cancelOldEntries(Context c) {
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE;
+        PendingIntent note = PendingIntent.getActivity(c,1,capture(c,QUICK_NOTE),flags);
+        PendingIntent title = PendingIntent.getActivity(c,2,new Intent(c,NativeWorkbenchActivity.class),flags);
+        if (note != null) note.cancel();
+        if (title != null) title.cancel();
+    }
+
     public static void refresh(Context c) {
+        if (xyz.haoduoyu.personal.live.TodayWidget.requiresLogin(c)) {
+            xyz.haoduoyu.personal.live.TodayWidget.drawLegacy(c, () -> {});
+            return;
+        }
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
         if(manager==null)return;
         int[] compact = manager.getAppWidgetIds(new ComponentName(c, TodayWidget.class));
@@ -85,8 +97,10 @@ public class TodayWidget extends AppWidgetProvider {
         try {
             JSONObject state = OfflineRuntime.get(c).repository.snapshot();
             String day = RemindersReader.today(System.currentTimeMillis());
-            updateHosts(c, manager, compact, state, day, false);
-            updateHosts(c, manager, wide, state, day, true);
+            xyz.haoduoyu.personal.live.TodayWidget.drawLegacy(c, () -> {
+                updateHosts(c, manager, compact, state, day, false);
+                updateHosts(c, manager, wide, state, day, true);
+            });
         } catch (Exception unavailable) { /* Next host update can retry. */ }
     }
     private static void updateHosts(Context c, AppWidgetManager manager, int[] ids, JSONObject state, String day, boolean wide) {
@@ -123,10 +137,15 @@ public class TodayWidget extends AppWidgetProvider {
                 && !Intent.ACTION_DATE_CHANGED.equals(intent.getAction()) && !Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction())){
             super.onReceive(c,intent);return;
         }
+        if (xyz.haoduoyu.personal.live.TodayWidget.requiresLogin(c)) {
+            refresh(c);
+            if (!COMPLETE.equals(intent.getAction())) xyz.haoduoyu.personal.live.TodayWorker.schedule(c);
+            return;
+        }
         PendingResult pending=goAsync();
         tasks.execute(()->{
             try{
-                if(COMPLETE.equals(intent.getAction()) && intent.getData()!=null){
+                if(COMPLETE.equals(intent.getAction()) && intent.getData()!=null && !xyz.haoduoyu.personal.live.TodayWidget.requiresLogin(c)){
                     List<String> parts=intent.getData().getPathSegments();
                     KeyguardManager lock=c.getSystemService(KeyguardManager.class);
                     OfflineRuntime runtime=OfflineRuntime.get(c);

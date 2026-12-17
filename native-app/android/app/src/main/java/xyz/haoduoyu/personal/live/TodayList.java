@@ -10,21 +10,23 @@ public final class TodayList extends RemoteViewsService {
         return new RemoteViewsFactory() {
             private JSONArray rows = new JSONArray();
             private String date;
+            private long epoch;
             @Override public void onCreate() { onDataSetChanged(); }
             @Override public void onDataSetChanged() {
-                synchronized (TodayWorker.class) {
+                synchronized (Focus.class) {
+                    epoch = TodayData.epoch(TodayList.this);
                     rows = WidgetTags.filtered(TodayList.this);
                     date = TodayData.prefs(TodayList.this).getString("date", "");
                 }
             }
             @Override public void onDestroy() { rows = new JSONArray(); }
-            @Override public int getCount() { return rows.length(); }
+            @Override public int getCount() { return TodayData.allowed(TodayList.this,epoch) ? rows.length() : 0; }
             @Override public RemoteViews getViewAt(int position) {
                 JSONObject row = rows.optJSONObject(position);
-                if (row == null) return null;
+                if (!TodayData.allowed(TodayList.this,epoch) || row == null) return null;
                 RemoteViews view = new RemoteViews(getPackageName(), R.layout.live_today_row);
                 view.setTextViewText(R.id.live_text, row.optString("text"));
-                view.setOnClickFillInIntent(R.id.live_row, new Intent().putExtra("date", date)
+                view.setOnClickFillInIntent(R.id.live_row, new Intent().putExtra(TodayData.EPOCH,epoch).putExtra("date", date)
                         .putExtra("id", row.optString("id")).putExtra("version", row.optLong("version")));
                 return view;
             }

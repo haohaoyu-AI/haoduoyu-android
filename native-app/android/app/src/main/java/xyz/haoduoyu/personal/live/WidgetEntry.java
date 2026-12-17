@@ -1,6 +1,7 @@
 package xyz.haoduoyu.personal.live;
 
 import android.app.*;
+import android.content.*;
 import android.os.Bundle;
 import android.widget.*;
 import java.util.*;
@@ -8,20 +9,56 @@ import org.json.JSONObject;
 
 /** Short launcher dialogs for actions that need a keyboard or a larger list. */
 public final class WidgetEntry extends Activity {
+    private long epoch;
+    private AlertDialog shown;
+    private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs,key) -> {
+        if (!valid()) closeEntry();
+    };
+
+    static Intent intent(Context c, String action) {
+        long epoch = TodayData.epoch(c);
+        return new Intent(c,WidgetEntry.class).setAction(action).putExtra(TodayData.EPOCH,epoch)
+                .setData(android.net.Uri.parse("today://entry/"+epoch));
+    }
+
+    private boolean valid() { return TodayData.allowed(this,epoch); }
+    private void closeEntry() {
+        if (shown != null) shown.dismiss();
+        finish();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!valid()) closeEntry();
+    }
+
+    @Override protected void onDestroy() {
+        TodayData.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);
+        if (shown != null) shown.dismiss();
+        super.onDestroy();
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        epoch = getIntent().getLongExtra(TodayData.EPOCH,-1);
+        TodayData.prefs(this).registerOnSharedPreferenceChangeListener(listener);
+        if (!valid()) { finish(); return; }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this);
         if ("more".equals(getIntent().getAction())) {
             String[] tags = WidgetTags.names(this).toArray(new String[0]);
             dialog.setTitle("选择标签").setSingleChoiceItems(tags,Arrays.asList(tags).indexOf(WidgetTags.selected(this)),(d,i) -> {
+                if (!valid()) return;
                 WidgetTags.select(this,tags[i]);
                 d.dismiss();
             });
         } else if ("failures".equals(getIntent().getAction())) {
-            String[] keys = getIntent().getStringArrayExtra("keys");
-            dialog.setTitle("选择失败记录").setItems(getIntent().getStringArrayExtra("labels"),(d,i) ->
-                    startActivity(new android.content.Intent(this,WidgetEntry.class).setAction("retry")
-                            .putExtra("failed",keys[i])));
+            List<String> keys = failures();
+            String[] labels = new String[keys.size()];
+            for (int i=0; i<labels.length; i++) labels[i] = Focus.read(this,keys.get(i)).optString("text");
+            dialog.setTitle("选择失败记录").setItems(labels,(d,i) -> {
+                if (valid()) startActivity(intent(this,"retry").putExtra("failed",keys.get(i)));
+            });
         } else if ("focus".equals(getIntent().getAction())) {
             dialog.setTitle("今日专注 " + Focus.today(this));
             JSONObject local = Focus.read(this,"local-focus");
@@ -44,13 +81,13 @@ public final class WidgetEntry extends Activity {
                 String feedback = Focus.takeFeedback(this);
                 if (!feedback.isEmpty()) focusDialog.setMessage(message + "\n" + feedback);
             });
-            focusDialog.show();
+            shown = focusDialog;
+            if (valid()) shown.show(); else finish();
             return;
         } else {
-            List<String> failures = new ArrayList<>();
-            for (String key : TodayData.prefs(this).getAll().keySet())
-                if (key.startsWith(WidgetTodoWorker.FAILED)) failures.add(key);
+            List<String> failures = failures();
             String key = getIntent().getStringExtra("failed");
+            if (key != null && !failures.contains(key)) { finish(); return; }
             JSONObject draft = key == null ? new JSONObject() : Focus.read(this,key);
             String tag = WidgetTags.selected(this);
             EditText input = new EditText(this);
@@ -64,28 +101,33 @@ public final class WidgetEntry extends Activity {
             dialog.setTitle((created ? "补存标签 · " : "添加待办 · ")+tag).setView(input)
                     .setPositiveButton(created ? "确认" : "添加",(d,b) -> {
                 String text = input.getText().toString().trim();
-                if (text.isEmpty()) return;
+                if (text.isEmpty() || !valid()) return;
                 String id = draft.optString("create",UUID.randomUUID().toString());
                 String date = draft.optString("date",TodayData.day(java.time.Instant.now()));
                 WidgetTodoWorker.enqueue(this,id,date,text,tag);
             });
             if (draft.has("create")) {
-                dialog.setNeutralButton("放弃此条",(d,b) -> WidgetTodoWorker.clearDraft(this,draft.optString("create")));
+                dialog.setNeutralButton("放弃此条",(d,b) -> { if (valid()) WidgetTodoWorker.clearDraft(this,draft.optString("create")); });
             } else if (key == null && !failures.isEmpty()) {
                 dialog.setNeutralButton("处理失败记录 (" + failures.size() + ")",(d,b) -> {
-                    String[] labels = new String[failures.size()];
-                    for (int i=0; i<labels.length; i++) labels[i] = Focus.read(this,failures.get(i)).optString("text");
-                    android.content.Intent list = new android.content.Intent(this,WidgetEntry.class).setAction("failures")
-                            .putExtra("keys",failures.toArray(new String[0])).putExtra("labels",labels);
-                    startActivity(list);
+                    if (valid()) startActivity(intent(this,"failures"));
                 });
             }
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
         }
-        dialog.setNegativeButton("取消",null).setOnDismissListener(d -> finish()).show();
+        shown = dialog.setNegativeButton("取消",null).setOnDismissListener(d -> finish()).create();
+        if (valid()) shown.show(); else finish();
+    }
+
+    private List<String> failures() {
+        List<String> keys = new ArrayList<>();
+        for (String key : TodayData.prefs(this).getAll().keySet())
+            if (key.startsWith(WidgetTodoWorker.FAILED)) keys.add(key);
+        return keys;
     }
 
     private void localAction(JSONObject session,String op) {
+        if (!valid()) return;
         try {
             Focus.command(this,new android.content.Intent().putExtra("operation",op).putExtra("id",session.getString("id"))
                     .putExtra("version",session.getLong("version")));

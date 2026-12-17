@@ -8,6 +8,7 @@ import java.util.*;
 
 final class WidgetTags {
     static List<String> names(Context c) {
+        if (TodayData.signedOut(c)) return Collections.emptyList();
         List<String> result = new ArrayList<>();
         try {
             JSONArray tags = new JSONArray(TodayData.prefs(c).getString("tags", "[]"));
@@ -19,6 +20,7 @@ final class WidgetTags {
     static String selected(Context c) {
         List<String> names = names(c);
         String tag = TodayData.prefs(c).getString("selected", "全部");
+        if (names.isEmpty()) return "全部";
         return names.contains(tag) ? tag : names.get(0);
     }
 
@@ -38,16 +40,16 @@ final class WidgetTags {
         return result;
     }
 
-    static void refresh(Context c, JSONArray rows) throws JSONException, IOException {
-        JSONArray tags = TodayData.api(c,"/widget-settings","GET",null).getJSONArray("tags");
-        TodayData.prefs(c).edit().putString("tags",tags.toString()).apply();
+    static JSONArray refresh(TodayData.Session session, JSONArray rows) throws JSONException, IOException {
+        JSONArray tags = session.send("/widget-settings","GET",null).getJSONArray("tags");
         for (int start=0; start<rows.length(); start+=200) {
             int end = Math.min(start+200,rows.length());
             List<String> ids = new ArrayList<>();
             for (int i=start; i<end; i++) ids.add(rows.getJSONObject(i).getString("id"));
-            JSONObject labels = TodayData.api(c,"/todo-tags?ids="+Uri.encode(android.text.TextUtils.join(",",ids)),
+            JSONObject labels = session.send("/todo-tags?ids="+Uri.encode(android.text.TextUtils.join(",",ids)),
                     "GET",null).getJSONObject("tags");
             for (int i=start; i<end; i++) rows.getJSONObject(i).put("tag",labels.optString(ids.get(i-start),""));
         }
+        return tags;
     }
 }

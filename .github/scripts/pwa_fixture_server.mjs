@@ -9,7 +9,7 @@
 // Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <web public dir> <dataset.json> [port]
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -150,9 +150,24 @@ async function periodFault(method, path, payload) {
   if (title === '还图书') await new Promise(resolve => { release = resolve; });
   return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
 }
+// The voice and widget jobs inject synthetic sessions only at loopback.
+// No test credential is sent to the device or its logs.
+let syntheticSession;
+const recordingScope = createHash('sha256').update('recording-owner:' + owner).digest('hex');
+if (walkthrough) {
+  syntheticSession = session;
+  environment.LOGIN_REQUIRED = '1';
+}
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (process.env.WIDGET_LOGIN_TEST === '1' && incoming.method === 'POST' && url.pathname === '/__widget_login') {
+      syntheticSession = await app.login();
+      environment.LOGIN_REQUIRED = '1';
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (url.pathname === '/__app_info') {
       // Earliest page script, on a dedicated probe so production assets remain byte-identical.
       outgoing.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});
@@ -202,10 +217,14 @@ const server = createServer(async (incoming, outgoing) => {
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
+      if (syntheticSession) headers.set('Cookie',syntheticSession.cookie);
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
-      const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
+      const sameOwner = headers.get('X-Recording-Owner') === recordingScope;
+      const speechReply = speech && walkthrough && !sameOwner
+        ? Response.json({error:{code:'RECORDING_OWNER_CHANGED'}}, {status:403})
+        : speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
         ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
       const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
@@ -215,7 +234,7 @@ const server = createServer(async (incoming, outgoing) => {
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
-        ...(speech ? {audioBytes:body.length, mime:headers.get('content-type')} : {}),
+        ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
       if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {

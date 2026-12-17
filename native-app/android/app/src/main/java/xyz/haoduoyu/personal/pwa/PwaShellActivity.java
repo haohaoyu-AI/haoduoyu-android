@@ -357,9 +357,10 @@ public final class PwaShellActivity extends Activity {
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
                     if (data.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(PwaShellActivity.this);
+                    if (data.optBoolean("siteLoginCheck")) TodaySurfaces.recheck(PwaShellActivity.this);
+                    if (data.optBoolean("siteLoginSeen")) TodaySurfaces.loginSeen(PwaShellActivity.this);
                     if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
-                    if (data.optBoolean("offlineFocus")) startActivity(new Intent(PwaShellActivity.this,
-                            xyz.haoduoyu.personal.live.WidgetEntry.class).setAction("focus"));
+                    if (data.optBoolean("offlineFocus")) TodaySurfaces.openFocus(PwaShellActivity.this);
                     if (data.optBoolean("todayPin")) TodaySurfaces.pin(PwaShellActivity.this);
                     if (data.optBoolean("checkUpdate")) AppUpdate.checkNow(PwaShellActivity.this);
                     if (data.has("draft") && !drafts.text().isEmpty() && drafts.id().equals(data.optString("draftId"))) {

@@ -15,6 +15,10 @@
         // 2026-12-17 网站要登录：退出、退出所有设备成功，或者网站答「请先登录」，挂件和通知栏马上遮住正文。
         if (url.origin === location.origin && url.pathname.startsWith("/api/v1/")) {
             if (response.ok && method === "POST" && /^\/api\/v1\/auth\/sign-out(-everywhere)?$/.test(url.pathname)) send({siteLoginLost: true});
+            else if (response.ok && method === "POST" && /^\/api\/v1\/auth\/(login|setup)$/.test(url.pathname)) send({siteLoginCheck: true});
+            else if (response.ok && method === "GET" && url.pathname === "/api/v1/auth/me") response.clone().json().then(body => {
+                if (body?.data?.login === true) send({siteLoginSeen: true});
+            }, () => {});
             else if (response.status === 401) response.clone().json().then(body => {
                 if (body?.error?.code === "LOGIN_REQUIRED") send({siteLoginLost: true});
             }, () => {});

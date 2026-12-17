@@ -54,7 +54,8 @@ public class TodaySignedOutTest {
         today = TodayData.day(Instant.now());
         JSONObject session = new JSONObject().put("id", "f1").put("version", 3).put("status", "paused")
                 .put("todo_text", "合成专注待办").put("planned_seconds", JSONObject.NULL).put("focused_seconds", 60);
-        TodayData.prefs(c).edit()
+        TodayData.prefs(c).edit().putString(TodayData.OWNER,OWNER)
+                .putString("tags",new JSONArray().put("合成标签").toString()).putString("selected","合成标签")
                 .putString("rows", new JSONArray().put(new JSONObject().put("id", "t1").put("version", 2).put("text", "合成待办甲")).toString())
                 .putString("date", today).putLong("updated", System.currentTimeMillis())
                 .putString("cached-labels", new JSONObject().put("t1", "合成标签").toString())
@@ -65,7 +66,7 @@ public class TodaySignedOutTest {
                 .putString("record-r1", new JSONObject().put("id", "r1").put("focused_seconds", 30).toString())
                 .putString(WidgetTodoWorker.FAILED + "d1", new JSONObject().put("create", "d1").put("text", "合成草稿").toString())
                 .commit();
-        TodayData.cookies = origin -> null;
+        TodayData.cookies = origin -> "matrix_session=synthetic";
     }
 
     @After public void restore() {
@@ -124,9 +125,15 @@ public class TodaySignedOutTest {
     }
 
     @Test public void aFinal401HidesContentKeepsDraftsAndFocusWorkAndLoggingBackInRestoresEverything() throws Exception {
-        TodayData.wire = (base, path, method, change, cookie) -> { throw new TodayData.ApiError(401, "LOGIN_REQUIRED"); };
+        Focus.notify(c);
+        assertNotNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        TodayData.wire = (base, path, method, change, cookie) -> {
+            if (path.equals("/auth/me")) return identity(OWNER);
+            throw new TodayData.ApiError(401, "LOGIN_REQUIRED");
+        };
         TodayWorker.refreshRows(c);
         assertTrue(TodayData.signedOut(c));
+        assertNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
         assertFalse(todayNotice().contains("合成待办甲"));
         assertTrue(todayNotice().contains("请回 App 登录后查看"));
 
@@ -135,7 +142,7 @@ public class TodaySignedOutTest {
         assertUnsentKept();
 
         // 挂件新加的一条：原文留着，写明是没登录。
-        Data data = new Data.Builder().putString("create", "d2").putString("text", "合成新草稿")
+        Data data = new Data.Builder().putString(TodayData.OWNER,OWNER).putString("create", "d2").putString("text", "合成新草稿")
                 .putString("date", today).putString("tag", "全部").build();
         assertEquals(ListenableWorker.Result.failure(), WidgetTodoWorker.submit(c, data));
         JSONObject draft = Focus.read(c, WidgetTodoWorker.FAILED + "d2");
@@ -145,7 +152,7 @@ public class TodaySignedOutTest {
 
         // 回 App 登录了：第一次读到待办就恢复，留着的专注操作马上补交。
         JSONObject item = new JSONObject().put("id", "t2").put("text", "合成待办乙").put("version", 1).put("completed", false);
-        TodayData.wire = (base, path, method, change, cookie) -> path.startsWith("/todos?date=")
+        TodayData.wire = (base, path, method, change, cookie) -> path.equals("/auth/me") ? identity(OWNER) : path.startsWith("/todos?date=")
                 ? new JSONObject().put("date", today).put("items", new JSONArray().put(item)) : new JSONObject();
         TodayWorker.refreshRows(c);
         assertFalse(TodayData.signedOut(c));
@@ -160,10 +167,122 @@ public class TodaySignedOutTest {
 
     @Test public void otherRefusalsStillBehaveAsBefore() throws Exception {
         // 不是登录的问题（比如版本冲突 409）：照旧，命令按网站的结果收掉，不会被当成没登录。
-        TodayData.wire = (base, path, method, change, cookie) -> { throw new TodayData.ApiError(409, "VERSION_CONFLICT"); };
+        TodayData.wire = (base, path, method, change, cookie) -> { if (path.equals("/auth/me")) return identity(OWNER); throw new TodayData.ApiError(409, "VERSION_CONFLICT"); };
         Focus.sync(c);
         assertFalse(TodayData.signedOut(c));
         assertFalse(TodayData.prefs(c).contains("focus-command"));
         assertTrue(TodayData.prefs(c).contains("rejected-record-r1"));
+    }
+
+    private static final String OWNER = "a".repeat(64);
+    private static JSONObject identity(String scope) throws JSONException {
+        return new JSONObject().put("id","public-business").put("publicBusiness",true)
+                .put("login",true).put("recordingScope",scope);
+    }
+
+    private JSONObject todos() throws JSONException {
+        return new JSONObject().put("date",today).put("items",new JSONArray()
+                .put(new JSONObject().put("id","t1").put("text","合成新待办").put("version",1).put("completed",false)));
+    }
+
+    @Test public void focusFirst401InvalidatesBothNoticesAndEveryOldEntry() throws Exception {
+        TodaySurfaces.notifyToday(c);
+        Focus.notify(c);
+        assertTrue(todayNotice().contains("合成待办甲"));
+        assertNotNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        long before = TodayData.epoch(c);
+        TodayData.wire = (base,path,method,change,cookie) -> {
+            if ("/auth/me".equals(path)) return identity(OWNER);
+            assertEquals("/focus/current",path);
+            throw new TodayData.ApiError(401,"LOGIN_REQUIRED");
+        };
+        try { Focus.refresh(c); fail(); } catch (TodayData.ApiError e) { assertEquals(401,e.status); }
+        assertTrue(todayNotice().contains("请回 App 登录后查看"));
+        assertNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        Notification todo = Shadows.shadowOf(nm).getNotification(TodaySurfaces.NOTICE);
+        assertTrue(todo.actions == null || todo.actions.length == 0);
+        assertTrue(WidgetTags.names(c).isEmpty());
+        assertFalse(TodayData.prefs(c).contains("selected"));
+        assertFalse(TodayData.prefs(c).contains("tags"));
+        for (String action : new String[]{"add","retry","more","failures","focus"}) {
+            android.content.Intent intent = WidgetEntry.intent(c,action).putExtra(TodayData.EPOCH,before)
+                    .putExtra("failed",WidgetTodoWorker.FAILED+"d1");
+            WidgetEntry entry = org.robolectric.Robolectric.buildActivity(WidgetEntry.class,intent).create().get();
+            assertTrue(entry.isFinishing());
+        }
+        assertUnsentKept();
+    }
+
+    @Test public void differentOwnerOrPublicAliasCannotReadOrUploadThePreviousWork() throws Exception {
+        android.content.Intent old = WidgetEntry.intent(c,"retry").putExtra("failed",WidgetTodoWorker.FAILED+"d1");
+        TodaySurfaces.signedOut(c);
+        for (String scope : new String[]{"b".repeat(64), "", "not-a-scope"}) {
+            TodayData.wire = (base,path,method,change,cookie) -> {
+                assertEquals("/auth/me",path);
+                return scope.isEmpty() ? new JSONObject().put("publicBusiness",true) : identity(scope);
+            };
+            TodayWorker.refreshRows(c);
+            assertTrue(TodayData.signedOut(c));
+            assertFalse(Focus.sync(c));
+            assertUnsentKept();
+        }
+        TodayData.wire = (base,path,method,change,cookie) -> {
+            assertEquals("matrix_session=synthetic",cookie);
+            if (path.equals("/auth/me")) {
+                TodayData.cookies = origin -> "matrix_session=different";
+                return identity(OWNER);
+            }
+            return todos();
+        };
+        TodayWorker.refreshRows(c);
+        assertFalse(TodayData.signedOut(c));
+        assertTrue(todayNotice().contains("合成新待办"));
+        assertTrue(org.robolectric.Robolectric.buildActivity(WidgetEntry.class,old).create().get().isFinishing());
+        assertUnsentKept();
+    }
+
+    @Test public void lateResponseCannotReopenAfterSignOut() throws Exception {
+        TodayData.wire = (base,path,method,change,cookie) -> {
+            if (path.equals("/auth/me")) return identity(OWNER);
+            TodaySurfaces.hide(c);
+            return path.startsWith("/todos") ? todos() : new JSONObject().put("session",new JSONObject().put("todo_text","迟到"));
+        };
+        TodayWorker.refreshRows(c);
+        assertTrue(TodayData.signedOut(c));
+        assertFalse(TodayData.prefs(c).contains("rows"));
+        TodayData.prefs(c).edit().putBoolean(TodayData.SIGNED_OUT,false).remove("focus-command").commit();
+        try { Focus.refresh(c); fail(); } catch (TodayData.ApiError e) { assertEquals(401,e.status); }
+        assertFalse(TodayData.prefs(c).contains("focus"));
+        assertTrue(TodayData.signedOut(c));
+    }
+
+    @Test public void firstLoginDoesNotAdoptUnattributedWorkOrReplayPublicWrites() throws Exception {
+        TodayData.prefs(c).edit().remove(TodayData.OWNER).remove(TodayData.LOGIN_FLAG).commit();
+        java.util.List<String> sent = new java.util.ArrayList<>();
+        TodayData.wire = (base,path,method,change,cookie) -> {
+            sent.add(path);
+            if (cookie == null) throw new TodayData.ApiError(401,"LOGIN_REQUIRED");
+            if (path.equals("/auth/me")) return identity(OWNER);
+            return todos();
+        };
+        TodayWorker.refreshRows(c);
+        assertEquals(java.util.Arrays.asList("/todos?date="+today,"/auth/me","/todos?date="+today),sent);
+        assertEquals(OWNER,TodayData.owner(c));
+        for (String key : new String[]{"record-r1","focus-command",WidgetTodoWorker.FAILED+"d1"}) {
+            assertFalse(TodayData.prefs(c).contains(key));
+            assertTrue(TodayData.prefs(c).contains("unverified-"+key));
+        }
+        assertFalse(Focus.sync(c));
+        assertEquals(3,sent.size());
+    }
+
+    @Test public void focusWriteChecksOwnerEvenWithoutLogoutSignal() throws Exception {
+        TodayData.wire = (base,path,method,change,cookie) -> {
+            assertEquals("/auth/me",path);
+            return identity("b".repeat(64));
+        };
+        assertFalse(Focus.sync(c));
+        assertTrue(TodayData.signedOut(c));
+        assertUnsentKept();
     }
 }

@@ -328,12 +328,12 @@ def tap_with_refused_captions():
     assert diagnostics["detail"]["stage"] == "secret" and diagnostics["detail"]["upstream"]["code"] == "synthetic_refusal", diagnostics
     assert any(e.get("sent") == "stream-off" for e in events), events
     assert finished["mime"] == "audio/mp4" and finished["durationMs"] > 2500 and finished["bytes"] > 128, finished
-    assert len(transcribed) == 1 and transcribed[0]["mime"] == "audio/mp4" and transcribed[0]["status"] == 200, transcribed
+    assert len(transcribed) == 1 and transcribed[0]["sameOwner"] and transcribed[0]["mime"] == "audio/mp4" and transcribed[0]["status"] == 200, transcribed
     assert not toast_shown("没有听清")
 
 
 def summary():
-    lines = ["# App 录音按钮走查（5.2.7，CI 模拟器）", "",
+    lines = ["# App 录音按钮走查（5.3.2，CI 模拟器）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`",
              f"- 屏幕：{report.get('display')}", ""]
