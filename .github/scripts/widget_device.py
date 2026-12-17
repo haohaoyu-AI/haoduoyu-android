@@ -1,5 +1,6 @@
 """Tap the actual launcher RemoteViews and check the fixture and notification shade."""
 import base64
+import hashlib
 import json
 import xml.etree.ElementTree as ET
 import re
@@ -54,7 +55,7 @@ def shade_nodes(runner):
     return list(node(json.loads(base64.b64decode(match[1]))).iter("node"))
 
 
-def notification_action(runner, title_prefix, action, screenshot=None):
+def notification_action(runner, title_prefix, action, screenshot=None, before_click=None):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         nodes = shade_nodes(runner)
@@ -71,6 +72,8 @@ def notification_action(runner, title_prefix, action, screenshot=None):
                 if screenshot:
                     (OUT / (screenshot + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
                     ET.ElementTree(nodes[0]).write(OUT / (screenshot + ".xml"), encoding="utf-8")
+                if before_click:
+                    before_click()
                 click(control)
                 return
             expand = next((n for n in children if n.get("resource-id") == "android:id/expand_button"
@@ -143,6 +146,9 @@ def candidate_recording(login):
     phone.report["candidate_recording"] = {"saved_on_logout":clip}
     phone.save_report()
     reopen()
+    phone.wait_value(lambda: bool(phone.visible_box('[data-rl-action="kind"][data-mode="long"]')),
+                     True, "same owner recovered the choice of recording type")
+    (OUT / "candidate-recording-restored.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
     assert phone.tap_web('[data-rl-action="kind"][data-mode="long"]')
     assert phone.tap_web('button.btn.primary[data-rl-action="kind-done"]')
     path = "/api/v1/recordings/" + clip["id"]
@@ -156,7 +162,16 @@ def candidate_recording(login):
     assert [c["prefer"] for c in finished] == ["respond-async", "return=minimal"][:len(finished)]
     assert all(200 <= c["status"] < 300 and c["sameOwner"] for c in uploaded + finished), (uploaded, finished)
     assert uploaded[0]["sha256"] == clip["sha256"], uploaded
-    phone.report["candidate_recording"].update(segment=uploaded[0], finish=finished)
+    # Compare the stored segment with the pre-login blob. Keep only its digest.
+    headers = {"Origin":phone.HOST, "X-Public-Business":"1", "X-Recording-Owner":owner}
+    with urlopen(Request(phone.HOST + path, headers=headers)) as response:
+        stored = json.load(response)["data"]
+    assert stored["id"] == clip["id"] and [s["seq"] for s in stored["segments"]] == [1]
+    with urlopen(Request(phone.HOST + path + "/segments/1/audio", headers=headers)) as response:
+        digest = hashlib.sha256(response.read()).hexdigest()
+    assert digest == clip["sha256"]
+    phone.report["candidate_recording"].update(segment=uploaded[0], finish=finished,
+                                               server_sha256=digest, segment_count=len(stored["segments"]))
     phone.save_report()
 
 
@@ -319,10 +334,13 @@ def main(apk, debug_apk, tests):
     phone.sh("cmd statusbar expand-notifications")
     phone.wait_value(lambda: any("合成过期专注" in n.get("text","") for n in shade_nodes(runner)),
                      True, "protected focus shown")
-    with urlopen(Request(phone.HOST + "/__widget_expire", method="POST")) as response:
-        assert response.status == 204
+    # Wait until the action is expanded and its coordinates captured. Expiring
+    # before probing the shade lets a background refresh remove the button first.
+    def expire():
+        with urlopen(Request(phone.HOST + "/__widget_expire", method="POST")) as response:
+            assert response.status == 204
     since = len(phone.fixture_calls())
-    notification_action(runner, "合成过期专注 · 剩余时间", "暂停", "expiry-before")
+    notification_action(runner, "合成过期专注 · 剩余时间", "暂停", "expiry-before", before_click=expire)
     phone.wait_value(lambda: any(c["path"] == "/api/v1/auth/me" and c["status"] == 401
                                  for c in phone.fixture_calls()[since:]), True, "expired session rejected")
     assert_locked_shade("notification-expired")
