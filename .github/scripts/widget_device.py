@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import xml.etree.ElementTree as ET
 import re
 import subprocess
@@ -351,7 +352,7 @@ def main(apk, debug_apk, tests):
     assert_locked_shade("notification-expired")
     wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
     snap("desktop-expired")
-    phone.report["widget_login"] = {"web_commit": "3a976d38", "synthetic_session": "loopback",
+    phone.report["widget_login"] = {"web_commit": os.environ["WEB_COMMIT"], "synthetic_session": "loopback",
                                     "logout_hidden": True, "same_owner_restored": True, "expired_focus_hidden": True}
     phone.save_report()
     candidate_recording(login)

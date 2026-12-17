@@ -211,6 +211,36 @@ def draft_screen(name):
     (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
+def draft_snapshot(stage):
+    # The old archive groups by text. Check the underlying entry ID, page owners
+    # and the absence of a queued send instead of inferring uniqueness from the UI.
+    snapshot = phone.dom("""new Promise((resolve, reject) => {
+      const open = indexedDB.open('haoduoyu-offline');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = reject;
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction(['meta', 'outbox']);
+        const meta = tx.objectStore('meta').getAll(), queue = tx.objectStore('outbox').getAll();
+        tx.oncomplete = () => {
+          db.close();
+          const rows = meta.result.filter(r => r.draft_kind === 'note_entry');
+          resolve({copies:rows.length, ids:[...new Set(rows.map(r => r.data.id))],
+            pageCount:new Set(rows.map(r => r.draft_owner)).size,
+            unchanged:rows.every(r => r.data.draft === 'upgrade-unsent-note' && !r.data.pending),
+            queued:queue.result.filter(r => JSON.stringify(r).includes('upgrade-unsent-note')).length,
+            summary:document.querySelector('#notes-retained-archive summary')?.textContent});
+        };
+        tx.onabort = reject;
+      };
+    })""")
+    history = phone.report.setdefault("draft_reopens", [])
+    history.append({"stage":stage, **snapshot})
+    phone.save_report()
+    assert snapshot["unchanged"] and not snapshot["queued"], snapshot
+    assert snapshot["copies"] == snapshot["pageCount"] > 0, snapshot
+    assert len(snapshot["ids"]) == 1 and snapshot["ids"][0] and snapshot["ids"] == history[0]["ids"], snapshot
+
+
 def verify_signed_upgrade(earlier, candidate):
     # All three cold-start packages have already been measured on this disposable emulator.
     # Start this separate install sequence from the older signed preview2 artifact.
@@ -229,9 +259,11 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.tap_web("[data-notes-action=new]")
     assert phone.type_note(draft)
     phone.hide_keyboard()
+    draft_snapshot("new-531")
     capture("upgrade-before-cached-offline", False, expected=records)
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-531-draft")
+    draft_snapshot("reopen-531")
     original = pending_clip()
     assert recorded["bytes"] == original["bytes"] and recorded["durationMs"] == original["durationMs"]
     uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
@@ -241,6 +273,16 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-replaced-draft")
+    draft_snapshot("upgrade-532")
+    for attempt in (1, 2):
+        stage = f"reopen-532-{attempt}"
+        phone.sh(f"am force-stop {HEAD_PACKAGE}")
+        phone.launch(stage, extra=phone.HOST)
+        assert not phone.report["failures"], phone.report["failures"]
+        wait_for_records(records)
+        assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+        draft_screen(stage)
+        draft_snapshot(stage)
     assert pending_clip() == original
     release_time = os.environ.get("EXPECTED_RELEASE_TIME")
     if release_time:

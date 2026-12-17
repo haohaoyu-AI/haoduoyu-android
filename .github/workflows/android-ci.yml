@@ -373,7 +373,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: 3a976d381eefef87483a650698d31a821513dc9b
+      WEB_COMMIT: 7102639e61fe1f60d335e610ea3782b4ab4250ee
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -401,7 +401,9 @@ jobs:
           if [ -L node_modules ]; then unlink node_modules; fi
           npm ci --no-audit --no-fund
           node scripts/build.mjs
-          node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs
+          node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs \
+            tests/notes-draft-cleanup.test.mjs tests/retained-drafts.test.mjs
+          node --test --test-name-pattern='private snapshots check every source owner|service keys require the original site owner|an orphan bootstrap' tests/site-login.test.mjs
           export WIDGET_LOGIN_TEST=1
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
