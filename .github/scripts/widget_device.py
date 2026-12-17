@@ -129,7 +129,8 @@ def candidate_recording(login):
         read.onsuccess=async()=>{
           db.close();
           resolve(await Promise.all(read.result.map(async r=>({
-            id:r.recordingId, seq:r.seq, owner:r.owner, durationMs:r.durationMs, bytes:r.blob?.size,
+            id:r.recordingId, key:r.id, seq:r.seq, owner:r.owner, finish:r.finish===true,
+            pick:r.pick, durationMs:r.durationMs, bytes:r.blob?.size,
             sha256:r.blob && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await r.blob.arrayBuffer())),
                                         b=>b.toString(16).padStart(2,'0')).join('')
           }))));
@@ -138,12 +139,16 @@ def candidate_recording(login):
       };
       open.onerror=reject;
     })""")
-    assert len(rows) == 1, len(rows)
-    clip = rows[0]
-    assert json.loads(clip.pop("owner")) == ["login", owner]
+    # #422 keeps the audio and its pending finish in separate IndexedDB rows.
+    assert len(rows) == 2 and sum(row["finish"] for row in rows) == 1, len(rows)
+    clip, marker = sorted(rows, key=lambda row: row["finish"])
+    for row in (clip, marker):
+        assert json.loads(row.pop("owner")) == ["login", owner]
+    assert clip["pick"] == "rec" and clip["key"] == clip["id"] + ":1", clip
+    assert marker["id"] == clip["id"] and marker["key"] == clip["id"] + ":finish" and not marker.get("bytes")
     assert clip["bytes"] > 128 and clip["durationMs"] >= 3000 and clip["seq"] == 1, clip
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
-    phone.report["candidate_recording"] = {"saved_on_logout":clip}
+    phone.report["candidate_recording"] = {"saved_on_logout":clip, "pending_finish":marker}
     phone.save_report()
     reopen()
     phone.wait_value(lambda: bool(phone.visible_box('[data-rl-action="kind"][data-mode="long"]')),
