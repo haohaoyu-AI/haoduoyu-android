@@ -71,10 +71,7 @@ final class TodayData {
         catch (RuntimeException unavailable) { return null; }
     };
 
-    /**
-     * 网站要登录以后（2026-12-17）：挂件直接发给正式网站的请求也带上 App 里网页登录留下的 cookie，
-     * 和同步那条路（AndroidApiTransport）一样。合成测试网站不带。
-     */
+    /** 只给正式网站带 App 里网页登录留下的 cookie；合成测试网站、没登录、值不像样的都不带。 */
     static String loginCookie(String base, CookieSource source) {
         if (!LiveSite.ORIGIN.equals(base)) return null;
         String value = source.get(base);
@@ -82,16 +79,56 @@ final class TodayData {
         return value;
     }
 
+    /** 记着「网站要登录了」（存在本机，App 重开也记得）。 */
+    interface LoginFlag { boolean get(); void set(boolean on); }
+    /** 发一次请求，带不带登录 cookie 由调用方定（null 就不带）。 */
+    interface Sender { JSONObject send(String cookie) throws IOException, JSONException; }
+    static final String LOGIN_FLAG = "site-login-required";
+
+    /**
+     * 网站要登录以后（2026-12-17）挂件怎么带登录，和桌面端一样：
+     * 网站还公开时什么也不带，跟以前一模一样（App 里网页如果留着管理员登录，带上反而会被当成管理员、缺安全码被拒）；
+     * 收到 401 LOGIN_REQUIRED（网站那边什么也没做）就记下，带上 App 里网页的登录再发一次，之后一开始就带；
+     * 带着登录被 403 CSRF 拒（网站退回公开模式），就不再带，照以前那样再发一次。
+     */
+    static JSONObject withSiteLogin(String base, CookieSource source, LoginFlag flag, Sender sender) throws IOException, JSONException {
+        String cookie = flag.get() ? loginCookie(base, source) : null;
+        try {
+            return sender.send(cookie);
+        } catch (ApiError refused) {
+            if (cookie == null && refused.status == 401 && "LOGIN_REQUIRED".equals(refused.code)) {
+                flag.set(true);
+                String login = loginCookie(base, source);
+                if (login == null) throw refused;
+                return sender.send(login);
+            }
+            if (cookie != null && refused.status == 403 && "CSRF".equals(refused.code)) {
+                flag.set(false);
+                return sender.send(null);
+            }
+            throw refused;
+        }
+    }
+
     static JSONObject api(Context c, String path, String method, JSONObject change) throws IOException, JSONException {
         SyntheticBackend fixture = SyntheticBackend.from(c, null);
         String base = fixture == null ? LiveSite.ORIGIN : fixture.base();
+        SharedPreferences prefs = prefs(c);
+        LoginFlag flag = new LoginFlag() {
+            @Override public boolean get() { return prefs.getBoolean(LOGIN_FLAG, false); }
+            @Override public void set(boolean on) { prefs.edit().putBoolean(LOGIN_FLAG, on).apply(); }
+        };
+        return withSiteLogin(base, cookies, flag, cookie -> send(base, path, method, change, cookie));
+    }
+
+    private static JSONObject send(String base, String path, String method, JSONObject change, String cookie)
+            throws IOException, JSONException {
         HttpURLConnection http = (HttpURLConnection) new URL(base + "/api/v1" + path).openConnection();
         try {
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setConnectTimeout(6000);
             http.setReadTimeout(6000);
-            String cookie = loginCookie(base, cookies);
             if (cookie != null) http.setRequestProperty("Cookie", cookie);
             if (change != null) {
                 http.setRequestMethod(method);
