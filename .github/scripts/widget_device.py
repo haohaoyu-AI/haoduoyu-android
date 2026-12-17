@@ -81,6 +81,16 @@ def notification_action(runner, title_prefix, action, screenshot=None):
     raise AssertionError(f"Notification action missing: {title_prefix}, {action}")
 
 
+def assert_locked_shade(name):
+    phone.sh("cmd statusbar expand-notifications")
+    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
+    visible = " ".join(n.get("text","") + " " + n.get("content-desc","") for n in phone.ui_nodes())
+    for stale in ("widget-tag-test", "合成过期专注", "模拟器新增待办", "回复编辑", "＋待办", "开始专注"):
+        assert stale not in visible, (name, stale)
+    snap(name)
+    phone.sh("cmd statusbar collapse")
+
+
 def main(apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
@@ -215,14 +225,37 @@ def main(apk, debug_apk, tests):
     locked = wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
     assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", first) for n in phone.ui_nodes())
     snap("desktop-locked")
+    assert_locked_shade("notification-locked")
     login()
     click(locked)
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "same owner")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 4")
     snap("desktop-restored")
+    # Expire the actual synthetic session while the pause button is visible.
+    # No WebView logout signal: the native focus worker must hide both surfaces.
+    with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
+                         data=json.dumps({"id":str(uuid4()), "todo_id":added["id"], "todo_text":"合成过期专注",
+                                          "planned_minutes":25}).encode(),
+                         headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
+        pass
+    click(wait_node(lambda n: n.get("text") == "今日待办 · 4"))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily before expiry")
+    phone.sh("input keyevent KEYCODE_HOME")
+    phone.sh("cmd statusbar expand-notifications")
+    phone.wait_value(lambda: any("合成过期专注" in n.get("text","") for n in shade_nodes(runner)),
+                     True, "protected focus shown")
+    with urlopen(Request(phone.HOST + "/__widget_expire", method="POST")) as response:
+        assert response.status == 204
+    since = len(phone.fixture_calls())
+    notification_action(runner, "合成过期专注 · 剩余时间", "暂停", "expiry-before")
+    phone.wait_value(lambda: any(c["path"] == "/api/v1/auth/me" and c["status"] == 401
+                                 for c in phone.fixture_calls()[since:]), True, "expired session rejected")
+    assert_locked_shade("notification-expired")
+    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
+    snap("desktop-expired")
     phone.report["widget_login"] = {"web_commit": "3a976d38", "synthetic_session": "loopback",
-                                    "logout_hidden": True, "same_owner_restored": True}
+                                    "logout_hidden": True, "same_owner_restored": True, "expired_focus_hidden": True}
     phone.save_report()
 
 

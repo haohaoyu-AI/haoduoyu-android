@@ -168,14 +168,61 @@ def verify_coexistence(candidate, previous_live):
     phone.save_report()
 
 
+def record_without_receipt():
+    # Keep a real MediaRecorder clip in the emulator's isolated cache. Deliberately
+    # withhold the page ack so that an install-replace must preserve the original file.
+    phone.dom("""(() => {
+      window.__upgradeClip = {};
+      const prior = window.__haoduoyuNativeRecord;
+      window.__haoduoyuNativeRecord = event => {
+        if (event.id !== 'synthetic-upgrade') return prior?.(event);
+        const {id, event:kind, durationMs, base64} = event;
+        window.__upgradeClip = {id, kind, durationMs, bytes:base64 ? atob(base64).length : 0};
+      };
+      window.__upgradeAction = action => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
+        {detail:{type:'native-record', id:'synthetic-upgrade', action, maxMs:30000}}));
+      __upgradeAction('start');
+    })()""")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "started", "5.3.1 native microphone")
+    time.sleep(3.2)
+    phone.dom("__upgradeAction('stop')")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "finished", "5.3.1 native clip on disk")
+    event = phone.dom("__upgradeClip")
+    assert event["bytes"] > 128 and event["durationMs"] >= 3000, event
+    return event
+
+
+def pending_clip():
+    # adb root is used only on this disposable emulator. Never export audio or cookies.
+    folder = "/data/user/0/" + HEAD_PACKAGE + "/cache/voice-fixture"
+    receipt = phone.sh(f"cd {folder} && ls *.m4a.json").strip()
+    assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", receipt), receipt
+    meta = json.loads(phone.sh(f"cat {folder}/{receipt}"))
+    assert meta["id"] == "synthetic-upgrade" and meta["event"] == "finished"
+    path = folder + "/" + receipt[:-5]
+    digest = phone.sh("sha256sum " + path).split()[0]
+    assert re.fullmatch("[0-9a-f]{64}", digest)
+    return {"id": meta["id"], "bytes": int(phone.sh("stat -c %s " + path)),
+            "durationMs": meta["durationMs"], "sha256": digest}
+
+
+def draft_screen(name):
+    phone.hide_keyboard()
+    (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+
+
 def verify_signed_upgrade(earlier, candidate):
     # All three cold-start packages have already been measured on this disposable emulator.
     # Start this separate install sequence from the older signed preview2 artifact.
     phone.PKG = metrics.PKG = HEAD_PACKAGE
     phone.adb("uninstall", HEAD_PACKAGE)
     phone.adb("install", earlier, timeout=240)
+    phone.sh(f"pm grant {HEAD_PACKAGE} android.permission.RECORD_AUDIO")
     capture("upgrade-before-first-online", True)
     phone.wait_for_worker()
+    assert phone.dom("window.HaoduoyuApp.version") == "5.3.1"
+    phone.adb("emu","avd","hostmicon",check=False)
+    recorded = record_without_receipt()
     seed("upgrade")
     records = [f"cold-upgrade-{i}" for i in range(3)]
     draft = "upgrade-unsent-note"
@@ -184,18 +231,25 @@ def verify_signed_upgrade(earlier, candidate):
     phone.hide_keyboard()
     capture("upgrade-before-cached-offline", False, expected=records)
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    draft_screen("upgrade-531-draft")
+    original = pending_clip()
+    assert recorded["bytes"] == original["bytes"] and recorded["durationMs"] == original["durationMs"]
     uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
     assert "uid:" in uid
     assert "Success" in phone.adb("install", "-r", candidate, timeout=240)
     capture("upgrade-after-cached-offline", False, expected=records)
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
+    draft_screen("upgrade-replaced-draft")
+    assert pending_clip() == original
     release_time = os.environ.get("EXPECTED_RELEASE_TIME")
     if release_time:
         assert phone.dom("window.HaoduoyuApp.releaseTime") == release_time
         assert phone.dom("window.HaoduoyuApp.version") == os.environ["EXPECTED_RELEASE_VERSION"]
         phone.report["published_apk_release_time"] = release_time
-    phone.report["signed_upgrade"] = {"install_replace":"Success", "uid_before_and_after":uid,
+    phone.report["signed_upgrade"] = {"install_replace":"Success", "from_version":"5.3.1",
+                                     "to_version":phone.dom("window.HaoduoyuApp.version"),
+                                     "unacked_clip_before_and_after":original, "uid_before_and_after":uid,
                                      "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
     phone.save_report()
 

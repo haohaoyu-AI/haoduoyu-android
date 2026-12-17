@@ -1,0 +1,24 @@
+name: Encrypt emulator screenshots for review
+description: Keep synthetic screenshots out of public reports and transfer only encrypted files.
+runs:
+  using: composite
+  steps:
+    - name: Seal screenshots for the assigned reviewer
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd validation
+        find . -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.webp' \) -print0 > "$RUNNER_TEMP/visual-list"
+        if [ -s "$RUNNER_TEMP/visual-list" ]; then
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          tar --null -T "$RUNNER_TEMP/visual-list" -czf - |
+            gpg --batch --no-options --recipient-file "$GITHUB_ACTION_PATH/recipient.asc" \
+              --encrypt --output "$RUNNER_TEMP/screens.tar.gz.gpg"
+        fi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: sealed-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/screens.tar.gz.gpg
+        if-no-files-found: warn
+        retention-days: 1

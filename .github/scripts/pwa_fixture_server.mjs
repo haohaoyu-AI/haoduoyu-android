@@ -168,6 +168,13 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end();
       return;
     }
+    if (process.env.WIDGET_LOGIN_TEST === '1' && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
+      await app.db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE user_id=?')
+        .bind('2000-01-01T00:00:00.000Z',owner).run();
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (url.pathname === '/__app_info') {
       // Earliest page script, on a dedicated probe so production assets remain byte-identical.
       outgoing.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});

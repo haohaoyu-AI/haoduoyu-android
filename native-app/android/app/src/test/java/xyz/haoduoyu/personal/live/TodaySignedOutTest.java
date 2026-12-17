@@ -285,4 +285,42 @@ public class TodaySignedOutTest {
         assertTrue(TodayData.signedOut(c));
         assertUnsentKept();
     }
+
+    @Test public void logoutDismissesAnOpenRetryDialogAndPreservesItsDraft() {
+        String key = WidgetTodoWorker.FAILED + "d1";
+        android.content.Intent retry = WidgetEntry.intent(c,"retry").putExtra("failed",key);
+        WidgetEntry screen = org.robolectric.Robolectric.buildActivity(WidgetEntry.class,retry).setup().get();
+        android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        assertFalse(screen.isFinishing());
+        TodaySurfaces.signedOut(c);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(screen.isFinishing());
+        assertFalse(dialog.isShowing());
+        assertEquals("合成草稿", Focus.read(c,key).optString("text"));
+        assertUnsentKept();
+    }
+
+    @Test public void logoutSuppressesLocalFocusAndRejectsItsStaleActionAfterLogin() throws Exception {
+        JSONObject local = new JSONObject().put("id","local-timer").put("status","paused")
+                .put("version",5).put("focused_seconds",45);
+        TodayData.prefs(c).edit().putString("local-focus",local.toString()).commit();
+        android.content.Intent finish = new android.content.Intent(c,TodayWidget.class)
+                .setAction(Focus.ACTION).putExtra(TodayData.EPOCH,TodayData.epoch(c))
+                .putExtra("operation","finish").putExtra("id","local-timer").putExtra("version",5L);
+        Focus.notify(c);
+        assertNotNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        TodaySurfaces.signedOut(c);
+        assertNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        new TodayWidget().onReceive(c,finish);
+        assertEquals("local-timer",Focus.read(c,"local-focus").getString("id"));
+        TodayData.wire = (base,path,method,change,cookie) -> path.equals("/auth/me") ? identity(OWNER) : todos();
+        TodayWorker.refreshRows(c);
+        assertFalse(TodayData.signedOut(c));
+        assertNotNull(Shadows.shadowOf(nm).getNotification(Focus.NOTICE));
+        new TodayWidget().onReceive(c,finish);
+        assertEquals(45,Focus.read(c,"local-focus").getInt("focused_seconds"));
+        assertUnsentKept();
+    }
 }
