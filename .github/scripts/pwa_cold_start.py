@@ -99,6 +99,19 @@ def exercise_cached_launches(label):
         phone.wait_for_worker()
     seed(label)
     records = [f"cold-{label}-{i}" for i in range(3)]
+    if label == "base":
+        # This historical build renders optimistically. Stopping it between
+        # rendering and sending the last fixture write races its old sync queue.
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+                saved = {c.get("text") for c in json.load(response)
+                         if c["method"] == "POST" and c["path"] == "/api/v1/todos" and c["status"] == 201}
+            if set(records) <= saved:
+                break
+            time.sleep(.25)
+        else:
+            raise RuntimeError("baseline did not commit all three synthetic tasks")
     capture(label + "-cached-offline", False, expected=records)
     capture(label + "-cached-online", True, expected=records)
 
@@ -183,10 +196,10 @@ def record_without_receipt():
         {detail:{type:'native-record', id:'synthetic-upgrade', action, maxMs:30000}}));
       __upgradeAction('start');
     })()""")
-    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "started", "5.3.1 native microphone")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "started", "5.3.3 native microphone")
     time.sleep(3.2)
     phone.dom("__upgradeAction('stop')")
-    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "finished", "5.3.1 native clip on disk")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "finished", "5.3.3 native clip on disk")
     event = phone.dom("__upgradeClip")
     assert event["bytes"] > 128 and event["durationMs"] >= 3000, event
     return event
@@ -250,7 +263,7 @@ def verify_signed_upgrade(earlier, candidate):
     phone.sh(f"pm grant {HEAD_PACKAGE} android.permission.RECORD_AUDIO")
     capture("upgrade-before-first-online", True)
     phone.wait_for_worker()
-    assert phone.dom("window.HaoduoyuApp.version") == "5.3.1"
+    assert phone.dom("window.HaoduoyuApp.version") == "5.3.3"
     phone.adb("emu","avd","hostmicon",check=False)
     recorded = record_without_receipt()
     seed("upgrade")
@@ -259,11 +272,11 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.tap_web("[data-notes-action=new]")
     assert phone.type_note(draft)
     phone.hide_keyboard()
-    draft_snapshot("new-531")
+    draft_snapshot("new-533")
     capture("upgrade-before-cached-offline", False, expected=records)
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
-    draft_screen("upgrade-531-draft")
-    draft_snapshot("reopen-531")
+    draft_screen("upgrade-533-draft")
+    draft_snapshot("reopen-533")
     original = pending_clip()
     assert recorded["bytes"] == original["bytes"] and recorded["durationMs"] == original["durationMs"]
     uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
@@ -273,9 +286,9 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-replaced-draft")
-    draft_snapshot("upgrade-532")
+    draft_snapshot("upgrade-534")
     for attempt in (1, 2):
-        stage = f"reopen-532-{attempt}"
+        stage = f"reopen-534-{attempt}"
         phone.sh(f"am force-stop {HEAD_PACKAGE}")
         phone.launch(stage, extra=phone.HOST)
         assert not phone.report["failures"], phone.report["failures"]
@@ -289,7 +302,7 @@ def verify_signed_upgrade(earlier, candidate):
         assert phone.dom("window.HaoduoyuApp.releaseTime") == release_time
         assert phone.dom("window.HaoduoyuApp.version") == os.environ["EXPECTED_RELEASE_VERSION"]
         phone.report["published_apk_release_time"] = release_time
-    phone.report["signed_upgrade"] = {"install_replace":"Success", "from_version":"5.3.1",
+    phone.report["signed_upgrade"] = {"install_replace":"Success", "from_version":"5.3.3",
                                      "to_version":phone.dom("window.HaoduoyuApp.version"),
                                      "unacked_clip_before_and_after":original, "uid_before_and_after":uid,
                                      "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}

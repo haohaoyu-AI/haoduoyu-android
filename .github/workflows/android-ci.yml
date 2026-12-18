@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50303' versionName='5.3.3'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50304' versionName='5.3.4'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -195,6 +195,8 @@ jobs:
           fc-cache -f > /dev/null
           python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0 uiautomator2==3.2.10
           python -m playwright install --with-deps chromium
+      - name: Verify pause and resume with fast, delayed and missing replies
+        run: python .github/scripts/recorder_controls.py "${{ runner.temp }}/candidate/app-cloudPreview.apk"
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -266,6 +268,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot
           script: python3 .github/scripts/icon_shots.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && steps.icons.outputs.changed == 'true' && hashFiles('validation/icon-shots/**/*.png') != ''
       - uses: actions/upload-artifact@v4
         if: always() && steps.icons.outputs.changed == 'true'
         with:
@@ -550,13 +554,15 @@ jobs:
         with:
           name: widget-instrumentation
           path: ${{ runner.temp }}/tests
-      - name: Check the official 5.3.1 upgrade source
+      - name: Check the official 5.3.1 and 5.3.3 upgrade sources
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v5.3.1 --dir "$RUNNER_TEMP/old"
           (cd "$RUNNER_TEMP/old" && sha256sum -c SHA256SUMS.txt)
-          for apk in "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
+          gh release download v5.3.3 --dir "$RUNNER_TEMP/previous"
+          (cd "$RUNNER_TEMP/previous" && sha256sum -c SHA256SUMS.txt)
+          for apk in "$RUNNER_TEMP/previous/"*.apk "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' >> validation/lecture-walkthrough/certs.txt
           done
           test "$(sort -u validation/lecture-walkthrough/certs.txt | wc -l)" -eq 1
@@ -569,7 +575,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -grpc 8556 -grpc-use-token -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.3.1.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
+          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.3.1.apk --previous ${{ runner.temp }}/previous/haoduoyu-android-5.3.3.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
@@ -592,7 +598,9 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: 1ba15bdff3a21439e64bd6a167a9551bbef5cd53
+      # Website PR 436, including its five-item navigation and native splash detection.
+      # lecture-walkthrough keeps the previous website for upgrade compatibility.
+      WEB_COMMIT: a1c73c5d504a79c2c98da8cbcdd23468097dfcdd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -757,19 +765,19 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head ${PUBLISHED_COMMIT:-$HEAD_SHA}" > validation/cold-start/builds.txt
-      - name: Verify the actual 5.3.1 release as the installed upgrade baseline
+      - name: Verify the actual 5.3.3 release as the installed upgrade baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh release download v5.3.1 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.1.apk
-          echo "12c06fe6b0301ddd5cc4982d61b7c51054dbb7a15f4e44ed536976df9200099e  haoduoyu-android-5.3.1.apk" | sha256sum -c -
-          mv haoduoyu-android-5.3.1.apk upgrade-base.apk
+          gh release download v5.3.3 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.3.apk
+          echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
+          mv haoduoyu-android-5.3.3.apk upgrade-base.apk
           out="$GITHUB_WORKSPACE/validation/cold-start"
-          echo "v5.3.1/haoduoyu-android-5.3.1.apk" > "$out/upgrade-base-source.txt"
+          echo "v5.3.3/haoduoyu-android-5.3.3.apk" > "$out/upgrade-base-source.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging upgrade-base.apk > "$out/upgrade-base-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50301' versionName='5.3.1'" "$out/upgrade-base-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50303' versionName='5.3.3'" "$out/upgrade-base-badging.txt"
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"

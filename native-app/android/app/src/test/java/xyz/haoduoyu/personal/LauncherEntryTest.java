@@ -10,6 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.Drawable;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -47,6 +48,16 @@ public final class LauncherEntryTest {
 
         File dir = new File("../../../validation/launcher");
         assertTrue(dir.isDirectory() || dir.mkdirs());
+        Drawable splash = context.getDrawable(R.drawable.fish_splash);
+        assertTrue(splash instanceof AnimatedVectorDrawable);
+        for (int width : new int[]{24, 48, 96}) {
+            Drawable shortcut = context.getDrawable(R.drawable.ic_fish);
+            Bitmap small = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888);
+            shortcut.setBounds(0, 0, width, width);
+            shortcut.draw(new Canvas(small));
+            assertEquals(Color.rgb(0xed, 0x75, 0x43), small.getPixel(width * 29 / 48, width * 28 / 48));
+            save(small, new File(dir, "fish-" + width + ".png"));
+        }
         int size = 432;
         Bitmap masked = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         adaptive.setBounds(0, 0, size, size);

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A single ripple in the system starting window. Never hold the first app frame. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="sequentially">
+    <objectAnimator android:propertyName="pathData" android:valueType="pathType"
+        android:duration="600" android:interpolator="@android:anim/decelerate_interpolator"
+        android:valueFrom="@string/water_rest" android:valueTo="@string/water_rise" />
+    <objectAnimator android:propertyName="pathData" android:valueType="pathType"
+        android:duration="1200" android:interpolator="@android:anim/accelerate_decelerate_interpolator"
+        android:valueFrom="@string/water_rise" android:valueTo="@string/water_fall" />
+    <objectAnimator android:propertyName="pathData" android:valueType="pathType"
+        android:duration="600" android:interpolator="@android:anim/accelerate_interpolator"
+        android:valueFrom="@string/water_fall" android:valueTo="@string/water_rest" />
+</set>

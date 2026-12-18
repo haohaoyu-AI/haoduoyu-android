@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 一笔鱼：墨色一笔画的鱼 + 赭红淡晕和气泡，和网站 favicon 同一组路径；整条鱼连气泡落在 66dp 安全圆里。 -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="12.4" android:pivotY="11.3" android:scaleX="2.6" android:scaleY="2.6" android:translateX="41.6" android:translateY="42.7">
-        <group android:rotation="-6" android:pivotX="11.7" android:pivotY="12">
-            <path android:fillColor="#FFA44E38" android:fillAlpha="0.2" android:pathData="M7.4,12.6a6.5,4.5 0,1 0,13.0,0a6.5,4.5 0,1 0,-13.0,0z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="12" android:translateY="12">
+        <group>
+            <clip-path android:pathData="@string/fish_clip" />
+            <path android:name="water" android:fillColor="@color/fish_water" android:pathData="@string/water_rest" />
         </group>
-        <path android:strokeColor="#FF34302B" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M19.6 11.1C16.6 6.4 10.6 6.5 7.7 11.3L3.5 7.9C4.6 10.4 4.6 13.6 3.5 16.1L7.7 12.7C10.6 17.5 16.6 17.6 19.9 12.7" />
-        <path android:fillColor="#FF34302B" android:pathData="M14.85,10.7a1.05,1.05 0,1 0,2.1,0a1.05,1.05 0,1 0,-2.1,0z" />
-        <path android:strokeColor="#FFA44E38" android:strokeWidth="1.1" android:strokeLineCap="round" android:pathData="M19.94 4.55C20.16 4.53 20.93 4.25 21.28 4.41C21.62 4.58 22 5.15 22.02 5.55C22.04 5.94 21.73 6.59 21.39 6.78C21.06 6.98 20.35 6.95 20 6.74C19.65 6.53 19.26 5.91 19.28 5.51C19.3 5.12 19.99 4.55 20.13 4.36" />
+        <path android:strokeColor="@color/fish_ink" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="@string/fish_line" />
     </group>
 </vector>

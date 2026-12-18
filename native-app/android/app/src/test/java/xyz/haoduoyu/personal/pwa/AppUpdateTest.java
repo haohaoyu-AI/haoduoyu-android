@@ -19,19 +19,19 @@ public class AppUpdateTest {
         assertFalse(AppUpdate.newer("5.2.4-preview", "5.2.4"));
     }
 
-    @Test public void signedReleaseMetadataOffersTheInAppUpdateFrom531() throws Exception {
+    @Test public void signedReleaseMetadataOffersTheInAppUpdateFrom533() throws Exception {
         android.app.Activity activity = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         org.json.JSONArray assets = new org.json.JSONArray();
-        for (String name : new String[]{"haoduoyu-android-5.3.3.apk", "SHA256SUMS.txt"}) {
+        for (String name : new String[]{"haoduoyu-android-5.3.4.apk", "SHA256SUMS.txt"}) {
             assets.put(new org.json.JSONObject().put("name", name).put("browser_download_url", "https://example.invalid/" + name));
         }
-        org.json.JSONObject metadata = new org.json.JSONObject().put("assets", assets).put("tag_name", "v5.3.3");
-        AppUpdate.evaluateRelease(activity, main, metadata, "5.3.1", false);
+        org.json.JSONObject metadata = new org.json.JSONObject().put("assets", assets).put("tag_name", "v5.3.4");
+        AppUpdate.evaluateRelease(activity, main, metadata, "5.3.3", false);
         org.robolectric.Shadows.shadowOf(main.getLooper()).idle();
         android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(dialog.isShowing());
-        assertEquals("有新版本 5.3.3", org.robolectric.Shadows.shadowOf(dialog).getTitle().toString());
+        assertEquals("有新版本 5.3.4", org.robolectric.Shadows.shadowOf(dialog).getTitle().toString());
         assertEquals("现在更新", dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText().toString());
         dialog.dismiss();
     }

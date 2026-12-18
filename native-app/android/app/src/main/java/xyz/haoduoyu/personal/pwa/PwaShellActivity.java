@@ -285,7 +285,7 @@ public final class PwaShellActivity extends Activity {
                                     if ("bind".equals(data.optString("action"))) bindRecorder(data);
                                     else lectureCommand(data);
                                 }
-                                else if ("preview".equals(data.optString("type")) && Build.VERSION.SDK_INT >= 33
+                                else if ("preview".equals(data.optString("type"))
                                         && resumed && hasMicrophone() && !LectureService.running()) {
                                     if ("start".equals(data.optString("action"))) {
                                         if (preview != null) preview.stop();
@@ -574,6 +574,7 @@ public final class PwaShellActivity extends Activity {
                     if (title.codePointCount(0, title.length()) > 40) throw new IOException("课名请控制在 40 字以内");
                     lectures.create(id, title);
                 } else if (!lectures.owns(row) || row.optBoolean("ended") || row.optBoolean("finishing")) return;
+                if (preview != null) preview.stop();
                 voice.background();
                 LectureService.start(this, id);
                 showLecture = true;
@@ -581,10 +582,13 @@ public final class PwaShellActivity extends Activity {
                 return;
             }
             if (!lectures.owns(row)) return;
-            if ("choose".equals(action)) {
+            if ("retry-captions".equals(action)) {
+                LectureService.retryCaptions(id);
+            } else if ("choose".equals(action)) {
                 if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
                 LectureService.control(lectures, id, "finish".equals(action));
+                if (loopbackTest()) traceAudio("lecture " + action + " " + System.currentTimeMillis());
                 handler.postDelayed(this::sendLectures, 300);
             } else if ("retry".equals(action) && lectures.requestRetry(id)) {
                 LectureUpload.enqueue(this, id, 0);
@@ -627,6 +631,7 @@ public final class PwaShellActivity extends Activity {
                     "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
                     "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
+                    "captions", active ? LectureService.captions(id) : null,
                     "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
                     "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,
                     "site", row.optBoolean("site"), "status", active ? "recording" : !error.isEmpty() ? "failed" :
@@ -705,6 +710,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void leaveVoiceDocument() {
+        LectureService.hideCaptions();
         if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
         waitingLecture = null;
@@ -806,6 +812,7 @@ public final class PwaShellActivity extends Activity {
         resumed = false;
         interruptionShown = false;
         if (preview != null) preview.stop();
+        LectureService.hideCaptions();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
         if (!audioPromptOpen && trustedPage())

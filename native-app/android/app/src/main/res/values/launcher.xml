@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 桌面图标底色改用 drawable/ic_launcher_background.xml 的渐变（和网站同一套）；这个纯色现在没有地方引用，先留着。 -->
-    <color name="launcher_background">#C9693F</color>
+    <color name="launcher_background">#FAF7EF</color>
+    <color name="fish_ink">#282725</color>
+    <color name="fish_water">#ED7543</color>
+    <string name="fish_line" translatable="false">M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17</string>
+    <string name="fish_clip" translatable="false">M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17 L17 26Z</string>
+    <string name="water_rest" translatable="false">M16 24 C24 33 31 16 41 20 V38 H16Z</string>
+    <string name="water_rise" translatable="false">M16 24 C24 31.75 31 17.25 41 20 V38 H16Z</string>
+    <string name="water_fall" translatable="false">M16 24 C24 34.25 31 14.75 41 20 V38 H16Z</string>
 </resources>

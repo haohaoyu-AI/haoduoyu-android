@@ -1,135 +1,127 @@
 package xyz.haoduoyu.personal.pwa;
 
-import android.content.Context;
-import android.content.Intent;
-import android.media.AudioFormat;
-import android.media.AudioManager;
+import android.app.ActivityManager;
+import android.content.*;
 import android.os.*;
-import android.speech.*;
 import android.util.Base64;
-import java.io.IOException;
-import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 
-/** Best-effort scratch text for the first phrase. Never hands results to the saving/transcription paths. */
-@android.annotation.TargetApi(33)
-final class PhonePreview implements RecognitionListener {
+/** One foreground preview, fed by the current audio owner. No system recognizer fallback. */
+final class PhonePreview implements ServiceConnection {
     private final Context app;
     private final Handler main;
     private final Consumer<JSONObject> emit;
-    private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(20);
+    private final Messenger reply;
     private final Runnable timeout = this::stop;
-    private SpeechRecognizer engine;
+    private final ArrayDeque<byte[]> waiting = new ArrayDeque<>();
+    private final AtomicInteger pending = new AtomicInteger();
+    private Messenger remote;
     private String id;
-    private ParcelFileDescriptor input;
-    private ParcelFileDescriptor.AutoCloseOutputStream writer;
-    private Thread pump;
-    private int clients;
+    private boolean bound, sending;
+    private volatile boolean closed, overloaded;
 
     static boolean available(Context context) {
-        try { return Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context); }
-        catch (RuntimeException unsupported) { return false; }
+        ActivityManager manager = context.getSystemService(ActivityManager.class);
+        return manager != null && !manager.isLowRamDevice();
     }
 
     PhonePreview(Context context, Handler main, Consumer<JSONObject> emit) {
         app = context.getApplicationContext();
         this.main = main;
         this.emit = emit;
+        reply = new Messenger(new Handler(main.getLooper(), this::result));
+    }
+
+    void start(String key) {
+        if (closed || id != null) return;
+        id = key;
+        try {
+            if (available(app)) bound = app.bindService(new Intent(app, OfflineCaptionService.class),
+                    this, Context.BIND_AUTO_CREATE | Context.BIND_WAIVE_PRIORITY);
+            if (bound) main.postDelayed(timeout, 15000);
+            else stop();
+        } catch (RuntimeException unavailable) { stop(); }
+    }
+
+    // Nonblocking producer. At most 256 x 4096 bytes including main-thread
+    // deliveries during first-use model setup. Only one outstanding Binder call.
+    void offer(String key, byte[] pcm, int count) {
+        if (closed || overloaded) return;
+        if (pending.incrementAndGet() > 256) {
+            // Lost PCM is terminal for this preview. A late acknowledgement can
+            // renew the inactivity timer, but must never revoke this shutdown.
+            overloaded = true;
+            main.post(this::stop);
+            return;
+        }
+        byte[] block = Arrays.copyOf(pcm, count);
+        main.post(() -> {
+            if (closed || overloaded || !key.equals(id)) return;
+            waiting.add(block);
+            drain();
+        });
     }
 
     void command(JSONObject data) {
         String key = data.optString("id"), action = data.optString("action");
         if (!LectureStore.valid(key)) return;
-        try {
-            if ("start".equals(action)) {
-                stop();
-                id = key;
-                start(key);
-            } else if (key.equals(id)) {
-                String pcm = data.optString("pcm");
-                if (!"audio".equals(action) || pcm.length() > 5600 || !queue.offer(Base64.decode(pcm, Base64.DEFAULT))) stop();
-            }
-        } catch (IOException | RuntimeException unavailable) { stop(); }
+        if ("start".equals(action)) start(key);
+        else if (key.equals(id)) {
+            String encoded = data.optString("pcm");
+            if (!"audio".equals(action) || encoded.length() > 5600) { stop(); return; }
+            try {
+                byte[] pcm = Base64.decode(encoded, Base64.DEFAULT);
+                if (pcm.length == 0 || pcm.length > 4096 || pcm.length % 2 != 0) stop();
+                else offer(key, pcm, pcm.length);
+            } catch (IllegalArgumentException malformed) { stop(); }
+        }
     }
 
-    private int activeClients() { return app.getSystemService(AudioManager.class).getActiveRecordingConfigurations().size(); }
+    @Override public void onServiceConnected(ComponentName name, IBinder service) {
+        if (closed) return;
+        remote = new Messenger(service);
+        drain();
+    }
+    @Override public void onServiceDisconnected(ComponentName name) { stop(); }
+    @Override public void onBindingDied(ComponentName name) { stop(); }
+    @Override public void onNullBinding(ComponentName name) { stop(); }
 
-    private void start(String key) throws IOException {
-        clients = activeClients();
-        if (clients == 0 || !available(app)) { stop(); return; }
-        engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(app);
-        engine.setRecognitionListener(this);
-        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
-        input = pipe[0];
-        writer = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]);
-        Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
+    private void drain() {
+        if (closed || overloaded || sending || remote == null || waiting.isEmpty()) return;
+        Message message = Message.obtain();
+        message.replyTo = reply;
+        message.getData().putByteArray("pcm", waiting.remove());
+        sending = true;
+        try { remote.send(message); } catch (RemoteException | RuntimeException error) { stop(); }
+    }
+
+    private boolean result(Message message) {
+        if (closed) return true;
+        if (overloaded || message.what != 0) { stop(); return true; }
+        // Silence still produces acknowledgements. Only a stalled decoder times out.
+        main.removeCallbacks(timeout);
         main.postDelayed(timeout, 15000);
-        engine.checkRecognitionSupport(request, app.getMainExecutor(), new RecognitionSupportCallback() {
-            @Override public void onSupportResult(RecognitionSupport support) {
-                if (!key.equals(id)) return;
-                try {
-                    boolean chinese = false;
-                    for (String lang : support.getInstalledOnDeviceLanguages())
-                        if ("zh-CN".equalsIgnoreCase(lang) || "zh".equalsIgnoreCase(lang) ||
-                                "zh-Hans-CN".equalsIgnoreCase(lang)) chinese = true;
-                    if (!chinese) { stop(); return; }
-                    engine.startListening(request);
-                    ParcelFileDescriptor.AutoCloseOutputStream out = writer;
-                    pump = new Thread(() -> {
-                        try { while (!Thread.currentThread().isInterrupted()) out.write(queue.take()); }
-                        catch (InterruptedException | IOException done) { main.post(() -> { if (key.equals(id)) stop(); }); }
-                    }, "local-preview");
-                    pump.start();
-                } catch (RuntimeException unsupported) { stop(); }
-            }
-            @Override public void onError(int error) { if (key.equals(id)) stop(); }
-        });
+        pending.decrementAndGet();
+        sending = false;
+        String words = message.getData().getString("text", "");
+        if (!words.isEmpty()) emit.accept(LectureStore.obj("id", id, "text", words,
+                "complete", message.getData().getBoolean("complete")));
+        drain();
+        return true;
     }
 
     void stop() {
-        if (id == null) return;
-        String key = id;
-        id = null;
+        if (closed) return;
+        closed = true;
         main.removeCallbacks(timeout);
-        if (pump != null) pump.interrupt();
-        queue.clear();
-        if (engine != null) {
-            try { engine.cancel(); } catch (RuntimeException ignored) {}
-            try { engine.destroy(); } catch (RuntimeException ignored) {}
+        waiting.clear();
+        if (bound) {
+            try { app.unbindService(this); } catch (RuntimeException gone) { /* already disconnected */ }
         }
-        try { if (input != null) input.close(); } catch (IOException ignored) {}
-        try { if (writer != null) writer.close(); } catch (IOException ignored) {}
-        writer = null;
-        input = null;
-        pump = null;
-        engine = null;
-        emit.accept(LectureStore.obj("id", key, "end", true));
+        if (id != null) emit.accept(LectureStore.obj("id", id, "end", true));
     }
-
-    @Override public void onPartialResults(Bundle results) {
-        if (id == null || results == null) return;
-        List<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (words != null && !words.isEmpty()) emit.accept(LectureStore.obj("id", id, "text", words.get(0)));
-    }
-    @Override public void onResults(Bundle results) { onPartialResults(results); stop(); }
-    @Override public void onError(int error) { stop(); }
-    @Override public void onReadyForSpeech(Bundle params) {
-        // Providers that ignore the supplied audio can open another client. Drop the preview immediately.
-        try { if (activeClients() > clients) stop(); } catch (RuntimeException unavailable) { stop(); }
-    }
-    @Override public void onBeginningOfSpeech() {}
-    @Override public void onEndOfSpeech() {}
-    @Override public void onRmsChanged(float rms) {}
-    @Override public void onBufferReceived(byte[] data) {}
-    @Override public void onEvent(int type, Bundle params) {}
 }

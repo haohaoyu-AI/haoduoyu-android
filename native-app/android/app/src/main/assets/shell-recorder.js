@@ -4,6 +4,8 @@ if (connected) (() => {
   const find = selector => document.querySelector(selector);
   const command = (action, fields = {}) => port.postMessage(JSON.stringify({type:'lecture', action, ...fields}));
   let owner, take, timer, selected, choosing, opening, confirmed = new Set();
+  let stopAllowedAt = 0;
+  let lastToggle;
   window.__recordingOwner = () => {
     try {
       const me = JSON.parse(localStorage.getItem('haoduoyu.session.v1'))?.me;
@@ -31,13 +33,34 @@ if (connected) (() => {
       bar = document.createElement('div');
       bar.id = 'phone-pause';
       bar.className = 'card';
-      bar.style.cssText = 'position:fixed;z-index:52;bottom:calc(86px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;width:max-content;max-width:92vw;padding:4px 10px;font-size:13px';
-      bar.innerHTML = '<span></span><button type="button" class="btn" style="flex:none" data-phone="pause"></button>';
+      bar.style.cssText = 'position:fixed;z-index:52;bottom:calc(var(--mobile-nav-height,76px) + 10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(92vw,440px);padding:8px 12px;font-size:13px';
+      // Keep the controls against the fixed bottom edge. Captions and the retry
+      // action can reflow during a tap, before WebView hit-tests the click.
+      bar.innerHTML = '<div style="display:flex;gap:8px;align-items:center">' +
+        '<div id="phone-words" style="flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font-size:16px;line-height:1.6;margin:6px 0"></div>' +
+        '<button type="button" class="btn" data-phone="retry-captions">重试转写</button></div>' +
+        '<div style="display:flex;align-items:flex-end;gap:8px">' +
+        '<span style="flex:1;min-width:0;align-self:center;overflow-wrap:anywhere"></span>' +
+        '<button type="button" class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button>' +
+        '<button type="button" class="btn" data-phone="pause"></button></div>';
       document.body.append(bar);
     }
-    put(bar.firstChild, take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
-    put(bar.lastChild, take.paused ? '继续' : '暂停');
-    bar.lastChild.disabled = take.finishing;
+    put(bar.querySelector('span'), take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
+    const pause = bar.querySelector('[data-phone=pause]');
+    put(pause, take.paused ? '继续' : '暂停');
+    pause.disabled = take.finishing;
+    const toggle = bar.querySelector('[data-phone=captions]');
+    const words = bar.querySelector('#phone-words');
+    put(toggle, words.hidden ? '展开文字' : '收起文字');
+    toggle.setAttribute('aria-expanded', String(!words.hidden));
+    bar.querySelector('[data-phone=retry-captions]').style.display =
+      words.hidden || take.paused || take.finishing || !take.captions?.unavailable ? 'none' : '';
+    const text = take.captions?.text || '';
+    const message = take.paused ? '已暂停' : take.captions?.unavailable
+      ? '本机暂无法实时转写，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
+    const follow = words.scrollHeight - words.scrollTop - words.clientHeight < 24;
+    put(words, [text, message].filter(Boolean).join('\n'));
+    if (follow) words.scrollTop = words.scrollHeight;
   }
   function resetClock() {
     find('#phone-pause')?.remove();
@@ -128,6 +151,8 @@ if (connected) (() => {
     clearTimeout(timer);
     resetClock();
     owner = take = choosing = opening = null;
+    stopAllowedAt = 0;
+    lastToggle = null;
     confirmed.clear();
     pendingUploads = [];
     find('#phone-uploads')?.remove();
@@ -154,9 +179,18 @@ if (connected) (() => {
       hint('原声已留在手机，上传进度见录音库');
     showUploads();
     const active = rows.find(row => row.active);
-    if (!active) resetClock();
+    if (!active || active.id !== take?.id) {
+      resetClock();
+      // A restored paused draft already has sealed audio and no start gesture.
+      // A new service may initially look paused with zero saved audio. Protect
+      // that first snapshot too, even when startup outlasted the retry window.
+      stopAllowedAt = active && !(active.paused && active.saved > 0) ? performance.now() + 600 : 0;
+    }
     take = active;
-    if (take) { opening = null; paint(); }
+    if (take) {
+      opening = null;
+      paint();
+    }
     const pending = rows.find(row => !row.active && row.mode === 'pick');
     if (!pending) { choosing = null; find('#phone-choice')?.remove(); }
     else if (choosing?.id !== pending.id) ask(pending);
@@ -176,18 +210,70 @@ if (connected) (() => {
     if (!document.hidden && (take || rows.some(row => !row.site && !row.blocked && row.mode !== 'pick')))
       timer = setTimeout(() => command('snapshot'), take ? 500 : 2500);
   };
+  // Android may synthesize a click after a short drag, even back on the key.
+  // Record the entire gesture. Keyboard and accessibility clicks have no pointer.
+  let press;
+  function releaseBar() {
+    if (!press?.bar) return;
+    press.bar.style.bottom = press.bottom;
+    press.bar = null;
+  }
+  window.addEventListener('blur', releaseBar);
+  window.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) { if (press) press.cancelled = true; return; }
+    releaseBar();
+    const key = event.target.closest?.('.nav-record,[data-phone=pause]');
+    press = {key, id:event.pointerId, x:event.clientX, y:event.clientY, take:take?.id, paused:take?.paused};
+    const bar = key?.closest('#phone-pause');
+    if (bar) {
+      // The navigation inset can change during unlock. Keep the bottom edge
+      // at the same viewport coordinate until WebView resolves this click.
+      press.bar = bar;
+      press.bottom = bar.style.bottom;
+      bar.style.bottom = 'calc(100% - ' + bar.getBoundingClientRect().bottom + 'px)';
+    }
+  }, true);
+  function track(event) {
+    if (!press?.key || event.pointerId !== press.id) return;
+    const rect = press.key.getBoundingClientRect();
+    const x = event.clientX, y = event.clientY;
+    if (event.type === 'pointercancel' || Math.hypot(x - press.x, y - press.y) > 8 ||
+        x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) press.cancelled = true;
+    if (press.cancelled) releaseBar();
+    else if (event.type === 'pointerup' && press.bar) {
+      const ended = press;
+      // A browser may suppress click altogether after a touch.
+      setTimeout(() => { if (press === ended) releaseBar(); }, 500);
+    }
+  }
+  for (const type of ['pointermove','pointerup','pointercancel']) window.addEventListener(type, track, true);
   window.addEventListener('click', event => {
+    if (event.detail) releaseBar();
     const button = event.target.closest?.('[data-phone],.nav-record,[data-rl-action="lecture-start"]');
     if (!button) return;
     // Even before the first grant the website can paint a cached diary button.
     // Consume that gesture now. Never replay it after a later bind.
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.detail && press && (press.key || button.matches('.nav-record,[data-phone=pause]')) &&
+        (press.key !== button || press.cancelled || press.take !== take?.id)) return;
+    if (button.dataset.phone === 'pause' && event.detail && press && press.paused !== take?.paused) return;
     if (!owner || owner !== window.__recordingOwner()) {
       hint('录音还没准备好，请稍后再点一次');
       return;
     }
     const action = button.dataset.phone;
+    if (action === 'captions' && take) {
+      const words = find('#phone-words');
+      words.hidden = !words.hidden;
+      paint();
+      if (!words.hidden) words.scrollTop = words.scrollHeight;
+      return;
+    }
+    if (action === 'retry-captions' && take) {
+      command('retry-captions', {id:take.id});
+      return;
+    }
     if (action === 'retry') {
       const id = button.closest('#phone-uploads [data-id]')?.dataset.id;
       if (pendingUploads.some(row => row.id === id && row.problem)) {
@@ -196,20 +282,27 @@ if (connected) (() => {
       }
       return;
     }
-    if (action === 'pause' && take) command(take.paused ? 'resume' : 'pause', {id:take.id});
-    else if (choosing) {
+    if (action === 'pause' && take) {
+      // A fast reply flips the button, a slow reply leaves it unchanged.
+      // Guard both directions across redraws, without waiting for a reply to retry.
+      const now = performance.now(), id = take.id;
+      if (take.finishing || (lastToggle?.id === id && now < lastToggle.until)) return;
+      command(take.paused ? 'resume' : 'pause', {id});
+      lastToggle = {id, until:now + 500};
+    } else if (choosing) {
       const id = choosing.id;
       if (action === 'kind') { selected = button.dataset.mode; ask(choosing); }
       if (action === 'drop' || action === 'cancel') ask(choosing, action === 'drop');
       if (action === 'discard') command('delete', {id});
       if (action === 'done') command('choose', {id, mode:selected});
     } else if (!action) {
-      if (take) command('finish', {id:take.id});
-      else if (!opening && !find('.app-voice-button.is-recording,#rl-rec-layer,#rl-sheet-layer')) {
-        opening = true;
+      if (take) {
+        if (!take.finishing && performance.now() >= stopAllowedAt) command('finish', {id:take.id});
+      } else if (!opening && !find('.app-voice-button.is-recording,#rl-rec-layer,#rl-sheet-layer')) {
+        const id = opening = crypto.randomUUID();
         find('#main audio')?.pause();
-        command('start', {id:crypto.randomUUID()});
-        setTimeout(() => { opening = null; }, 1500);
+        command('start', {id});
+        setTimeout(() => { if (opening === id) opening = null; }, 1500);
       }
     }
   }, true);

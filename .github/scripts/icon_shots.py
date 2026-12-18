@@ -106,17 +106,24 @@ def main():
         home()
 
     def splash():
-        shell(f"am force-stop {PKG}")
-        time.sleep(1)
-        # 一条命令里连拍，尽量抓到首帧前的启动画面
-        shell(f"am start -n {PKG}/{ACTIVITY} >/dev/null; for i in 1 2 3 4 5; do screencap -p /sdcard/splash-$i.png; done")
-        for i in range(1, 6):
-            data = subprocess.check_output(["adb", "exec-out", "cat", f"/sdcard/splash-{i}.png"])
-            (OUT / f"4-启动画面-连拍{i}.png").write_bytes(data)
-        NOTES.append("4-启动画面-连拍1..5")
-        time.sleep(3)
-        shot("4-启动后")
-        shell(f"am force-stop {PKG}")
+        original = shell("settings get global animator_duration_scale").strip()
+        try:
+            for scale, label in [(1, "启动画面"), (0, "关闭动画")]:
+                shell(f"am force-stop {PKG}")
+                shell(f"settings put global animator_duration_scale {scale}")
+                time.sleep(1)
+                # No artificial delay in the app. The system may hand off before one wave completes.
+                shell(f"am start -n {PKG}/{ACTIVITY} >/dev/null; for i in 1 2 3 4 5; do screencap -p /sdcard/splash-$i.png; done")
+                for i in range(1, 6):
+                    data = subprocess.check_output(["adb", "exec-out", "cat", f"/sdcard/splash-{i}.png"])
+                    (OUT / f"4-{label}-连拍{i}.png").write_bytes(data)
+                NOTES.append(f"4-{label}-连拍1..5")
+                time.sleep(3)
+                shot(f"4-{label}-启动后")
+        finally:
+            shell(f"am force-stop {PKG}")
+            shell("settings delete global animator_duration_scale" if original == "null" else
+                  f"settings put global animator_duration_scale {original}")
 
     def tile():
         shell(f"cmd statusbar add-tile {PKG}/{TILE}", check=False)

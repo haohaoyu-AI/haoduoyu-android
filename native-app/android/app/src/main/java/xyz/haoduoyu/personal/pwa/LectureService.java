@@ -19,6 +19,24 @@ public final class LectureService extends Service {
     private LectureStore store;
     private String id;
     private LectureCapture capture;
+    private LectureCaptions captions;
+
+    // Only requested by the resumed, owner-bound document. Service startup
+    // may complete *after* onPause. It never attaches a decoder on its own.
+    static JSONObject captions(String id) {
+        if (!owns(id)) return null;
+        if (live.capture != null) live.captions.attach(live.capture, live.main);
+        return live.captions.snapshot();
+    }
+
+    static void retryCaptions(String id) {
+        if (recording(id)) live.captions.retry();
+    }
+
+    static void hideCaptions() {
+        if (live != null) live.captions.detach();
+    }
+
     private LectureInterruption interruption;
     private boolean finishing, warned;
     private long began;
@@ -66,6 +84,7 @@ public final class LectureService extends Service {
         NotificationChannel channel = new NotificationChannel(CHANNEL, "长录音", NotificationManager.IMPORTANCE_LOW);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
+        captions = new LectureCaptions();
         live = this;
         try {
             interruption = new LectureInterruption(this, openLecture());
@@ -86,6 +105,7 @@ public final class LectureService extends Service {
             store.update(id, "tip", "");
         } catch (IOException e) { shutdown(); return; }
         capture = new LectureCapture(store, id);
+        captions.retry();
         began = System.currentTimeMillis() - capture.elapsed;
         LectureCapture active = capture;
         new Thread(() -> {
@@ -127,6 +147,7 @@ public final class LectureService extends Service {
 
     private void stopped(LectureCapture active) {
         main.removeCallbacks(tick);
+        captions.detach();
         capture = null;
         if (live != this) return;
         try {
@@ -157,6 +178,7 @@ public final class LectureService extends Service {
 
     static void freeze() {
         if (live == null) return;
+        hideCaptions();
         if (live.capture != null) live.capture.stop = true;
         else live.shutdown();
     }
@@ -170,6 +192,7 @@ public final class LectureService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (captions != null) captions.detach();
         main.removeCallbacks(tick);
         if (capture != null) capture.stop = true;
         if (live == this) {
