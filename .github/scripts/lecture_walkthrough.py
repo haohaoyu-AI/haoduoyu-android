@@ -765,6 +765,41 @@ def exercise(args):
         assert result["mode"] == mode and result["segment_count"] == 1
 
 
+def pause_after_unlock(key):
+    # A WebView can still expose the pre-lock DOM while Android is resuming.
+    # Require fresh progress in the foreground, then deliver exactly one touch.
+    V.wait_for(lambda: P.dom("document.visibilityState === 'visible' && document.hasFocus()"),
+               bool, "unlocked WebView in foreground")
+    see(status, "录音中")
+    first = V.wait_for(lambda: P.dom(clock), lambda t: t and t >= "05:00", "locked segment on native clock")
+    tick = V.wait_for(lambda: P.dom(clock), lambda t: t and t > first, "live clock after unlock")
+    see("document.querySelector('#phone-pause [data-phone=pause]')?.innerText", "暂停")
+    P.dom("""(() => {
+      window.pauseTouches = [];
+      for (const type of ['pointerdown', 'pointerup']) {
+        window.addEventListener(type, e => {
+          window.pauseTouches.push([type, e.target.closest('[data-phone]')?.dataset.phone]);
+        }, {capture:true, once:true});
+      }
+    })()""")
+    click("pause")
+    touches = P.dom("window.pauseTouches")
+    info["unlock_pause"] = dict(before=first, tick=tick, touches=touches)
+    P.save_report()
+    assert touches == [["pointerdown", "pause"], ["pointerup", "pause"]], touches
+    see(status, "已暂停")
+    see("document.querySelector('#phone-pause [data-phone=pause]')?.innerText", "继续")
+    manifest = read_row(key)
+    assert manifest["paused_at"] > manifest["started_at"] and manifest["saved"] > 300000
+    assert manifest["mode"] == "pick" and not manifest.get("ended")
+    saved = P.dom(clock)
+    screen("15-unlocked-paused")
+    assert saved >= tick and saved == P.dom(clock)
+    info["unlock_pause"].update(paused=saved, sealed_ms=manifest["saved"])
+    P.save_report()
+    return manifest, saved
+
+
 def exercise_recovery():
     known = set(P.sh("ls " + lessons).split())
     # No wait for a timer or service snapshot before locking.
@@ -782,13 +817,13 @@ def exercise_recovery():
         time.sleep(6)
     finally:
         P.sh("input keyevent KEYCODE_WAKEUP")
+        V.wait_for(lambda: P.sh("dumpsys power | grep mWakefulness=", check=False),
+                   lambda text: "mWakefulness=Awake" in text, "display awake")
         P.sh("wm dismiss-keyguard")
+        V.wait_for(lambda: P.sh("dumpsys window policy | grep mIsShowing=", check=False),
+                   lambda text: "mIsShowing=false" in text, "swipe keyguard dismissed")
         P.sh("am start-activity -W -n " + P.PKG + "/" + P.LAUNCHER + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
-    see(status, "录音中")
-    click("pause")
-    see(status, "已暂停")
-    saved = P.dom(clock)
-    manifest = read_row(key)
+    manifest, saved = pause_after_unlock(key)
     assert len(manifest["files"]) == 2 and manifest["files"][1]["start"] == 300000
     assert not any(c.get("id") == key for c in P.fixture_calls())
     info["rotation"] = []
@@ -844,9 +879,9 @@ def exercise_recovery():
     assert not P.report["failures"]
 
 
-def exercise_encoding():
-    # Isolate the Android PCM -> AAC -> journal path from the virtual device driver.
-    # None of this changes the signed app or any of the real-time checks above.
+def exercise_decoding():
+    # Collect direct PCM evidence independently of the subsequent screen-lock
+    # and AAC tests. It must never be counted as a microphone UI transcript.
     P.set_network(False)
     pkg = "xyz.haoduoyu.personal.nativepreview"
     P.sh("pm grant " + pkg + " android.permission.RECORD_AUDIO")
@@ -871,6 +906,15 @@ def exercise_encoding():
         P.save_report()
     finally:
         P.sh(f"cmd appops set {pkg} RECORD_AUDIO allow")
+    P.set_network(True)
+    V.wait_for(lambda: P.dom("navigator.onLine && document.visibilityState === 'visible'"),
+               bool, "foreground fixture restored after offline decode")
+
+
+def exercise_encoding():
+    # Isolate the Android PCM -> AAC -> journal path from the virtual device driver.
+    P.set_network(False)
+    pkg = "xyz.haoduoyu.personal.nativepreview"
     started = time.monotonic()
     probe = "xyz.haoduoyu.personal.pwa.LectureEncodingTest"
     output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=1200)
@@ -928,6 +972,7 @@ if __name__ == "__main__":
     tone = None
     try:
         exercise(args)
+        exercise_decoding()
         exercise_recovery()
         exercise_encoding()
     except Exception:

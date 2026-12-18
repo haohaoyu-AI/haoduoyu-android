@@ -177,9 +177,10 @@ if (connected) (() => {
     const active = rows.find(row => row.active);
     if (!active || active.id !== take?.id) {
       resetClock();
-      // Guard the newly painted stop action even if startup outlasted the
-      // retry window. Clock ticks for the same take must never extend it.
-      if (active) stopAllowedAt = performance.now() + 600;
+      // A restored paused draft already has sealed audio and no start gesture.
+      // A new service may initially look paused with zero saved audio. Protect
+      // that first snapshot too, even when startup outlasted the retry window.
+      stopAllowedAt = active && !(active.paused && active.saved > 0) ? performance.now() + 600 : 0;
     }
     take = active;
     if (take) {

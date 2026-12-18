@@ -596,7 +596,9 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: 1ba15bdff3a21439e64bd6a167a9551bbef5cd53
+      # Website PR 436, including its five-item navigation and native splash detection.
+      # lecture-walkthrough keeps the previous website for upgrade compatibility.
+      WEB_COMMIT: a1c73c5d504a79c2c98da8cbcdd23468097dfcdd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

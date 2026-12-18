@@ -170,7 +170,7 @@ def assert_locked_shade(name):
 
 
 def candidate_recording(login):
-    # Website 177: sign out mid-take and compare the sealed AAC file with the server copy.
+    # Sign out mid-take and compare the sealed AAC file with the server copy.
     phone.set_network(True)
     phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
     phone.adb("emu", "avd", "hostmicon", check=False)
@@ -185,6 +185,24 @@ def candidate_recording(login):
     owner = phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.recordingScope)")
     assert re.fullmatch("[0-9a-f]{64}", owner)
     phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item[data-nav=diary]')), True, "diary available")
+    phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item.library-link')), True, "library available")
+    nav = phone.dom("""(() => {
+      const items = [...document.querySelectorAll('.mobile-nav .mobile-nav-item')];
+      const boxes = items.map(el => el.getBoundingClientRect());
+      const mic = items.findIndex(el => el.matches('.nav-record[data-rl-action=nav-record]'));
+      return {
+        labels: items.map(el => el.querySelector('.nav-label').innerText),
+        menu: [...document.querySelectorAll('.mobile-bar .module-menu [data-nav]')].map(el => el.dataset.nav),
+        nativeLaunch: document.documentElement.dataset.nativeLaunch === 'true',
+        gaps: [boxes[mic].left - boxes[mic-1].right, boxes[mic+1].left - boxes[mic].right],
+        centered: Math.abs(boxes[mic].left + boxes[mic].width/2 - innerWidth/2) < 1
+      };
+    })()""")
+    assert nav["labels"] == ["待办", "碎碎念", "录音", "日记", "录音库"], nav
+    assert nav["menu"] == ["review", "ai-reports"] and nav["nativeLaunch"], nav
+    assert min(nav["gaps"]) > 0 and nav["centered"], nav
+    phone.report["candidate_navigation"] = nav
+    phone.save_report()
     assert phone.tap_web('.mobile-nav-item[data-nav=diary]')
     phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item.active[data-nav=diary]')), True, "diary entered")
     assert phone.tap_web('.mobile-nav-item.library-link')
@@ -239,8 +257,17 @@ def candidate_recording(login):
     phone.save_report()
     reopen()
     phone.wait_value(lambda: phone.dom("document.querySelector('.nav-record-status')?.textContent"), "已暂停", "owner recovery")
+    # Finish on the very first tap. Do not sleep through the double-tap guard:
+    # there was no start gesture when restoring this paused, sealed recording.
     assert phone.tap_web('.nav-record')
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#phone-choice [data-phone=kind][data-mode=long]:enabled')"),
+                     True, "one tap finishes recovered draft")
+    sealed = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
+    assert sealed["ended"] and sealed["mode"] == "pick" and sealed["files"] == manifest["files"]
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
     assert phone.tap_web('[data-phone=kind][data-mode=long]')
+    phone.wait_value(lambda: phone.dom("document.querySelector('#phone-choice [aria-pressed=true]')?.dataset.mode"),
+                     "long", "long selected before confirmation")
     assert phone.tap_web('[data-phone=done]')
     path = "/api/v1/recordings/" + clip["id"]
     def sent(endpoint):
@@ -257,7 +284,7 @@ def candidate_recording(login):
     headers = {"Origin":phone.HOST, "X-Public-Business":"1", "X-Recording-Owner":owner}
     with urlopen(Request(phone.HOST + path, headers=headers)) as response:
         stored = json.load(response)["data"]
-    assert stored["id"] == clip["id"] and [s["seq"] for s in stored["segments"]] == [1]
+    assert stored["id"] == clip["id"] and stored["mode"] == "long" and [s["seq"] for s in stored["segments"]] == [1]
     with urlopen(Request(phone.HOST + path + "/segments/1/audio", headers=headers)) as response:
         digest = hashlib.sha256(response.read()).hexdigest()
     assert digest == clip["sha256"]
