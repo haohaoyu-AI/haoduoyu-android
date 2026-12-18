@@ -668,9 +668,7 @@ def exercise(args):
     V.capture("07-return", "点通知回到原来的课")
     exercise_interruption()
     exercise_call()
-    click("pause")
-    see(status, "已暂停")
-    saved = P.dom(clock)
+    _, saved = pause_once(key, "wrap", read_row(key))
     assert saved >= after
     assert read_row(key)["saved"] > 0
     verify_first_segment(key, "first")
@@ -765,38 +763,101 @@ def exercise(args):
         assert result["mode"] == mode and result["segment_count"] == 1
 
 
-def pause_after_unlock(key):
-    # A WebView can still expose the pre-lock DOM while Android is resuming.
-    # Require fresh progress in the foreground, then deliver exactly one touch.
-    V.wait_for(lambda: P.dom("document.visibilityState === 'visible' && document.hasFocus()"),
-               bool, "unlocked WebView in foreground")
-    see(status, "录音中")
-    first = V.wait_for(lambda: P.dom(clock), lambda t: t and t >= "05:00", "locked segment on native clock")
-    tick = V.wait_for(lambda: P.dom(clock), lambda t: t and t > first, "live clock after unlock")
-    see("document.querySelector('#phone-pause [data-phone=pause]')?.innerText", "暂停")
-    P.dom("""(() => {
-      window.pauseTouches = [];
+def arm_caption_change(scenario):
+    # Change only the preview in a real snapshot, during the actual touch.
+    # Do not simulate a pause command, a service reply or the saved file.
+    P.dom("""((scenario) => {
+      const receive = window.__phoneRecorder;
+      // A drag away and back may generate a click. It must leave the capture
+      // running and the temporary bottom inset released before a real tap.
+      const button = document.querySelector('[data-phone=pause]');
+      const box = button.getBoundingClientRect(), bottom = button.closest('#phone-pause').style.bottom;
+      for (const [type, dx] of [['pointerdown',0], ['pointermove',15], ['pointerup',0], ['click',0]]) {
+        button.dispatchEvent(new PointerEvent(type, {bubbles:true, cancelable:true, detail:1,
+          isPrimary:true, pointerId:8, clientX:box.x + box.width/2 + dx, clientY:box.y + box.height/2}));
+      }
+      if (bottom !== button.closest('#phone-pause').style.bottom) throw Error('stale pause inset');
+      let latest;
+      window.__phoneRecorder = snapshot => {
+        latest = snapshot;
+        receive(snapshot);
+      };
+      window.changeCaption = () => {
+        window.__phoneRecorder = receive;
+        const unavailable = scenario === 'retry';
+        const text = unavailable ? '' : '一二三四五六七八九十'.repeat(24);
+        const captions = {text, unavailable};
+        receive({...latest, rows:latest.rows.map(r => r.active ? {...r, captions} : r)});
+        const words = document.querySelector('#phone-words');
+        const retry = document.querySelector('[data-phone=retry-captions]');
+        return unavailable ? !!retry.getClientRects().length && words.innerText.includes('原声继续录制')
+                           : words.innerText === text && words.scrollHeight > words.clientHeight;
+      };
+      window.hasActiveRow = () => latest?.rows?.some(r => r.active && !r.paused);
+    })(""" + json.dumps(scenario) + ")")
+    V.wait_for(lambda: P.dom("window.hasActiveRow()"), bool, "native row for caption reflow")
+
+
+def pause_once(key, scenario, before):
+    # Wait only for a foreground, enabled, hit-testable button. Do not wait for
+    # the displayed time to advance or send a second gesture if the first misses.
+    if scenario != "unlock":
+        arm_caption_change(scenario)
+    point = V.wait_for(lambda: P.dom("""(() => {
+      const button = document.querySelector('#phone-pause [data-phone=pause]');
+      if (document.hidden || !document.hasFocus() || !button || button.disabled ||
+          button.innerText !== '暂停' || document.querySelector('.nav-record-status')?.innerText !== '录音中') return;
+      const center = () => {
+        const r = button.getBoundingClientRect();
+        return {x:r.left + r.width/2, y:r.top + r.height/2};
+      };
+      const point = center();
+      if (!button.contains(document.elementFromPoint(point.x, point.y))) return;
+      const probe = window.pauseProbe = {ready:Date.now(), point, touches:[],
+        clock:document.querySelector('.nav-record .nav-label').innerText};
       for (const type of ['pointerdown', 'pointerup']) {
         window.addEventListener(type, e => {
-          window.pauseTouches.push([type, e.target.closest('[data-phone]')?.dataset.phone]);
+          probe.touches.push([type, e.target.closest('[data-phone]')?.dataset.phone, e.isTrusted]);
+          if (type === 'pointerdown') {
+            probe.downMs = Date.now() - probe.ready;
+            if (window.changeCaption) {
+              probe.changed = window.changeCaption();
+              delete window.changeCaption;
+            }
+          }
+          probe[type] = center();
         }, {capture:true, once:true});
       }
-    })()""")
-    click("pause")
-    touches = P.dom("window.pauseTouches")
-    info["unlock_pause"] = dict(before=first, tick=tick, touches=touches)
+      return point;
+    })()"""), bool, "first interactive pause target", 20, .02)
+    P.web_command("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[point]})
+    P.web_command("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    probe = V.wait_for(lambda: P.dom("window.pauseProbe"), lambda p: len(p["touches"]) == 2,
+                       "one down and up on pause")
+    info[scenario + "_pause"] = probe
     P.save_report()
-    assert touches == [["pointerdown", "pause"], ["pointerup", "pause"]], touches
+    assert probe["touches"] == [["pointerdown", "pause", True], ["pointerup", "pause", True]], probe
+    assert probe["pointerdown"] == point == probe["pointerup"], probe
+    if scenario != "unlock":
+        assert probe["changed"], probe
     see(status, "已暂停")
     see("document.querySelector('#phone-pause [data-phone=pause]')?.innerText", "继续")
-    manifest = read_row(key)
-    assert manifest["paused_at"] > manifest["started_at"] and manifest["saved"] > 300000
-    assert manifest["mode"] == "pick" and not manifest.get("ended")
     saved = P.dom(clock)
-    screen("15-unlocked-paused")
-    assert saved >= tick and saved == P.dom(clock)
-    info["unlock_pause"].update(paused=saved, sealed_ms=manifest["saved"])
+    manifest = read_row(key)
+    assert manifest["paused_at"] >= probe["ready"] > before.get("paused_at", 0)
+    assert manifest["mode"] == "pick" and not manifest.get("ended")
+    assert manifest["saved"] > before["saved"] and manifest["files"][:-1] == before["files"]
+    screen("pause-" + scenario)
+    assert saved >= probe["clock"] and saved == P.dom(clock)
+    assert read_row(key)["files"] == manifest["files"]
+    # A touch ending on the button can still produce a click on a different
+    # element. Require one accepted bridge command and an actual sealed tail.
+    log = P.adb("logcat", "-d", "-s", "HaoduoyuPwa:I")
+    accepted = [action for action, ms in re.findall(r"audio lecture (pause|finish) (\d+)", log)
+                if int(ms) >= probe["ready"]]
+    probe.update(paused=saved, sealed_ms=manifest["saved"], accepted=accepted)
     P.save_report()
+    assert accepted == ["pause"], probe
     return manifest, saved
 
 
@@ -815,15 +876,18 @@ def exercise_recovery():
         info["instant_lock"] = True
         V.wait_for(lambda: read_row(key)["saved"], lambda ms: ms >= 300000, "locked file rotation", 480, 4)
         time.sleep(6)
+        locked = read_row(key)
+        assert locked["saved"] == 300000 and len(locked["files"]) == 1
     finally:
         P.sh("input keyevent KEYCODE_WAKEUP")
         V.wait_for(lambda: P.sh("dumpsys power | grep mWakefulness=", check=False),
                    lambda text: "mWakefulness=Awake" in text, "display awake")
         P.sh("wm dismiss-keyguard")
-        V.wait_for(lambda: P.sh("dumpsys window policy | grep mIsShowing=", check=False),
-                   lambda text: "mIsShowing=false" in text, "swipe keyguard dismissed")
-        P.sh("am start-activity -W -n " + P.PKG + "/" + P.LAUNCHER + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
-    manifest, saved = pause_after_unlock(key)
+    # The recorder was the foreground activity when the screen went off.
+    # Do not relaunch it or wait for another layout pass after unlocking.
+    manifest, saved = pause_once(key, "unlock", locked)
+    assert "mIsShowing=false" in P.sh("dumpsys window policy | grep mIsShowing=")
+    assert manifest["paused_at"] > manifest["started_at"] and manifest["saved"] > 300000
     assert len(manifest["files"]) == 2 and manifest["files"][1]["start"] == 300000
     assert not any(c.get("id") == key for c in P.fixture_calls())
     info["rotation"] = []
@@ -857,8 +921,7 @@ def exercise_recovery():
     see(status, "录音中")
     V.wait_for(lambda: P.dom(clock), lambda t: t > saved, "offline clock resumes")
     V.capture("16b-offline-resumed", "没有网络也能继续同一堂课")
-    click("pause")
-    see(status, "已暂停")
+    pause_once(key, "retry", read_row(key))
     P.set_network(True)
     click("pause")
     see(status, "录音中")

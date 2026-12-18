@@ -588,6 +588,7 @@ public final class PwaShellActivity extends Activity {
                 if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
                 LectureService.control(lectures, id, "finish".equals(action));
+                if (loopbackTest()) traceAudio("lecture " + action + " " + System.currentTimeMillis());
                 handler.postDelayed(this::sendLectures, 300);
             } else if ("retry".equals(action) && lectures.requestRetry(id)) {
                 LectureUpload.enqueue(this, id, 0);

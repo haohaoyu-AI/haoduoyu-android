@@ -33,13 +33,15 @@ if (connected) (() => {
       bar.id = 'phone-pause';
       bar.className = 'card';
       bar.style.cssText = 'position:fixed;z-index:52;bottom:calc(var(--mobile-nav-height,76px) + 10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(92vw,440px);padding:8px 12px;font-size:13px';
-      bar.innerHTML = '<div style="display:flex;align-items:center;gap:8px">' +
-        '<span style="flex:1"></span>' +
-        '<button type="button" class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button>' +
-        '<button type="button" class="btn" data-phone="pause"></button></div>' +
-        '<div style="display:flex;gap:8px;align-items:center">' +
+      // Keep the controls against the fixed bottom edge. Captions and the retry
+      // action can reflow during a tap, before WebView hit-tests the click.
+      bar.innerHTML = '<div style="display:flex;gap:8px;align-items:center">' +
         '<div id="phone-words" style="flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font-size:16px;line-height:1.6;margin:6px 0"></div>' +
-        '<button type="button" class="btn" data-phone="retry-captions">重试转写</button></div>';
+        '<button type="button" class="btn" data-phone="retry-captions">重试转写</button></div>' +
+        '<div style="display:flex;align-items:flex-end;gap:8px">' +
+        '<span style="flex:1;min-width:0;align-self:center;overflow-wrap:anywhere"></span>' +
+        '<button type="button" class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button>' +
+        '<button type="button" class="btn" data-phone="pause"></button></div>';
       document.body.append(bar);
     }
     put(bar.querySelector('span'), take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
@@ -209,10 +211,25 @@ if (connected) (() => {
   // Android may synthesize a click after a short drag, even back on the key.
   // Record the entire gesture. Keyboard and accessibility clicks have no pointer.
   let press;
+  function releaseBar() {
+    if (!press?.bar) return;
+    press.bar.style.bottom = press.bottom;
+    press.bar = null;
+  }
+  window.addEventListener('blur', releaseBar);
   window.addEventListener('pointerdown', event => {
     if (!event.isPrimary) { if (press) press.cancelled = true; return; }
-    const key = event.target.closest?.('.nav-record');
-    press = {key, id:event.pointerId, x:event.clientX, y:event.clientY, take:take?.id};
+    releaseBar();
+    const key = event.target.closest?.('.nav-record,[data-phone=pause]');
+    press = {key, id:event.pointerId, x:event.clientX, y:event.clientY, take:take?.id, paused:take?.paused};
+    const bar = key?.closest('#phone-pause');
+    if (bar) {
+      // The navigation inset can change during unlock. Keep the bottom edge
+      // at the same viewport coordinate until WebView resolves this click.
+      press.bar = bar;
+      press.bottom = bar.style.bottom;
+      bar.style.bottom = 'calc(100% - ' + bar.getBoundingClientRect().bottom + 'px)';
+    }
   }, true);
   function track(event) {
     if (!press?.key || event.pointerId !== press.id) return;
@@ -220,17 +237,25 @@ if (connected) (() => {
     const x = event.clientX, y = event.clientY;
     if (event.type === 'pointercancel' || Math.hypot(x - press.x, y - press.y) > 8 ||
         x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) press.cancelled = true;
+    if (press.cancelled) releaseBar();
+    else if (event.type === 'pointerup' && press.bar) {
+      const ended = press;
+      // A browser may suppress click altogether after a touch.
+      setTimeout(() => { if (press === ended) releaseBar(); }, 500);
+    }
   }
   for (const type of ['pointermove','pointerup','pointercancel']) window.addEventListener(type, track, true);
   window.addEventListener('click', event => {
+    if (event.detail) releaseBar();
     const button = event.target.closest?.('[data-phone],.nav-record,[data-rl-action="lecture-start"]');
     if (!button) return;
     // Even before the first grant the website can paint a cached diary button.
     // Consume that gesture now. Never replay it after a later bind.
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (button.matches('.nav-record') && event.detail && press &&
+    if (event.detail && press && (press.key || button.matches('.nav-record,[data-phone=pause]')) &&
         (press.key !== button || press.cancelled || press.take !== take?.id)) return;
+    if (button.dataset.phone === 'pause' && event.detail && press && press.paused !== take?.paused) return;
     if (!owner || owner !== window.__recordingOwner()) {
       hint('录音还没准备好，请稍后再点一次');
       return;
