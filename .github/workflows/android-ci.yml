@@ -686,7 +686,7 @@ jobs:
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
-    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag != 'legacy-5.3.5'))
     permissions:
       contents: read
       actions: read
@@ -921,7 +921,7 @@ jobs:
         if: always() && hashFiles('validation/updater/*.png') != ''
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.5'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'legacy-5.3.5'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

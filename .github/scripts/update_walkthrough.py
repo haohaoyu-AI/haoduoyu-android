@@ -135,7 +135,10 @@ def tap(labels, timeout=35):
         xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
         if not xml.startswith("<"):
             return False
-        for e in ET.fromstring(xml).iter():
+        root = ET.fromstring(xml)
+        print("Synthetic UI", [(e.get("class"), e.get("text", "")[:22])
+                for e in root.iter() if e.get("text") and e.get("package") in {PKG, "com.android.packageinstaller"}][:10], flush=True)
+        for e in root.iter():
             if e.get("text", "").lower() in labels and e.get("clickable") == "true":
                 x, y, u, v = map(int, re.findall(r"\d+", e.get("bounds")))
                 shell(f"input tap {(x+u)//2} {(y+v)//2}")
@@ -211,21 +214,29 @@ def legacy(path):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=UTF-8")
             self.end_headers()
-            self.wfile.write(b"""<meta name="haoduoyu-shell-version" content="fixture">
+            self.wfile.write(b"""<!doctype html><html><head><meta name="haoduoyu-shell-version" content="fixture">
                 <meta name="viewport" content="width=device-width">
-                <body class="shell" data-user="fixture"><main id="main">
+                </head><body class="shell" data-user="fixture"><main id="main">
                 <section><div id="offline-settings-entry"></div></section></main>
                 <script>let timer = setInterval(() => {
                     let button = document.querySelector('[data-update]');
-                    if (button) { clearInterval(timer); button.click(); }
-                }, 250)</script>""")
+                    if (button) { clearInterval(timer); fetch('/found'); button.click();
+                      setInterval(() => { if (document.hasFocus()) {fetch('/retry');button.click();} }, 15000);
+                    }
+                }, 250)</script></body></html>""")
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", path)
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
-    tap({"现在更新"})
+    try:
+        tap({"现在更新"}, 80)
+    except Exception:
+        print(shell("logcat -d -s HaoduoyuPwa:I chromium:E AndroidRuntime:E | tail -16"))
+        print(shell("dumpsys connectivity | grep -E 'Active default|Transports:' | head -6"))
+        print("Public API", subprocess.getoutput("curl -s -o /dev/null -w '%{http_code}' https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"))
+        raise
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.3.5" in shell(f"dumpsys package {PKG}"))
