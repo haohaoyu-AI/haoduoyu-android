@@ -195,6 +195,8 @@ jobs:
           fc-cache -f > /dev/null
           python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0 uiautomator2==3.2.10
           python -m playwright install --with-deps chromium
+      - name: Verify pause and resume with fast, delayed and missing replies
+        run: python .github/scripts/recorder_controls.py "${{ runner.temp }}/candidate/app-cloudPreview.apk"
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

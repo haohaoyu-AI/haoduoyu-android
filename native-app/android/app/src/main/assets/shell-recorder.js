@@ -5,6 +5,7 @@ if (connected) (() => {
   const command = (action, fields = {}) => port.postMessage(JSON.stringify({type:'lecture', action, ...fields}));
   let owner, take, timer, selected, choosing, opening, confirmed = new Set();
   let stopAllowedAt = 0;
+  let lastToggle;
   window.__recordingOwner = () => {
     try {
       const me = JSON.parse(localStorage.getItem('haoduoyu.session.v1'))?.me;
@@ -151,6 +152,7 @@ if (connected) (() => {
     resetClock();
     owner = take = choosing = opening = null;
     stopAllowedAt = 0;
+    lastToggle = null;
     confirmed.clear();
     pendingUploads = [];
     find('#phone-uploads')?.remove();
@@ -280,8 +282,14 @@ if (connected) (() => {
       }
       return;
     }
-    if (action === 'pause' && take) command(take.paused ? 'resume' : 'pause', {id:take.id});
-    else if (choosing) {
+    if (action === 'pause' && take) {
+      // A fast reply flips the button, a slow reply leaves it unchanged.
+      // Guard both directions across redraws, without waiting for a reply to retry.
+      const now = performance.now(), id = take.id;
+      if (take.finishing || (lastToggle?.id === id && now < lastToggle.until)) return;
+      command(take.paused ? 'resume' : 'pause', {id});
+      lastToggle = {id, until:now + 500};
+    } else if (choosing) {
       const id = choosing.id;
       if (action === 'kind') { selected = button.dataset.mode; ask(choosing); }
       if (action === 'drop' || action === 'cancel') ask(choosing, action === 'drop');
