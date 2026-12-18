@@ -13,6 +13,9 @@ import xyz.haoduoyu.personal.BuildConfig;
 public final class UpdateWorker extends Worker implements UpdateTransfer.Observer {
     static final String WAIT = "等待 Wi-Fi", QUEUED = "等待网络", DOWN = "正在下载", VERIFY = "正在校验",
             READY = "校验通过，可以安装", FAILED = "下载或校验失败", RETRY = "下载中断，稍后自动重试";
+    // Wake promptly while the process lives. WorkManager remains the durable fallback
+    // after process death or reboot. Never bind a socket to a physical network.
+    private static ConnectivityManager.NetworkCallback waiting;
     private static final Object FILE_LOCK = new Object();
     private final SharedPreferences p;
     private final ConnectivityManager cm;
@@ -42,6 +45,30 @@ public final class UpdateWorker extends Worker implements UpdateTransfer.Observe
         return cm != null && wifi(cm.getNetworkCapabilities(cm.getActiveNetwork()));
     }
 
+    private static synchronized void watchWifi(Context context) {
+        if (waiting != null) return;
+        Context app = context.getApplicationContext();
+        ConnectivityManager manager = app.getSystemService(ConnectivityManager.class);
+        if (manager == null) return;
+        waiting = new ConnectivityManager.NetworkCallback() {
+            @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
+                if (!wifi(caps)) return;
+                synchronized (UpdateWorker.class) {
+                    if (waiting != this) return;
+                    waiting = null;
+                    manager.unregisterNetworkCallback(this);
+                    SharedPreferences prefs = AppUpdate.prefs(app);
+                    if (WAIT.equals(prefs.getString("state", "")) && wifi(app)) {
+                        prefs.edit().putString("state", QUEUED).apply();
+                        enqueue(app, prefs, true);
+                    }
+                }
+            }
+        };
+        try { manager.registerDefaultNetworkCallback(waiting); }
+        catch (RuntimeException unavailable) { waiting = null; }
+    }
+
     static synchronized void schedule(Context c, boolean mobile, boolean replace) {
         SharedPreferences p = AppUpdate.prefs(c);
         if (replace) {
@@ -49,6 +76,11 @@ public final class UpdateWorker extends Worker implements UpdateTransfer.Observe
                     .putBoolean("mobile", mobile).putLong("speed", 0)
                     .putString("state", mobile || wifi(c) ? QUEUED : WAIT).apply();
         }
+        if (WAIT.equals(p.getString("state", ""))) watchWifi(c);
+        enqueue(c, p, replace);
+    }
+
+    private static void enqueue(Context c, SharedPreferences p, boolean replace) {
         Data input = new Data.Builder().putString("task", p.getString("task", ""))
                 .putBoolean("mobile", p.getBoolean("mobile", false)).build();
         OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(UpdateWorker.class)
@@ -95,10 +127,14 @@ public final class UpdateWorker extends Worker implements UpdateTransfer.Observe
     }
 
     @Override public void onStopped() {
-        stopReading();
+        interrupted = true;
+        new Thread(transfer::cancel, "update-disconnect").start();
         synchronized (UpdateWorker.class) {
-            if (current() && DOWN.equals(p.getString("state", "")))
-                p.edit().putString("state", mobile ? QUEUED : WAIT).putLong("speed", 0).apply();
+            if (current() && (DOWN.equals(p.getString("state", "")) || VERIFY.equals(p.getString("state", "")))) {
+                p.edit().putString("state", mobile ? QUEUED : WAIT).putLong("speed", 0)
+                        .putLong("bytes", transfer.savedBytes(p.getLong("bytes", 0))).apply();
+                if (!mobile) watchWifi(getApplicationContext());
+            }
         }
     }
 
@@ -124,11 +160,12 @@ public final class UpdateWorker extends Worker implements UpdateTransfer.Observe
             } catch (Exception error) {
                 if (!current()) return Result.success();
                 if (!mobile && (interrupted || !wifi(c))) {
-                    publish(p.edit(), WAIT);
+                    publish(p.edit().putLong("bytes", transfer.savedBytes(p.getLong("bytes", 0))), WAIT);
+                    watchWifi(c);
                     return Result.retry();
                 }
                 int failures = p.getInt("failures", 0) + 1;
-                boolean retry = failures <= 3;
+                boolean retry = failures <= 3 && !(error instanceof UpdateTransfer.Invalid);
                 publish(p.edit().putInt("failures", failures), retry ? RETRY : FAILED);
                 return retry ? Result.retry() : Result.failure();
             } finally {

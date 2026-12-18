@@ -68,7 +68,7 @@ public final class AppUpdate {
                     else show(a);
                 } else remind(a);
             } else if (!FAILED.equals(state)) {
-                schedule(a, false, WAIT.equals(state) && wifi(a));
+                schedule(a, false, false);
             }
         } else if (p.contains("version")) {
             String file = p.getString("file", "");

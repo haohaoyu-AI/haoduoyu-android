@@ -36,6 +36,19 @@ def prepare():
                 if (AppUpdate.prefs(this).contains("task")) AppUpdate.checkNow(this);
             }, 2200);''')
     change("UpdateTransfer", 'source.connect(url)', 'source.connect(new URL("' + ROOT + '" + url.getPath()))')
+    # Observe rendered Views in the disposable pair. Never log screen contents.
+    change("AppUpdate", "box.postDelayed(this, 400);", '''
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                if (total > 0 && bar.isShown() && bar.getGlobalVisibleRect(bounds)
+                        && info.getGlobalVisibleRect(bounds) && state.getGlobalVisibleRect(bounds)
+                        && !bar.isIndeterminate() && bar.getProgress() == bytes * 100 / total
+                        && info.getText().toString().startsWith(bar.getProgress() + "%")
+                        && info.getText().toString().contains(amount(bytes) + " / " + amount(total))
+                        && state.getText().toString().equals(status)
+                        && (!DOWN.equals(status) || info.getText().toString().contains("/s"))) {
+                    android.util.Log.i("UpdateViews", status + "|" + bytes + "|" + bar.getProgress());
+                }
+                box.postDelayed(this, 400);''')
     # Hold the verification label long enough for a screenshot on a fast emulator.
     change("UpdateWorker", "publish(p.edit(), VERIFY);", "publish(p.edit(), VERIFY); SystemClock.sleep(3000);")
 
@@ -117,7 +130,7 @@ def shot(name):
     (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
-def tap(labels):
+def tap(labels, timeout=35):
     def find():
         xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
         if not xml.startswith("<"):
@@ -128,7 +141,7 @@ def tap(labels):
                 shell(f"input tap {(x+u)//2} {(y+v)//2}")
                 return True
         return False
-    wait(find, 35)
+    wait(find, timeout)
 
 
 def exercise():
@@ -145,7 +158,7 @@ def exercise():
     assert not requests
     shot("waiting")
     shell("svc wifi enable")
-    progress = state("正在下载")
+    state("正在下载")
     wait(lambda: int(prefs().get("bytes", 0)) > 3000000)
     shot("progress")
     shell("svc wifi disable")
@@ -170,15 +183,60 @@ def exercise():
     assert ready["sha"] == sha and int(ready["bytes"]) == len(apk)
     assert requests == [0, paused], requests
     shot("ready")
+    views = shell("logcat -d -v raw -s UpdateViews:I")
+    def samples(label):
+        return [(int(b), int(percent)) for b, percent in re.findall(label + r"\|(\d+)\|(\d+)", views)]
+    points = samples("正在下载")
+    assert len({percent for b, percent in points if 0 < percent < 100}) >= 2, points
+    assert all(b * 100 // len(apk) == percent for b, percent in points)
+    assert any(b == paused for b, _ in samples("等待 Wi-Fi")), samples("等待 Wi-Fi")
+    assert (len(apk), 100) in samples("正在校验")
+    assert (len(apk), 100) in samples("校验通过，可以安装")
+    print("Visible ProgressBar, percent, amounts, speed, pause, verifying and ready passed", points)
+
     tap({"安装"})
     tap({"update", "install", "更新", "安装"})
     wait(lambda: "versionName=5.3.6" in shell(f"dumpsys package {PKG}"))
     print("Real system installer completed", sha, requests, flush=True)
 
 
+
+def legacy(path):
+    # Published APK, original update code and real public GitHub assets.
+    # Only the website is an isolated empty shell with a settings anchor.
+    global PKG
+    PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+    class Settings(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=UTF-8")
+            self.end_headers()
+            self.wfile.write(b"""<meta name="haoduoyu-shell-version" content="fixture">
+                <meta name="viewport" content="width=device-width">
+                <body class="shell" data-user="fixture"><main id="main">
+                <section><div id="offline-settings-entry"></div></section></main>
+                <script>let timer = setInterval(() => {
+                    let button = document.querySelector('[data-update]');
+                    if (button) { clearInterval(timer); button.click(); }
+                }, 250)</script>""")
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
+    OUT.mkdir(parents=True, exist_ok=True)
+    adb("reverse", "tcp:8797", "tcp:8797")
+    adb("install", path)
+    shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    launch()
+    tap({"现在更新"})
+    shot("legacy-download")
+    tap({"update", "install", "更新", "安装"}, 150)
+    wait(lambda: "versionName=5.3.5" in shell(f"dumpsys package {PKG}"))
+    print("Official 5.3.3 to 5.3.5 via legacy in-app download and Android installer passed")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
         prepare()
+    elif sys.argv[1] == "legacy":
+        legacy(sys.argv[2])
     else:
         apk = Path(sys.argv[2]).read_bytes()
         sha = hashlib.sha256(apk).hexdigest()

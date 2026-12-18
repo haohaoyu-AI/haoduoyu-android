@@ -30,6 +30,12 @@ final class UpdateTransfer {
     private final Source source;
     private final Observer observer;
     private volatile HttpURLConnection active;
+    private volatile File partial;
+
+    long savedBytes(long previous) {
+        File file = partial;
+        return file == null ? previous : file.length();
+    }
 
     UpdateTransfer(Source source, Observer observer) {
         this.source = source;
@@ -114,7 +120,7 @@ final class UpdateTransfer {
         } catch (NumberFormatException bad) { return -1; }
     }
 
-    private long download(String url, File part, File validator, long size) throws IOException {
+    long download(String url, File part, File validator, long size) throws IOException {
         String tag = validator.isFile() ? new String(Files.readAllBytes(validator.toPath()), "UTF-8") : "";
         long count = tag.matches("\"[^\"]+\"") ? part.length() : 0;
         if (size > 0 && count >= size) count = 0;
@@ -171,6 +177,7 @@ final class UpdateTransfer {
         File dir = new File(context.getNoBackupFilesDir(), "updates");
         Files.createDirectories(dir.toPath());
         File part = new File(dir, sha + ".part.apk"), validator = new File(dir, sha + ".etag");
+        partial = part;
         File ready = new File(dir, sha + ".apk");
         File[] old = dir.listFiles();
         if (old != null) for (File file : old) if (!file.getName().startsWith(sha + ".")) file.delete();
