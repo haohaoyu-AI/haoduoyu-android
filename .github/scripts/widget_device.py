@@ -23,7 +23,7 @@ phone.OUT = OUT
 
 def snap(name):
     (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
-    phone.ui_nodes(save_as=name)
+    return phone.ui_nodes(save_as=name)
 
 
 def wait_node(matches):
@@ -38,6 +38,56 @@ def wait_node(matches):
 def click(node):
     l, t, r, b = phone.bounds(node)
     phone.tap((l + r) // 2, (t + b) // 2)
+
+
+def launcher(locked=False):
+    # The launcher and the shade can show identical text during HOME/collapse.
+    view = "live_locked" if locked else "live_heading"
+    text = "请回 App 登录后查看" if locked else "今日待办 · 4"
+    return wait_node(lambda n: n.get("package") == phone.PKG and n.get("clickable") == "true"
+                     and n.get("resource-id") == phone.PKG + ":id/" + view
+                     and (text in n.get("text", "") if locked else text == n.get("text")))
+
+
+def open_daily(node, label):
+    click(node)
+    # The WebView keeps its DOM when the activity is stopped.
+    phone.wait_value(lambda: phone.dom("document.visibilityState === 'visible' && !!document.querySelector('#todo-form')"),
+                     True, label)
+
+
+def has_notice(number):
+    return f"|{phone.PKG}|{number}|" in phone.sh("cmd notification list")
+
+
+def surface_prefs():
+    # Never save the preferences or log account identifiers.
+    path = f"/data/user/0/{phone.PKG}/shared_prefs/today-surfaces.xml"
+    for _ in range(3):
+        try:
+            return ET.fromstring(phone.sh("cat " + path, check=False))
+        except ET.ParseError:
+            # SharedPreferences can be replacing the file as the worker writes.
+            continue
+    raise AssertionError("Cannot read launcher preferences")
+
+
+def verify_focus(owner, expected):
+    with urlopen(phone.HOST + "/api/v1/focus/current") as response:
+        session = json.load(response)["data"]["session"]
+    assert session and expected.items() <= session.items(), "fixture focus is not running for this todo"
+
+    def synced():
+        prefs = surface_prefs()
+        if (prefs.findtext("./string[@name='site-owner']") != owner
+                or prefs.find("./boolean[@name='site-signed-out']").get("value") != "false"):
+            return "wrong owner or locked"
+        current = json.loads(prefs.findtext("./string[@name='focus']", "{}")).get("session")
+        if not current or not expected.items() <= current.items():
+            return "missing or stale native focus"
+        return "posted" if has_notice(7914) else "native focus not posted"
+
+    phone.wait_value(synced, "posted", "protected focus sync")
 
 
 def shade_nodes(runner):
@@ -56,20 +106,34 @@ def shade_nodes(runner):
     return list(node(json.loads(base64.b64decode(match[1]))).iter("node"))
 
 
-def notification_action(runner, title_prefix, action, screenshot=None, before_click=None):
+def notification_action(runner, title, action, screenshot=None, before_click=None):
+    row_id = "com.android.systemui:id/expandableNotificationRow"
+
+    def contents(row):
+        # A group summary must never pair one child's title with another child's action.
+        for child in row:
+            if child.get("resource-id") != row_id:
+                if child.get("visible") == "true":
+                    yield child
+                yield from contents(child)
+
     deadline = time.monotonic() + 45
+    rows = []
     while time.monotonic() < deadline:
         nodes = shade_nodes(runner)
+        rows = [n for n in nodes if n.get("resource-id") == row_id]
+        if not rows:
+            # HOME can win the transition and close the shade after the first request.
+            phone.sh("cmd statusbar expand-notifications")
+            continue
         # Android can collapse both the app's notification group and its individual child.
         # Search inside the smallest row containing this title before considering its parent.
-        for row in reversed(nodes):
-            if not row.get("resource-id", "").endswith("/expandableNotificationRow"):
-                continue
-            children = list(row.iter("node"))
-            if not any(n.get("text", "").startswith(title_prefix) for n in children):
-                continue
-            control = next((n for n in children if n.get("text") == action), None)
-            if control is not None:
+        for row in reversed(rows):
+            children = list(contents(row))
+            matched = any(n.get("resource-id") == "android:id/title" and n.get("text") == title for n in children)
+            control = next((n for n in children if n.get("resource-id") == "android:id/action0"
+                            and n.get("text") == action), None)
+            if matched and control is not None:
                 if screenshot:
                     (OUT / (screenshot + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
                     ET.ElementTree(nodes[0]).write(OUT / (screenshot + ".xml"), encoding="utf-8")
@@ -77,27 +141,36 @@ def notification_action(runner, title_prefix, action, screenshot=None, before_cl
                     before_click()
                 click(control)
                 return
+            if not matched and not any(n.get("resource-id") == "android:id/app_name_text"
+                                       and n.get("text") == "好多鱼·新版" for n in children):
+                continue
             expand = next((n for n in children if n.get("resource-id") == "android:id/expand_button"
                            and n.get("content-desc") == "展开"), None)
             if expand is not None:
                 click(expand)
                 break
-    raise AssertionError(f"Notification action missing: {title_prefix}, {action}")
+    raise AssertionError(f"Notification action missing: {title}, {action}, SystemUI rows={len(rows)}, "
+                         f"focus posted={has_notice(7914)}")
 
 
 def assert_locked_shade(name):
+    phone.wait_value(lambda: has_notice(7914), False, "focus notification removed")
+    assert has_notice(7913), "locked today notification missing"
     phone.sh("cmd statusbar expand-notifications")
-    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
-    visible = " ".join(n.get("text","") + " " + n.get("content-desc","") for n in phone.ui_nodes())
+    def locked(n):
+        return n.get("package") == "com.android.systemui" and "请回 App 登录后查看" in n.get("text","")
+    wait_node(locked)
+    nodes = snap(name)
+    assert any(locked(n) for n in nodes), "lost locked SystemUI notification"
+    visible = " ".join(phone.node_labels(nodes))
     for stale in ("widget-tag-test", "合成过期专注", "模拟器新增待办", "回复编辑", "＋待办", "开始专注"):
         assert stale not in visible, (name, stale)
-    snap(name)
     phone.sh("cmd statusbar collapse")
+    launcher(locked=True)
 
 
 def candidate_recording(login):
     # Website 177: sign out mid-take and compare the sealed AAC file with the server copy.
-    phone.root_adb()
     phone.set_network(True)
     phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
     phone.adb("emu", "avd", "hostmicon", check=False)
@@ -118,10 +191,8 @@ def candidate_recording(login):
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-recordings .rl-list')"), True, "library")
     assert phone.tap_web('.nav-record')
     phone.wait_value(lambda: bool(phone.visible_box('#phone-pause')), True, "native capture running")
-    prefs = "/data/user/0/" + phone.PKG + "/shared_prefs/today-surfaces.xml"
     def locked():
-        # Never persist the preference file. Only read its lock and generation.
-        xml = ET.fromstring(phone.sh("cat " + prefs))
+        xml = surface_prefs()
         return (xml.find("./boolean[@name='site-signed-out']").get("value") == "true",
                 int(xml.find("./long[@name='site-epoch']").get("value")))
     phone.wait_value(lambda: locked()[0], False, "launcher restored before cross-tab logout")
@@ -142,7 +213,7 @@ def candidate_recording(login):
     phone.dom("new BroadcastChannel('haoduoyu-site-login').postMessage('signed-out')")
     phone.wait_value(lambda: locked()[0] and locked()[1] > epoch, True, "broadcast invalidated stale actions")
     phone.sh("input keyevent KEYCODE_HOME")
-    wait_node(lambda n: "请回 App 登录后查看" in n.get("text", ""))
+    launcher(locked=True)
     assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办") for n in phone.ui_nodes())
     snap("broadcast-offline-locked")
     assert_locked_shade("broadcast-offline-shade")
@@ -200,6 +271,7 @@ def main(apk, debug_apk, tests):
     badging = (OUT / "apk-badging.txt").read_text()
     phone.PKG = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
     phone.prepare_phone()
+    phone.root_adb()
     phone.sh("wm size 1080x1920")
     phone.sh("wm density 360")
     phone.adb("install", "-r", apk)
@@ -318,48 +390,45 @@ def main(apk, debug_apk, tests):
 
     # Switch this same isolated Worker to website 177 login. Its server-side fixture supplies
     # the synthetic session. The actual WebView fetch bridge must lock the launcher.
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
-    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily before logout")
+    open_daily(wait_node(lambda n: n.get("text") == "今日待办 · 1"), "daily before logout")
     def login():
         with urlopen(Request(phone.HOST + "/__widget_login", method="POST")) as response:
             assert response.status == 204
     login()
-    assert phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.login && x.data.recordingScope.length===64)")
+    owner = phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.login && x.data.recordingScope)")
+    assert re.fullmatch("[0-9a-f]{64}", owner)
     phone.sh("input keyevent KEYCODE_HOME")
-    wait_node(lambda n: n.get("text") == "今日待办 · 4")
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 4"))
-    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "signed in before logout")
+    open_daily(launcher(), "signed in before logout")
     assert phone.dom("fetch('/api/v1/auth/sign-out',{method:'POST',headers:{'X-Public-Business':'1'}}).then(r=>r.status)") == 200
     phone.sh("input keyevent KEYCODE_HOME")
-    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
+    launcher(locked=True)
     assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", first) for n in phone.ui_nodes())
     snap("desktop-locked")
     assert_locked_shade("notification-locked")
     login()
-    # The notification shade can still intercept the tap while collapsing.
-    # Reacquire the clickable RemoteView from the launcher after it regains focus.
-    click(wait_node(lambda n: "请回 App 登录后查看" in n.get("text","")
-                    and n.get("clickable") == "true" and n.get("package") != "com.android.systemui"))
-    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "same owner")
+    open_daily(launcher(locked=True), "same owner")
     phone.sh("input keyevent KEYCODE_HOME")
-    wait_node(lambda n: n.get("text") == "今日待办 · 4")
+    launcher()
     snap("desktop-restored")
     # Expire the actual synthetic session while the pause button is visible.
     # No WebView logout signal: the native focus worker must hide both surfaces.
+    focus = {"id":str(uuid4()), "todo_id":added["id"], "todo_text":"合成过期专注"}
+    expected = dict(focus, status="running", planned_seconds=1500)
     with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
-                         data=json.dumps({"id":str(uuid4()), "todo_id":added["id"], "todo_text":"合成过期专注",
-                                          "planned_minutes":25}).encode(),
-                         headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
-        pass
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 4"))
-    phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily before expiry")
+                         data=json.dumps(dict(focus, planned_minutes=25)).encode(),
+                         headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})) as response:
+        assert expected.items() <= json.load(response)["data"].items(), "protected focus creation failed"
+    open_daily(launcher(), "daily before expiry")
+    verify_focus(owner, expected)
+    phone.report["protected_focus"] = {"running":True, "native_owner_and_session_match":True, "notification":7914}
+    phone.save_report()
     phone.sh("input keyevent KEYCODE_HOME")
+    launcher()
     phone.sh("cmd statusbar expand-notifications")
-    phone.wait_value(lambda: any("合成过期专注" in n.get("text","") for n in shade_nodes(runner)),
-                     True, "protected focus shown")
-    # Wait until the action is expanded and its coordinates captured. Expiring
-    # before probing the shade lets a background refresh remove the button first.
+    # Prove the full title and pause action in the same SystemUI row before expiring.
+    # A separate text-only probe misses collapsed groups and can read the launcher.
     def expire():
+        assert has_notice(7914), "protected focus disappeared before expiry"
         with urlopen(Request(phone.HOST + "/__widget_expire", method="POST")) as response:
             assert response.status == 204
     since = len(phone.fixture_calls())
@@ -367,7 +436,6 @@ def main(apk, debug_apk, tests):
     phone.wait_value(lambda: any(c["path"] == "/api/v1/auth/me" and c["status"] == 401
                                  for c in phone.fixture_calls()[since:]), True, "expired session rejected")
     assert_locked_shade("notification-expired")
-    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
     snap("desktop-expired")
     phone.report["widget_login"] = {"web_commit": os.environ["WEB_COMMIT"], "synthetic_session": "loopback",
                                     "logout_hidden": True, "same_owner_restored": True, "expired_focus_hidden": True}
