@@ -1,4 +1,4 @@
-"""Signed 5.3.1 -> candidate, real mic service + loopback Worker. Only model replies are synthetic."""
+"""Signed 5.3.1 -> 5.3.3 -> candidate, real mic service + loopback Worker. Only model replies are synthetic."""
 import argparse
 import hashlib
 import json
@@ -347,8 +347,8 @@ def version(expected, name):
     return P.sh("stat -c %u /data/user/0/" + P.PKG).strip()
 
 
-def delayed_grant():
-    # A real 5.3.1 cache can paint the diary button before the first native grant.
+def delayed_grant(draft):
+    # A cached session can paint the diary button before the first native grant.
     assert V.fixture("/__lecture-signal")["slowFlag"]
     V.wait_for(lambda: P.visible_box(".nav-record"), bool, "cached recorder button")
     P.dom("""window.micOpens = 0;
@@ -359,12 +359,12 @@ def delayed_grant():
     assert "稍后再点" in (P.dom("document.querySelector('#phone-record-hint')?.innerText") or "")
     screen("02-not-ready")
     V.fixture("/__lecture-signal?slow=0", "POST")
-    V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "delayed grant", 45)
+    V.wait_for(lambda: P.visible_box("#phone-choice .rl-kind:not(:disabled)"), bool, "delayed grant", 45)
     time.sleep(1)
     assert P.dom("window.micOpens") == 0
     assert not P.dom("!!document.querySelector('.nav-record.is-recording,#phone-pause')")
     assert "|" + P.PKG + "|528|" not in P.sh("cmd notification list")
-    assert not P.sh("ls " + lessons + " 2>/dev/null", check=False).strip()
+    assert P.sh("ls " + lessons).split() == [draft]
     info["delayed_grant"] = {"web_opens":0, "automatic_start":False}
     P.save_report()
 
@@ -396,11 +396,46 @@ def exercise(args):
     see("window.oldVoice", "finished")
     assert P.dom("JSON.parse(localStorage.getItem('haoduoyu.session.v1')).diaryPage === true")
     assert not P.dom("localStorage.getItem('haoduoyu:lecture:public-business')")
+    assert "Success" in P.adb("install", "-r", args.previous, timeout=240)
+    P.sh(f"pm grant {P.PKG} android.permission.POST_NOTIFICATIONS")
+    P.launch("previous", extra=P.EMULATOR_HOST)
+    P.wait_for_worker()
+    assert info["uid"] == version("5.3.3", "01-previous")
+    V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "5.3.3 diary")
+    time.sleep(2)
+    start_take()
+    click("pause")
+    see(status, "已暂停")
+    click("pause")
+    see(status, "录音中")
+    time.sleep(2)
+    tap(".nav-record")
+    see("document.querySelector('#phone-choice')?.innerText", "长录音")
+    draft = P.sh("ls " + lessons).strip()
+    original = read_row(draft)
+    assert original["mode"] == "pick" and original["ended"] and len(original["files"]) == 2
+    assert not any(c.get("id") == draft for c in P.fixture_calls())
+    # Model a cold grant with a cached diary and a pending choice on the disposable AVD.
+    P.dom("Object.keys(localStorage).filter(k => k.startsWith('haoduoyu:lecture:')).forEach(k => localStorage.removeItem(k))")
     assert "Success" in P.adb("install", "-r", args.apk, timeout=240)
     info["install"] = "adb install -r"
     V.fixture("/__lecture-signal?slow=1", "POST")
     P.launch("after", extra=P.EMULATOR_HOST)
-    delayed_grant()
+    delayed_grant(draft)
+    see("document.querySelector('#phone-choice')?.innerText", "长录音")
+    upgraded = read_row(draft)
+    assert upgraded["mode"] == "pick" and upgraded["files"] == original["files"]
+    assert upgraded["owner"] == original["owner"] and upgraded["saved"] == original["saved"]
+    for seq, meta in enumerate(upgraded["files"], 1):
+        data = subprocess.check_output(["adb", "exec-out", "cat", f"{lessons}/{draft}/{seq}.m4a"])
+        assert hashlib.sha256(data).hexdigest() == meta["sha"]
+    assert not any(c.get("id") == draft for c in P.fixture_calls())
+    screen("02-upgraded-draft")
+    V.fixture("/__lecture", "POST")
+    tap('[data-phone=kind][data-mode="long"]')
+    click("done")
+    verify_upload(draft)
+    info["original_draft_533"] = {"parts":2, "ms":upgraded["saved"], "verified":True}
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
@@ -437,6 +472,7 @@ def exercise(args):
     print("Virtual microphone:", info["input"], flush=True)
     V.fixture("/__lecture", "POST")
     V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "authenticated diary")
+    known = set(P.sh("ls " + lessons).split())
     # Deliberately synthesize a click after moving away and back. Both the
     # native command and the site's MediaRecorder must remain idle.
     assert P.dom("""(() => {
@@ -450,8 +486,21 @@ def exercise(args):
     })()""")
     time.sleep(1)
     assert not P.dom("!!document.querySelector('#phone-pause')")
-    assert not P.sh("ls " + lessons + " 2>/dev/null", check=False).strip()
+    assert set(P.sh("ls " + lessons).split()) == known
+    # Force the second tap at the tricky boundary, after the native snapshot
+    # cleared "opening" but before the double-tap interval has elapsed.
+    P.dom("""(() => {
+      const receive = window.__phoneRecorder;
+      window.__phoneRecorder = snapshot => {
+        receive(snapshot);
+        if (!snapshot?.rows?.some(r => r.active)) return;
+        window.__phoneRecorder = receive;
+        document.querySelector('.nav-record').click();
+        window.secondTap = true;
+      };
+    })()""")
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
+    assert P.dom("window.secondTap") is True
     assert P.visible_box("#phone-words")
     if not info["preview"]:
         see("document.querySelector('#phone-words')?.innerText", "原声继续录制")
@@ -463,7 +512,7 @@ def exercise(args):
     assert P.dom("window.micOpens") == 0
     time.sleep(4)
     screen("05-record")
-    key = P.sh("ls " + lessons).strip()
+    key, = set(P.sh("ls " + lessons).split()) - known
     before = P.dom(clock)
     # This disposable CI image normally wakes directly to the launcher. Enable its
     # swipe screen, without setting credentials or changing any notification policy.
@@ -512,7 +561,7 @@ def exercise(args):
     screen("11-library")
     # A cancelled discard must keep the original choice, and a confirmed one must never reach the server.
     start_take()
-    discard = next(k for k in P.sh("ls " + lessons).split() if k != key)
+    discard, = set(P.sh("ls " + lessons).split()) - known - {key}
     tap(".nav-record")
     click("drop")
     click("cancel")
@@ -557,12 +606,17 @@ def exercise(args):
 
 def exercise_recovery():
     known = set(P.sh("ls " + lessons).split())
-    start_take()
-    key = next(k for k in P.sh("ls " + lessons).split() if k not in known)
-    folder = lessons + "/" + key
-    P.sh("input keyevent KEYCODE_HOME")
+    # No wait for a timer or service snapshot before locking.
+    assert P.tap_web(".nav-record")
     P.sh("input keyevent KEYCODE_SLEEP")
     try:
+        key = V.wait_for(lambda: next((k for k in P.sh("ls " + lessons).split() if k not in known), None),
+                         bool, "instant lock still starts the original")
+        folder = lessons + "/" + key
+        time.sleep(3)
+        assert "OfflineCaptionService" not in P.sh("dumpsys activity services " + P.PKG)
+        assert "|" + P.PKG + "|528|" in P.sh("cmd notification list")
+        info["instant_lock"] = True
         V.wait_for(lambda: read_row(key)["saved"], lambda ms: ms >= 300000, "locked file rotation", 480, 4)
         time.sleep(6)
     finally:
@@ -644,6 +698,17 @@ def exercise_encoding():
     P.sh("chmod 644 /data/local/tmp/counting.pcm")
     raw.unlink()
     started = time.monotonic()
+    # Deny the decoder process microphone use at the app-op level. PCM is
+    # supplied by this synthetic test only. Restore the isolated debug app for AAC.
+    P.sh(f"cmd appops set {pkg} RECORD_AUDIO deny")
+    try:
+        captions = "xyz.haoduoyu.personal.pwa.OfflineCaptionTest"
+        result = P.sh(f"am instrument -w -e class {captions} {runner}", timeout=120)
+        (OUT / "offline-captions.txt").write_text(result)
+        assert "OK (1 test)" in result, result
+        info["offline_mandarin"] = {"silence_seconds":31, "new_mic_clients":0, "chinese":True}
+    finally:
+        P.sh(f"cmd appops set {pkg} RECORD_AUDIO allow")
     probe = "xyz.haoduoyu.personal.pwa.LectureEncodingTest"
     output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=1200)
     (OUT / "encoding-test.txt").write_text(output)
@@ -686,7 +751,7 @@ def exercise_encoding():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for name in ("apk", "old", "web-commit", "probe"):
+    for name in ("apk", "old", "previous", "web-commit", "probe"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)

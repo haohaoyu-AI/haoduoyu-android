@@ -285,7 +285,7 @@ public final class PwaShellActivity extends Activity {
                                     if ("bind".equals(data.optString("action"))) bindRecorder(data);
                                     else lectureCommand(data);
                                 }
-                                else if ("preview".equals(data.optString("type")) && Build.VERSION.SDK_INT >= 33
+                                else if ("preview".equals(data.optString("type"))
                                         && resumed && hasMicrophone() && !LectureService.running()) {
                                     if ("start".equals(data.optString("action"))) {
                                         if (preview != null) preview.stop();
@@ -582,7 +582,9 @@ public final class PwaShellActivity extends Activity {
                 return;
             }
             if (!lectures.owns(row)) return;
-            if ("choose".equals(action)) {
+            if ("retry-captions".equals(action)) {
+                LectureService.retryCaptions(id);
+            } else if ("choose".equals(action)) {
                 if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
                 LectureService.control(lectures, id, "finish".equals(action));

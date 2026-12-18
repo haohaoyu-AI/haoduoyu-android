@@ -21,10 +21,16 @@ public final class LectureService extends Service {
     private LectureCapture capture;
     private LectureCaptions captions;
 
+    // Only requested by the resumed, owner-bound document. Service startup
+    // may complete *after* onPause. It never attaches a decoder on its own.
     static JSONObject captions(String id) {
         if (!owns(id)) return null;
         if (live.capture != null) live.captions.attach(live.capture, live.main);
         return live.captions.snapshot();
+    }
+
+    static void retryCaptions(String id) {
+        if (recording(id)) live.captions.retry();
     }
 
     static void hideCaptions() {
@@ -99,7 +105,7 @@ public final class LectureService extends Service {
             store.update(id, "tip", "");
         } catch (IOException e) { shutdown(); return; }
         capture = new LectureCapture(store, id);
-        captions.attach(capture, main);
+        captions.retry();
         began = System.currentTimeMillis() - capture.elapsed;
         LectureCapture active = capture;
         new Thread(() -> {

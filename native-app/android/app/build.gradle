@@ -3,6 +3,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'xyz.haoduoyu.personal'
     compileSdk 35
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildToolsVersion '35.0.0'
     defaultConfig {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -50,6 +51,7 @@ android {
     }
 }
 dependencies {
+    implementation "com.alphacephei:vosk-android:0.3.75"
     androidTestImplementation "androidx.test.ext:junit:1.2.1"
     androidTestImplementation "androidx.test:runner:1.6.2"
     implementation 'androidx.work:work-runtime:2.9.1'
@@ -62,3 +64,33 @@ dependencies {
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
+
+// The phone must never download a language pack or start a second microphone.
+// Only CI fetches the fixed Apache-2.0 Chinese model. Keep it outside Git.
+def speechAssets = layout.buildDirectory.dir("generated/offlineSpeech")
+def speechArchive = 'vosk-model-small-cn-0.22.zip'
+def speechDigest = '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+def prepareSpeech = tasks.register('prepareOfflineSpeech') {
+    inputs.property('sha256', speechDigest)
+    outputs.file(speechAssets.map { it.file(speechArchive) })
+    doLast {
+        def target = speechAssets.get().file(speechArchive).asFile
+        def archive = new File(temporaryDir, speechArchive)
+        exec {
+            commandLine 'curl', '--fail', '--silent', '--show-error', '--location', '--retry', '3',
+                '--max-time', '180', '--proto', '=https', '-o', archive.absolutePath,
+                "https://alphacephei.com/vosk/models/${speechArchive}"
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        archive.withInputStream { stream ->
+            byte[] buffer = new byte[65536]
+            int n
+            while ((n = stream.read(buffer)) != -1) digest.update(buffer, 0, n)
+        }
+        if (digest.digest().encodeHex().toString() != speechDigest) throw new GradleException("Unexpected offline model")
+        target.parentFile.mkdirs()
+        java.nio.file.Files.move(archive.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+android.sourceSets.main.assets.srcDir(speechAssets)
+tasks.named('preBuild').configure { dependsOn prepareSpeech }

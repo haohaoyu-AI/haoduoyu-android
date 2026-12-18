@@ -4,6 +4,7 @@ if (connected) (() => {
   const find = selector => document.querySelector(selector);
   const command = (action, fields = {}) => port.postMessage(JSON.stringify({type:'lecture', action, ...fields}));
   let owner, take, timer, selected, choosing, opening, confirmed = new Set();
+  let stopAllowedAt = 0;
   window.__recordingOwner = () => {
     try {
       const me = JSON.parse(localStorage.getItem('haoduoyu.session.v1'))?.me;
@@ -36,7 +37,9 @@ if (connected) (() => {
         '<span style="flex:1"></span>' +
         '<button type="button" class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button>' +
         '<button type="button" class="btn" data-phone="pause"></button></div>' +
-        '<div id="phone-words" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font-size:16px;line-height:1.6;margin:6px 0"></div>';
+        '<div style="display:flex;gap:8px;align-items:center">' +
+        '<div id="phone-words" style="flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font-size:16px;line-height:1.6;margin:6px 0"></div>' +
+        '<button type="button" class="btn" data-phone="retry-captions">重试转写</button></div>';
       document.body.append(bar);
     }
     put(bar.querySelector('span'), take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
@@ -47,6 +50,8 @@ if (connected) (() => {
     const words = bar.querySelector('#phone-words');
     put(toggle, words.hidden ? '展开文字' : '收起文字');
     toggle.setAttribute('aria-expanded', String(!words.hidden));
+    bar.querySelector('[data-phone=retry-captions]').style.display =
+      words.hidden || take.paused || take.finishing || !take.captions?.unavailable ? 'none' : '';
     const text = take.captions?.text || '';
     const message = take.paused ? '已暂停' : take.captions?.unavailable
       ? '本机暂无法实时转写，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
@@ -143,6 +148,7 @@ if (connected) (() => {
     clearTimeout(timer);
     resetClock();
     owner = take = choosing = opening = null;
+    stopAllowedAt = 0;
     confirmed.clear();
     pendingUploads = [];
     find('#phone-uploads')?.remove();
@@ -171,7 +177,12 @@ if (connected) (() => {
     const active = rows.find(row => row.active);
     if (!active || active.id !== take?.id) resetClock();
     take = active;
-    if (take) { opening = null; paint(); }
+    if (take) {
+      // A permission prompt or a slow service can delay the first snapshot.
+      if (opening) stopAllowedAt = performance.now() + 600;
+      opening = null;
+      paint();
+    }
     const pending = rows.find(row => !row.active && row.mode === 'pick');
     if (!pending) { choosing = null; find('#phone-choice')?.remove(); }
     else if (choosing?.id !== pending.id) ask(pending);
@@ -228,6 +239,10 @@ if (connected) (() => {
       if (!words.hidden) words.scrollTop = words.scrollHeight;
       return;
     }
+    if (action === 'retry-captions' && take) {
+      command('retry-captions', {id:take.id});
+      return;
+    }
     if (action === 'retry') {
       const id = button.closest('#phone-uploads [data-id]')?.dataset.id;
       if (pendingUploads.some(row => row.id === id && row.problem)) {
@@ -244,9 +259,12 @@ if (connected) (() => {
       if (action === 'discard') command('delete', {id});
       if (action === 'done') command('choose', {id, mode:selected});
     } else if (!action) {
-      if (take) command('finish', {id:take.id});
-      else if (!opening && !find('.app-voice-button.is-recording,#rl-rec-layer,#rl-sheet-layer')) {
+      if (take) {
+        if (!take.finishing && performance.now() >= stopAllowedAt) command('finish', {id:take.id});
+      } else if (!opening && !find('.app-voice-button.is-recording,#rl-rec-layer,#rl-sheet-layer')) {
         opening = true;
+        // The first native snapshot can arrive between the taps of a double tap.
+        stopAllowedAt = performance.now() + 600;
         find('#main audio')?.pause();
         command('start', {id:crypto.randomUUID()});
         setTimeout(() => { opening = null; }, 1500);

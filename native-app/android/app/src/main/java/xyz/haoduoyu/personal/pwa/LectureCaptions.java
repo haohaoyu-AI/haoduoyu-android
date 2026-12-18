@@ -1,7 +1,6 @@
 package xyz.haoduoyu.personal.pwa;
 
 import android.os.Handler;
-import android.os.SystemClock;
 import org.json.JSONObject;
 
 /** Main thread, in memory only. Each recognition session belongs to one capture. */
@@ -13,23 +12,21 @@ final class LectureCaptions {
 
     void attach(LectureCapture active, Handler main) {
         if (attached != null || active.stop || unavailable) return;
-        if (android.os.Build.VERSION.SDK_INT < 33) { unavailable = true; return; }
         attached = active;
-        long started = SystemClock.elapsedRealtime();
         preview = new PhonePreview(active.store.app, main, event -> {
             if (attached != active) return;
             if (event.optBoolean("end")) {
                 detach();
-                // A provider returning immediately cannot consume this input.
-                if (!event.optBoolean("retry") || SystemClock.elapsedRealtime() - started < 500)
-                    unavailable = true;
-                // Otherwise the next visible snapshot starts a fresh phrase.
+                unavailable = true;
             } else {
                 update(event.optString("text"), event.optBoolean("complete"));
             }
         });
         active.preview = preview::offer;
+        preview.start(active.id);
     }
+
+    void retry() { unavailable = false; }
 
     void update(String words, boolean complete) {
         partial = words;

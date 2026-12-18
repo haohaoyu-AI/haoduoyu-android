@@ -550,13 +550,15 @@ jobs:
         with:
           name: widget-instrumentation
           path: ${{ runner.temp }}/tests
-      - name: Check the official 5.3.1 upgrade source
+      - name: Check the official 5.3.1 and 5.3.3 upgrade sources
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v5.3.1 --dir "$RUNNER_TEMP/old"
           (cd "$RUNNER_TEMP/old" && sha256sum -c SHA256SUMS.txt)
-          for apk in "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
+          gh release download v5.3.3 --dir "$RUNNER_TEMP/previous"
+          (cd "$RUNNER_TEMP/previous" && sha256sum -c SHA256SUMS.txt)
+          for apk in "$RUNNER_TEMP/previous/"*.apk "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' >> validation/lecture-walkthrough/certs.txt
           done
           test "$(sort -u validation/lecture-walkthrough/certs.txt | wc -l)" -eq 1
@@ -569,7 +571,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -grpc 8556 -grpc-use-token -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.3.1.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
+          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.3.1.apk --previous ${{ runner.temp }}/previous/haoduoyu-android-5.3.3.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4

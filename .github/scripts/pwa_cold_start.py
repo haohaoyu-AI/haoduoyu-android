@@ -99,6 +99,19 @@ def exercise_cached_launches(label):
         phone.wait_for_worker()
     seed(label)
     records = [f"cold-{label}-{i}" for i in range(3)]
+    if label == "base":
+        # This historical build renders optimistically. Stopping it between
+        # rendering and sending the last fixture write races its old sync queue.
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            with urlopen(phone.HOST + "/__calls", timeout=5) as response:
+                saved = {c.get("text") for c in json.load(response)
+                         if c["method"] == "POST" and c["path"] == "/api/v1/todos" and c["status"] == 201}
+            if set(records) <= saved:
+                break
+            time.sleep(.25)
+        else:
+            raise RuntimeError("baseline did not commit all three synthetic tasks")
     capture(label + "-cached-offline", False, expected=records)
     capture(label + "-cached-online", True, expected=records)
 
