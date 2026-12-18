@@ -96,8 +96,9 @@ def assert_locked_shade(name):
 
 
 def candidate_recording(login):
-    # #422's current recorder is in the notes tab and uses WebView MediaRecorder.
-    # A separate tab signs out, so the foreground recorder has an unfinished tail.
+    # Website 177: sign out mid-take and compare the sealed AAC file with the server copy.
+    phone.root_adb()
+    phone.set_network(True)
     phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
     phone.adb("emu", "avd", "hostmicon", check=False)
 
@@ -110,9 +111,13 @@ def candidate_recording(login):
     reopen()
     owner = phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.recordingScope)")
     assert re.fullmatch("[0-9a-f]{64}", owner)
-    assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
-    assert phone.tap_web('#record-bar [data-rl-action="open-sheet"]')
-    phone.wait_value(lambda: bool(phone.visible_box('[data-rl-action="stop"]')), True, "recording in WebView")
+    phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item[data-nav=diary]')), True, "diary available")
+    assert phone.tap_web('.mobile-nav-item[data-nav=diary]')
+    phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item.active[data-nav=diary]')), True, "diary entered")
+    assert phone.tap_web('.mobile-nav-item.library-link')
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-recordings .rl-list')"), True, "library")
+    assert phone.tap_web('.nav-record')
+    phone.wait_value(lambda: bool(phone.visible_box('#phone-pause')), True, "native capture running")
     since = len(phone.fixture_calls())
     time.sleep(3.2)
     (OUT / "candidate-recording.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
@@ -123,40 +128,22 @@ def candidate_recording(login):
     wait_node(lambda n: "用户名" in n.get("text", "") or "没传完的录音" in n.get("text", ""))
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#login-form')"), True, "signed out")
     snap("candidate-recording-locked")
-    rows = phone.dom("""new Promise((resolve,reject)=>{
-      const open=indexedDB.open('haoduoyu-recording-outbox');
-      open.onsuccess=()=>{
-        const db=open.result, read=db.transaction('pending').objectStore('pending').getAll();
-        read.onsuccess=async()=>{
-          db.close();
-          resolve(await Promise.all(read.result.map(async r=>({
-            id:r.recordingId, key:r.id, seq:r.seq, owner:r.owner, finish:r.finish===true,
-            pick:r.pick, durationMs:r.durationMs, bytes:r.blob?.size,
-            sha256:r.blob && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await r.blob.arrayBuffer())),
-                                        b=>b.toString(16).padStart(2,'0')).join('')
-          }))));
-        };
-        read.onerror=reject;
-      };
-      open.onerror=reject;
-    })""")
-    # #422 keeps the audio and its pending finish in separate IndexedDB rows.
-    assert len(rows) == 2 and sum(row["finish"] for row in rows) == 1, len(rows)
-    clip, marker = sorted(rows, key=lambda row: row["finish"])
-    for row in (clip, marker):
-        assert json.loads(row.pop("owner")) == ["login", owner]
-    assert clip["pick"] == "rec" and clip["key"] == clip["id"] + ":1", clip
-    assert marker["id"] == clip["id"] and marker["key"] == clip["id"] + ":finish" and not marker.get("bytes")
-    assert clip["bytes"] > 128 and clip["durationMs"] >= 3000 and clip["seq"] == 1, clip
+    folder = "/data/user/0/" + phone.PKG + "/no_backup/lectures"
+    phone.wait_value(lambda: bool(phone.sh(f"ls {folder}/*/1.m4a", check=False).strip().endswith("1.m4a")),
+                     True, "logout sealed the last segment")
+    manifest = json.loads(phone.sh("cat " + folder + "/*/state.json"))
+    assert "/" + owner + "/" in manifest["owner"] and manifest["mode"] == "pick"
+    assert len(manifest["files"]) == 1 and manifest["saved"] >= 3000
+    clip = {"id":manifest["id"], "sha256":manifest["files"][0]["sha"], "ms":manifest["saved"]}
+    assert "|" + phone.PKG + "|528|" not in phone.sh("cmd notification list")
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
-    phone.report["candidate_recording"] = {"saved_on_logout":clip, "pending_finish":marker}
+    phone.report["candidate_recording"] = {"saved_on_logout":clip}
     phone.save_report()
     reopen()
-    phone.wait_value(lambda: bool(phone.visible_box('[data-rl-action="kind"][data-mode="long"]')),
-                     True, "same owner recovered the choice of recording type")
-    (OUT / "candidate-recording-restored.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
-    assert phone.tap_web('[data-rl-action="kind"][data-mode="long"]')
-    assert phone.tap_web('button.btn.primary[data-rl-action="kind-done"]')
+    phone.wait_value(lambda: phone.dom("document.querySelector('.nav-record-status')?.textContent"), "已暂停", "owner recovery")
+    assert phone.tap_web('.nav-record')
+    assert phone.tap_web('[data-phone=kind][data-mode=long]')
+    assert phone.tap_web('[data-phone=done]')
     path = "/api/v1/recordings/" + clip["id"]
     def sent(endpoint):
         return [c for c in phone.fixture_calls()[since:] if c["path"] == path + endpoint and c["method"] in ("PUT", "POST")]
@@ -168,7 +155,7 @@ def candidate_recording(login):
     assert [c["prefer"] for c in finished] == ["respond-async", "return=minimal"][:len(finished)]
     assert all(200 <= c["status"] < 300 and c["sameOwner"] for c in uploaded + finished), (uploaded, finished)
     assert uploaded[0]["sha256"] == clip["sha256"], uploaded
-    # Compare the stored segment with the pre-login blob. Keep only its digest.
+    # Compare the stored segment with the sealed segment. Keep only its digest.
     headers = {"Origin":phone.HOST, "X-Public-Business":"1", "X-Recording-Owner":owner}
     with urlopen(Request(phone.HOST + path, headers=headers)) as response:
         stored = json.load(response)["data"]
@@ -221,7 +208,7 @@ def main(apk, debug_apk, tests):
     local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
     # Since 5.2.4: the App no longer appends "发布于 …（北京时间）"; the website alone writes the label.
     assert local.year >= 2026
-    phone.wait_value(lambda: phone.dom("(t => t.includes('5.3.2') && !t.includes('发布于') && !t.includes('构建于'))"
+    phone.wait_value(lambda: phone.dom("(t => t.includes('5.3.3') && !t.includes('发布于') && !t.includes('构建于'))"
                                       "(document.querySelector('.mobile-build-info')?.textContent || '')"),
                      True, "version label without release time")
     snap("app-version-time")
@@ -302,7 +289,7 @@ def main(apk, debug_apk, tests):
     phone.wait_value(lambda: sum(c["path"] == "/api/v1/focus/records" and c["status"] == 200
                                  for c in phone.fixture_calls()) == 2, True, "offline focus submitted")
 
-    # Switch this same isolated Worker to #422 login. Its server-side fixture supplies
+    # Switch this same isolated Worker to website 177 login. Its server-side fixture supplies
     # the synthetic session. The actual WebView fetch bridge must lock the launcher.
     click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily before logout")

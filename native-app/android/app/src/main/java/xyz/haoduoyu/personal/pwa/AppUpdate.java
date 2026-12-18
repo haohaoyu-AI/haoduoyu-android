@@ -73,30 +73,35 @@ public final class AppUpdate {
             try {
                 JSONObject release = new JSONObject(text(LATEST));
                 prefs(app).edit().putLong("checked", System.currentTimeMillis()).apply();
-                String version = release.optString("tag_name").replaceFirst("^v", "");
-                if (release.optBoolean("prerelease") || release.optBoolean("draft") || !newer(version, BuildConfig.VERSION_NAME)) {
-                    release();
-                    if (loud) main.post(() -> toast(app, "已经是最新版 " + BuildConfig.VERSION_NAME));
-                    return;
-                }
-                String apk = null, sums = null, name = null;
-                JSONArray assets = release.optJSONArray("assets");
-                for (int i = 0; assets != null && i < assets.length(); i++) {
-                    JSONObject asset = assets.getJSONObject(i);
-                    String n = asset.optString("name");
-                    if (n.endsWith(".apk")) { apk = asset.optString("browser_download_url"); name = n; }
-                    if (n.equals("SHA256SUMS.txt")) sums = asset.optString("browser_download_url");
-                }
-                if (apk == null || sums == null) throw new IOException("release has no apk or checksum");
-                String notes = notes(release.optString("body"));
-                String apkUrl = apk, sumsUrl = sums, apkName = name;
-                release();
-                main.post(() -> offer(activity, version, notes, apkUrl, sumsUrl, apkName));
+                evaluateRelease(activity, main, release, BuildConfig.VERSION_NAME, loud);
             } catch (Exception failed) {
                 release();
                 if (loud) main.post(() -> toast(app, "暂时查不到新版本，请稍后再试"));
             }
         }, "app-update-check").start();
+    }
+
+    static void evaluateRelease(Activity activity, Handler main, JSONObject release, String installed, boolean loud)
+            throws IOException, org.json.JSONException {
+        String version = release.optString("tag_name").replaceFirst("^v", "");
+        if (release.optBoolean("prerelease") || release.optBoolean("draft") || !newer(version, installed)) {
+            release();
+            if (loud) main.post(() -> toast(activity.getApplicationContext(), "已经是最新版 " + installed));
+            return;
+        }
+        String apk = null, sums = null, name = null;
+        JSONArray assets = release.optJSONArray("assets");
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject asset = assets.getJSONObject(i);
+            String n = asset.optString("name");
+            if (n.endsWith(".apk")) { apk = asset.optString("browser_download_url"); name = n; }
+            if (n.equals("SHA256SUMS.txt")) sums = asset.optString("browser_download_url");
+        }
+        if (apk == null || sums == null) throw new IOException("release has no apk or checksum");
+        String notes = notes(release.optString("body"));
+        String apkUrl = apk, sumsUrl = sums, apkName = name;
+        release();
+        main.post(() -> offer(activity, version, notes, apkUrl, sumsUrl, apkName));
     }
 
     private static void offer(Activity activity, String version, String notes, String apk, String sums, String name) {
@@ -140,6 +145,7 @@ public final class AppUpdate {
 
     /** Also called on resume, so the install continues after the user allows "安装未知应用". */
     static void install(Activity activity) {
+        if (LectureService.running()) return;
         String path = prefs(activity).getString("pending", null);
         if (path == null) return;
         File file = new File(path);

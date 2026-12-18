@@ -69,7 +69,7 @@ public final class PwaShellActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FirstOfflinePage fallback;
     private FirstOfflinePage.DraftStore drafts;
-    private String keyboardScript, hostScript;
+    private String keyboardScript, hostScript, recorderScript;
     private WebMessagePort hostPort;
     private int generation;
     private boolean imeVisible;
@@ -100,10 +100,12 @@ public final class PwaShellActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        showLecture = getIntent() != null && LectureService.OPEN.equals(getIntent().getAction());
         createdAt = SystemClock.uptimeMillis();
         synthetic = SyntheticBackend.from(this, getIntent());
         if (synthetic != null) Log.i(TAG, "synthetic backend " + synthetic.base());
         try {
+            recorderScript = new String(read("shell-recorder.js"), StandardCharsets.UTF_8);
             readyProbe = new String(read("shell-ready.js"), StandardCharsets.UTF_8);
             keyboardScript = new String(read("shell-keyboard.js"), StandardCharsets.UTF_8);
             hostScript = "(() => { const installToday = " + new String(read("live-today.js"), StandardCharsets.UTF_8) + ";\n"
@@ -126,6 +128,11 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && LectureService.OPEN.equals(intent.getAction())) {
+            showLecture = true;
+            if (resumed) resumeLecture();
+            return;
+        }
         if (intent != null && TodaySurfaces.OPEN.equals(intent.getAction())) {
             web.loadUrl(pageUrl("todos"));
             return;
@@ -252,11 +259,13 @@ public final class PwaShellActivity extends Activity {
                 + "if (detail?.type !== 'native-record') return;"
                 + "const {type, action, id, maxMs, stream} = detail;"
                 + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeRecord:connected,nativeRecordStream:"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,localPreview:"
+                + (PhonePreview.available(this) ? "connected" : "false") + ",nativeRecord:connected,nativeRecordStream:"
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
                 + "}),writable:false,configurable:false});"
+                + recorderScript + "\n"
                 + "window.dispatchEvent(new Event('haoduoyu-app-ready')); })()";
     }
 
@@ -272,6 +281,22 @@ public final class PwaShellActivity extends Activity {
                             try {
                                 JSONObject data = new JSONObject(message.getData());
                                 if ("native-record".equals(data.optString("type"))) handleNativeRecord(data);
+                                else if ("lecture".equals(data.optString("type"))) {
+                                    if ("bind".equals(data.optString("action"))) bindRecorder(data);
+                                    else lectureCommand(data);
+                                }
+                                else if ("preview".equals(data.optString("type")) && Build.VERSION.SDK_INT >= 33
+                                        && resumed && hasMicrophone() && !LectureService.running()) {
+                                    if ("start".equals(data.optString("action"))) {
+                                        if (preview != null) preview.stop();
+                                        preview = new PhonePreview(this, handler, result -> {
+                                            if (trustedPage() && resumed) web.evaluateJavascript(
+                                                    "location.origin===" + JSONObject.quote(origin) +
+                                                    " && window.__haoduoyuPreview && window.__haoduoyuPreview(" + result + ")", null);
+                                        });
+                                    }
+                                    if (preview != null) preview.command(data);
+                                }
                             } catch (JSONException ignored) { }
                         });
                 voicePortInstalled = true;
@@ -356,7 +381,10 @@ public final class PwaShellActivity extends Activity {
                     JSONObject data = new JSONObject(message.getData());
                     if (data.optBoolean("requestAudio")) requestPageAudio(port);
                     if (data.optBoolean("todayRefresh")) TodayWorker.refresh(PwaShellActivity.this);
-                    if (data.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(PwaShellActivity.this);
+                    if (data.optBoolean("siteLoginLost")) {
+                        TodaySurfaces.signedOut(PwaShellActivity.this);
+                        lectureCommand(LectureStore.obj("action", "logout"));
+                    }
                     if (data.optBoolean("siteLoginCheck")) TodaySurfaces.recheck(PwaShellActivity.this);
                     if (data.optBoolean("siteLoginSeen")) TodaySurfaces.loginSeen(PwaShellActivity.this);
                     if (data.has("todayEnabled")) TodaySurfaces.enable(PwaShellActivity.this, data.getBoolean("todayEnabled"));
@@ -443,12 +471,200 @@ public final class PwaShellActivity extends Activity {
         super.onBackPressed();
     }
 
+    private static final int LECTURE_PERMISSION = 528;
+    private LectureStore lectures;
+    private PhonePreview preview;
+    private String lectureAccount = "", lectureScope = "";
+    private JSONObject waitingLecture;
+    private boolean showLecture, requestingLecture, interruptionShown;
+    private android.app.AlertDialog lectureFallback;
+
+    private void hideLectureFallback() {
+        if (lectureFallback != null) lectureFallback.dismiss();
+        lectureFallback = null;
+    }
+
+    // Website 177 exposes the same public-business account ID across logins.
+    // Pair the lecture grant with the current signed-in recording owner.
+    private int binding;
+    private String recordingOwner = "";
+
+    private void bindRecorder(JSONObject command) {
+        int ticket = ++binding, page = generation;
+        web.evaluateJavascript("window.__recordingOwner?.()", value -> {
+            if (page != generation || ticket != binding || !trustedPage()) return;
+            if (value == null || !value.matches("\"[0-9a-f]{64}\"")) {
+                lectureCommand(LectureStore.obj("action", "logout"));
+                return;
+            }
+            recordingOwner = value.substring(1, 65);
+            lectureCommand(command);
+        });
+    }
+
+    private void lectureCommand(JSONObject command) {
+        if (lectures == null) lectures = new LectureStore(this);
+        String action = command.optString("action"), id = command.optString("id");
+        try {
+            if ("logout".equals(action)) {
+                binding++;
+                recordingOwner = "";
+                hideLectureFallback();
+                lectureScope = lectureAccount = "";
+                waitingLecture = null;
+                lectures.session.edit().remove("owner").commit();
+                LectureService.freeze();
+                return;
+            }
+            if ("bind".equals(action)) {
+                String old = lectures.owner();
+                lectureAccount = command.optString("account");
+                lectureScope = command.optString("scope");
+                String identity = lectureAccount + "/" + recordingOwner;
+                if (!lectures.bind(identity, lectureScope, command.optBoolean("offline"))) {
+                    lectureScope = "";
+                    if (!command.optBoolean("offline") || !old.startsWith(lectures.origin() + "/" + identity + "/")) {
+                        lectures.session.edit().remove("owner").commit();
+                        LectureService.freeze();
+                    }
+                    return;
+                }
+                if (!old.equals(lectures.owner())) {
+                    waitingLecture = null;
+                    LectureService.freeze();
+                }
+                for (JSONObject item : lectures.mine()) {
+                    String key = item.optString("id");
+                    if (!LectureService.owns(key)) lectures.recover(key);
+                    if (!LectureStore.pending(item) && item.optLong("saved") > 0) LectureUpload.enqueue(this, key, 0);
+                }
+            }
+            if (lectureScope.isEmpty() || !lectures.owner().equals(lectures.origin() + "/" + lectureAccount
+                    + "/" + recordingOwner + "/" + lectureScope)) return;
+            if ("snapshot".equals(action) || "bind".equals(action)) { sendLectures(); return; }
+            if (!resumed || !LectureStore.valid(id)) return;
+            JSONObject row = lectures.read(id);
+            if ("start".equals(action) || "resume".equals(action)) {
+                if (waitingLecture != null || requestingLecture) return;
+                if (!hasMicrophone() || (Build.VERSION.SDK_INT >= 33 && !noticesAllowed()
+                        && !lectures.session.getBoolean("asked", false))) {
+                    waitingLecture = command;
+                    requestingLecture = true;
+                    lectures.session.edit().putBoolean("asked", true).apply();
+                    requestPermissions(Build.VERSION.SDK_INT >= 33 ?
+                            new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS} :
+                            new String[]{Manifest.permission.RECORD_AUDIO}, LECTURE_PERMISSION);
+                    return;
+                }
+                if ("start".equals(action)) {
+                    if (lectures.current() != null || LectureService.running()) { sendLectures(); return; }
+                    if (getNoBackupFilesDir().getUsableSpace() < LectureStore.MIN_SPACE)
+                        throw new IOException("请先腾出 100 MB 空间再录");
+                    String title = command.optString("title").trim();
+                    if (title.codePointCount(0, title.length()) > 40) throw new IOException("课名请控制在 40 字以内");
+                    lectures.create(id, title);
+                } else if (!lectures.owns(row) || row.optBoolean("ended") || row.optBoolean("finishing")) return;
+                voice.background();
+                LectureService.start(this, id);
+                showLecture = true;
+                handler.postDelayed(this::sendLectures, 250);
+                return;
+            }
+            if (!lectures.owns(row)) return;
+            if ("choose".equals(action)) {
+                if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
+            } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
+                LectureService.control(lectures, id, "finish".equals(action));
+                handler.postDelayed(this::sendLectures, 300);
+            } else if ("retry".equals(action) && row.optBoolean("ended")) {
+                lectures.update(id, "retry", true, "error", "", "next", 0);
+                LectureUpload.enqueue(this, id, 0);
+            } else if ("delete".equals(action)) lectures.requestDelete(id, command.optInt("version"));
+            sendLectures();
+        } catch (IOException | RuntimeException failure) {
+            Toast.makeText(this, failure instanceof IOException ? failure.getMessage() : "无法开始，请检查录音权限和空间", Toast.LENGTH_LONG).show();
+            sendLectures();
+        }
+    }
+
+    private boolean noticesAllowed() {
+        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel channel = manager.getNotificationChannel(LectureService.CHANNEL);
+        return manager.areNotificationsEnabled() && (channel == null || channel.getImportance() > 0);
+    }
+
+    private void sendLectures() {
+        if (!resumed || lectures == null || lectureScope.isEmpty() || !trustedPage()) return;
+        // Reveal the reason even if the user collapsed the recorder before leaving the app.
+        // Let them collapse it again without reopening it on each timer tick.
+        boolean interrupted = LectureService.interrupted();
+        if (interrupted && !interruptionShown) showLecture = true;
+        interruptionShown = interrupted;
+        org.json.JSONArray rows = new org.json.JSONArray();
+        for (JSONObject row : lectures.mine()) {
+            String id = row.optString("id");
+            boolean active = !row.optBoolean("ended"), paused = !LectureService.recording(id);
+            boolean deleting = row.optBoolean("deleting");
+            long saved = row.optLong("saved");
+            String tip = LectureService.warning(id), error = row.optString("error");
+            if (tip.isEmpty()) tip = row.optString("tip");
+            if (tip.isEmpty() && !noticesAllowed()) tip = "通知已关闭，请直接回到好多鱼控制录音。";
+            if (tip.isEmpty() && !error.isEmpty()) tip = error;
+            if (tip.isEmpty() && !online()) tip = "没网也能录，联网后自动上传。";
+            String label = active ? (paused ? "已暂停" : "正在录音") : !error.isEmpty() ? error :
+                    deleting ? "等待删除" : row.optBoolean("site") ? row.optString("label") :
+                    row.optLong("uploaded") < saved ? "已存手机，等待上传" : "已上传，等待整理";
+            rows.put(LectureStore.obj("id", id, "mode", row.optString("mode", "long"),
+                    "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
+                    "version", row.optInt("version"), "problem", !error.isEmpty(),
+                    "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
+                    "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
+                    "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,
+                    "site", row.optBoolean("site"), "status", active ? "recording" : !error.isEmpty() ? "failed" :
+                            row.optString("status", "organizing")));
+        }
+        JSONObject data = LectureStore.obj("owner", recordingOwner, "scope", lectureScope, "account", lectureAccount, "rows", rows, "open", showLecture);
+        web.evaluateJavascript("location.origin===" + JSONObject.quote(lectures.origin()) +
+                " && !!window.__phoneRecorder && (window.__phoneRecorder(" + data + "),true)", result -> {
+            if ("true".equals(result)) {
+                showLecture = false;
+                hideLectureFallback();
+            }
+        });
+    }
+
+    private void resumeLecture() {
+        if (waitingLecture != null && !requestingLecture) {
+            JSONObject command = waitingLecture;
+            waitingLecture = null;
+            if (hasMicrophone() && trustedPage()) lectureCommand(command);
+            else Toast.makeText(this, "请允许麦克风权限后再录", Toast.LENGTH_LONG).show();
+        }
+        sendLectures();
+        if (showLecture || lectureScope.isEmpty()) handler.postDelayed(() -> {
+            if (!resumed || (!showLecture && !lectureScope.isEmpty()) ||
+                    (lectureFallback != null && lectureFallback.isShowing())) return;
+            LectureStore store = new LectureStore(this);
+            JSONObject row = store.current();
+            if (row == null) return;
+            String id = row.optString("id");
+            lectureFallback = new android.app.AlertDialog.Builder(this)
+                    .setTitle(LectureService.interrupted() ? "录音已暂停" : "长录音")
+                    .setMessage("页面还没准备好，你可以在这里结束录音。")
+                    .setNegativeButton("返回", null).setPositiveButton("结束录音", (dialog, which) -> {
+                        if (!store.owns(store.read(id))) return;
+                        try { LectureService.control(store, id, true); }
+                        catch (IOException e) { Toast.makeText(this, "请检查手机空间后重试", Toast.LENGTH_LONG).show(); }
+                    }).show();
+        }, 2500);
+    }
+
     private boolean hasMicrophone() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void warmVoice() {
-        if (started && trustedPage() && hasMicrophone()) voice.warm();
+        if (started && trustedPage() && hasMicrophone() && !LectureService.running()) voice.warm();
     }
 
     private void recordEvent(JSONObject event) {
@@ -480,6 +696,9 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void leaveVoiceDocument() {
+        if (preview != null) preview.stop();
+        lectureScope = lectureAccount = "";
+        waitingLecture = null;
         handler.removeCallbacks(retryVoiceDelivery);
         pausedVoiceEvents.clear();
         voice.leaveDocument();
@@ -487,6 +706,7 @@ public final class PwaShellActivity extends Activity {
 
     void handleNativeRecord(JSONObject data) {
         if (!trustedPage()) return;
+        if (LectureService.running() && "start".equals(data.optString("action"))) return;
         if (resumed && "start".equals(data.optString("action"))) voice.resumeDelivery();
         voice.command(data, resumed, hasMicrophone(), this::requestMicrophonePermission);
     }
@@ -565,6 +785,7 @@ public final class PwaShellActivity extends Activity {
         handler.postDelayed(refreshSurfaces, 60000);
         if (web != null) web.onResume();
         resumed = true;
+        resumeLecture();
         while (!pausedVoiceEvents.isEmpty()) recordEvent(pausedVoiceEvents.removeFirst());
         resumeVoiceDelivery();
     }
@@ -574,6 +795,8 @@ public final class PwaShellActivity extends Activity {
         if (slowProbe != null) handler.removeCallbacks(slowProbe);
         TodaySurfaces.leaving(this);
         resumed = false;
+        interruptionShown = false;
+        if (preview != null) preview.stop();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
         if (!audioPromptOpen && trustedPage())
@@ -593,6 +816,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        hideLectureFallback();
         leaveVoiceDocument();
         handler.removeCallbacksAndMessages(null);
         if (connectivity != null && networkCallback != null) {
@@ -607,6 +831,11 @@ public final class PwaShellActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == TodaySurfaces.PERMISSION) TodayWorker.schedule(this);
+        if (code == LECTURE_PERMISSION) {
+            requestingLecture = false;
+            if (resumed) resumeLecture();
+            return;
+        }
         if (code != AUDIO_REQUEST) return;
         audioPromptOpen = false;
         boolean allowed = started && trustedPage() && results.length > 0
@@ -694,7 +923,7 @@ public final class PwaShellActivity extends Activity {
             String[] resources = request.getResources();
             boolean audioOnly = resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
             traceAudio("webview request " + String.join(",", resources) + " started=" + started);
-            if (!audioOnly || !started || !trustedPage() || origin == null || !shellOrigin(origin)) {
+            if (LectureService.running() || !audioOnly || !started || !trustedPage() || origin == null || !shellOrigin(origin)) {
                 request.deny();
                 return;
             }
