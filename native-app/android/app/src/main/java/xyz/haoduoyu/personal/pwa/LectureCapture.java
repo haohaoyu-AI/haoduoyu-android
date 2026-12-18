@@ -22,6 +22,10 @@ final class LectureCapture {
     private long saved, samples, lastOutput;
     private final FileSaver saver;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    interface Preview {
+        void offer(String id, byte[] pcm, int count);
+    }
+    volatile Preview preview;
     volatile boolean stop;
     volatile long elapsed;
     volatile boolean last;
@@ -114,6 +118,11 @@ final class LectureCapture {
             }
             emptySince = -1;
             feed(buffer, size);
+            Preview sink = preview;
+            if (sink != null) {
+                try { sink.offer(id, buffer, size); }
+                catch (RuntimeException unavailable) { if (preview == sink) preview = null; }
+            }
             samples += size / 2;
             elapsed = start + samples * 1000 / RATE;
         }

@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 主题图标层：一笔鱼的线条、眼睛和气泡，不要淡晕。 -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="12.4" android:pivotY="11.3" android:scaleX="2.6" android:scaleY="2.6" android:translateX="41.6" android:translateY="42.7">
-        <path android:strokeColor="#FF000000" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M19.6 11.1C16.6 6.4 10.6 6.5 7.7 11.3L3.5 7.9C4.6 10.4 4.6 13.6 3.5 16.1L7.7 12.7C10.6 17.5 16.6 17.6 19.9 12.7" />
-        <path android:fillColor="#FF000000" android:pathData="M14.85,10.7a1.05,1.05 0,1 0,2.1,0a1.05,1.05 0,1 0,-2.1,0z" />
-        <path android:strokeColor="#FF000000" android:strokeWidth="1.1" android:strokeLineCap="round" android:pathData="M19.94 4.55C20.16 4.53 20.93 4.25 21.28 4.41C21.62 4.58 22 5.15 22.02 5.55C22.04 5.94 21.73 6.59 21.39 6.78C21.06 6.98 20.35 6.95 20 6.74C19.65 6.53 19.26 5.91 19.28 5.51C19.3 5.12 19.99 4.55 20.13 4.36" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="12" android:translateY="12">
+        <path android:strokeColor="#000000" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" />
     </group>
 </vector>

@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 桌面图标底色改用 drawable/ic_launcher_background.xml 的渐变（和网站同一套）；这个纯色现在没有地方引用，先留着。 -->
-    <color name="launcher_background">#C9693F</color>
+    <color name="launcher_background">#FAF7EF</color>
 </resources>

@@ -91,7 +91,7 @@
         </receiver>
         <service android:name=".pwa.LectureService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".pwa.AppUpdate$Result" android:exported="false" />
-        <service android:name=".CaptureTile" android:label="@string/capture_tile" android:icon="@drawable/ic_fish" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+        <service android:name=".CaptureTile" android:label="@string/capture_tile" android:icon="@drawable/ic_launcher_monochrome" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
         </service>
         <receiver android:name=".modules.ReminderReceiver" android:exported="false" />

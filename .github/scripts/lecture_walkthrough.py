@@ -404,7 +404,7 @@ def exercise(args):
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
-    assert info["uid"] == version("5.3.3", "02-upgraded")
+    assert info["uid"] == version("5.3.4", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
     assert "fixture=lecture" in P.dom("document.cookie")
     cache = "/data/user/0/" + P.PKG + "/cache/voice-fixture"
@@ -437,7 +437,29 @@ def exercise(args):
     print("Virtual microphone:", info["input"], flush=True)
     V.fixture("/__lecture", "POST")
     V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "authenticated diary")
+    # Deliberately synthesize a click after moving away and back. Both the
+    # native command and the site's MediaRecorder must remain idle.
+    assert P.dom("""(() => {
+      const key = document.querySelector('.nav-record');
+      const box = key.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      for (const [type,dx] of [['pointerdown',0],['pointermove',15],['pointerup',0],['click',0]])
+        key.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,detail:1,
+          isPrimary:true,pointerId:7,clientX:x+dx,clientY:y}));
+      return true;
+    })()""")
+    time.sleep(1)
+    assert not P.dom("!!document.querySelector('#phone-pause')")
+    assert not P.sh("ls " + lessons + " 2>/dev/null", check=False).strip()
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
+    assert P.visible_box("#phone-words")
+    if not info["preview"]:
+        see("document.querySelector('#phone-words')?.innerText", "原声继续录制")
+    click("captions")
+    assert P.dom("document.querySelector('#phone-words').hidden")
+    screen("05-collapsed")
+    click("captions")
+    assert P.visible_box("#phone-words")
     assert P.dom("window.micOpens") == 0
     time.sleep(4)
     screen("05-record")

@@ -13,13 +13,13 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 
-/** Best-effort scratch text for the first phrase. Never hands results to the saving/transcription paths. */
+/** Local scratch text from an existing PCM stream. Never hands results to the saving/transcription paths. */
 @android.annotation.TargetApi(33)
 final class PhonePreview implements RecognitionListener {
     private final Context app;
     private final Handler main;
     private final Consumer<JSONObject> emit;
-    private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(20);
+    private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(64);
     private final Runnable timeout = this::stop;
     private SpeechRecognizer engine;
     private String id;
@@ -27,6 +27,45 @@ final class PhonePreview implements RecognitionListener {
     private ParcelFileDescriptor.AutoCloseOutputStream writer;
     private Thread pump;
     private int clients;
+    private boolean continuous;
+    private boolean first = true;
+    private volatile boolean closed;
+    private boolean retry;
+    private boolean overflow;
+
+    // Only the capture thread calls this. Keep the first samples while the main
+    // thread checks the installed language. Never wait for the pipe or recognizer.
+    void offer(String key, byte[] pcm, int count) {
+        if (closed || overflow) return;
+        if (first) {
+            first = false;
+            main.post(() -> {
+                if (closed) return;
+                continuous = true;
+                id = key;
+                try { start(key); }
+                catch (IOException | RuntimeException unsupported) { stop(); }
+            });
+        }
+        if (!queue.offer(java.util.Arrays.copyOf(pcm, count))) {
+            overflow = true;
+            main.post(this::stop);
+        }
+    }
+
+    private void watchdog() {
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, continuous ? 30000 : 15000);
+    }
+
+    static boolean supportsChinese(List<String> installed) {
+        for (String tag : installed) {
+            String lang = tag.replace('_', '-');
+            if ("zh-CN".equalsIgnoreCase(lang) || "zh".equalsIgnoreCase(lang) ||
+                    "zh-Hans".equalsIgnoreCase(lang) || "zh-Hans-CN".equalsIgnoreCase(lang)) return true;
+        }
+        return false;
+    }
 
     static boolean available(Context context) {
         try { return Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context); }
@@ -45,6 +84,7 @@ final class PhonePreview implements RecognitionListener {
         try {
             if ("start".equals(action)) {
                 stop();
+                closed = false;
                 id = key;
                 start(key);
             } else if (key.equals(id)) {
@@ -73,16 +113,13 @@ final class PhonePreview implements RecognitionListener {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
-        main.postDelayed(timeout, 15000);
+        if (continuous) request.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+        watchdog();
         engine.checkRecognitionSupport(request, app.getMainExecutor(), new RecognitionSupportCallback() {
             @Override public void onSupportResult(RecognitionSupport support) {
                 if (!key.equals(id)) return;
                 try {
-                    boolean chinese = false;
-                    for (String lang : support.getInstalledOnDeviceLanguages())
-                        if ("zh-CN".equalsIgnoreCase(lang) || "zh".equalsIgnoreCase(lang) ||
-                                "zh-Hans-CN".equalsIgnoreCase(lang)) chinese = true;
-                    if (!chinese) { stop(); return; }
+                    if (!supportsChinese(support.getInstalledOnDeviceLanguages()) || activeClients() != clients) { stop(); return; }
                     engine.startListening(request);
                     ParcelFileDescriptor.AutoCloseOutputStream out = writer;
                     pump = new Thread(() -> {
@@ -97,6 +134,7 @@ final class PhonePreview implements RecognitionListener {
     }
 
     void stop() {
+        closed = true;
         if (id == null) return;
         String key = id;
         id = null;
@@ -113,16 +151,24 @@ final class PhonePreview implements RecognitionListener {
         input = null;
         pump = null;
         engine = null;
-        emit.accept(LectureStore.obj("id", key, "end", true));
+        emit.accept(LectureStore.obj("id", key, "end", true, "retry", retry));
     }
 
-    @Override public void onPartialResults(Bundle results) {
+    private void words(Bundle results, boolean complete) {
         if (id == null || results == null) return;
         List<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (words != null && !words.isEmpty()) emit.accept(LectureStore.obj("id", id, "text", words.get(0)));
+        if (words == null || words.isEmpty() || words.get(0) == null || words.get(0).trim().isEmpty()) return;
+        if (continuous) watchdog();
+        emit.accept(LectureStore.obj("id", id, "text", words.get(0), "complete", complete));
     }
-    @Override public void onResults(Bundle results) { onPartialResults(results); stop(); }
-    @Override public void onError(int error) { stop(); }
+    @Override public void onPartialResults(Bundle results) { words(results, false); }
+    @Override public void onSegmentResults(Bundle results) { words(results, true); }
+    @Override public void onEndOfSegmentedSession() { retry = true; stop(); }
+    @Override public void onResults(Bundle results) { words(results, true); retry = true; stop(); }
+    @Override public void onError(int error) {
+        retry = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+        stop();
+    }
     @Override public void onReadyForSpeech(Bundle params) {
         // Providers that ignore the supplied audio can open another client. Drop the preview immediately.
         try { if (activeClients() > clients) stop(); } catch (RuntimeException unavailable) { stop(); }

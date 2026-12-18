@@ -50,6 +50,14 @@ public class LectureEncodingTest {
             });
             ByteArrayOutputStream device = new ByteArrayOutputStream(speech.length);
             int[] offset = {0};
+            int[] previewCalls = {0};
+            encoder.preview = (key, pcm, count) -> {
+                assertEquals(id, key);
+                assertTrue(count > 0);
+                for (int i = 0; i < count; i++) assertEquals(speech[i], pcm[i]);
+                previewCalls[0]++;
+                throw new IllegalStateException("synthetic recognizer failure");
+            };
             encoder.run((mic, buffer, count) -> {
                 // First read eight actual seconds directly, before encoding, to see whether this
                 // AVD provides audio at all. Then feed the encoder at its own maximum throughput.
@@ -66,6 +74,7 @@ public class LectureEncodingTest {
                 offset[0] = (offset[0] + count) % speech.length;
                 return count;
             });
+            assertEquals(1, previewCalls[0]);
             assertEquals("", encoder.reason);
             assertTrue(firstSave[0] >= 3800);
             try (FileOutputStream stream = app.openFileOutput("slow-save.txt", Context.MODE_PRIVATE)) {
