@@ -136,7 +136,7 @@ def tap(labels, timeout=35):
         if not xml.startswith("<"):
             return False
         root = ET.fromstring(xml)
-        print("Synthetic UI", [(e.get("class"), e.get("text", "")[:22])
+        print("Synthetic UI", sorted({e.get("package","") for e in root.iter()}), [(e.get("class"), e.get("text", "")[:22])
                 for e in root.iter() if e.get("text") and e.get("package") in {PKG, "com.android.packageinstaller"}][:10], flush=True)
         for e in root.iter():
             if e.get("text", "").lower() in labels and e.get("clickable") == "true":
@@ -228,6 +228,8 @@ def legacy(path):
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", path)
+    shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+    shell("svc power stayon true; wm dismiss-keyguard")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
     try:
