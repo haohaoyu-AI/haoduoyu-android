@@ -87,6 +87,16 @@ public class NativeRecordingTest {
                 true, allowed, () -> prompts++);
     }
 
+    @Test public void postponeUpdateThroughPermissionAndRecording() throws Exception {
+        assertFalse(voice.busyForUpdate());
+        command("update", "start", false);
+        assertTrue(voice.busyForUpdate());
+        voice.permission(true);
+        assertTrue(voice.busyForUpdate());
+        command("update", "cancel", true);
+        assertFalse(voice.busyForUpdate());
+    }
+
     private void startStream(String id) throws Exception {
         voice.command(new JSONObject().put("action", "start").put("id", id).put("stream", true),
                 true, true, () -> fail("unexpected permission prompt"));

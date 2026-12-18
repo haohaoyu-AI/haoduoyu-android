@@ -788,13 +788,14 @@ public final class PwaShellActivity extends Activity {
         }
     };
 
+    boolean recordingForUpdate() { return voice != null && voice.busyForUpdate(); }
+
     @Override protected void onResume() {
         super.onResume();
         traceAudio("resume");
         TodaySurfaces.foreground(this);
         if (web != null && hostPort == null && trustedPage()) probeReady(151, generation); // 停在登录页时退到后台又回来
         if (!loopbackTest()) {
-            AppUpdate.install(this);
             AppUpdate.checkQuietly(this);
         }
         handler.postDelayed(refreshSurfaces, 60000);
@@ -806,6 +807,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        AppUpdate.leaving(this);
         handler.removeCallbacks(refreshSurfaces);
         if (slowProbe != null) handler.removeCallbacks(slowProbe);
         TodaySurfaces.leaving(this);

@@ -196,10 +196,10 @@ def record_without_receipt():
         {detail:{type:'native-record', id:'synthetic-upgrade', action, maxMs:30000}}));
       __upgradeAction('start');
     })()""")
-    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "started", "5.3.3 native microphone")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "started", "original native microphone")
     time.sleep(3.2)
     phone.dom("__upgradeAction('stop')")
-    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "finished", "5.3.3 native clip on disk")
+    phone.wait_value(lambda: phone.dom("__upgradeClip.kind"), "finished", "original native clip on disk")
     event = phone.dom("__upgradeClip")
     assert event["bytes"] > 128 and event["durationMs"] >= 3000, event
     return event
@@ -221,7 +221,7 @@ def pending_clip():
 
 def draft_screen(name):
     phone.hide_keyboard()
-    (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    (phone.OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
 def draft_snapshot(stage):
@@ -254,7 +254,7 @@ def draft_snapshot(stage):
     assert len(snapshot["ids"]) == 1 and snapshot["ids"][0] and snapshot["ids"] == history[0]["ids"], snapshot
 
 
-def verify_signed_upgrade(earlier, candidate):
+def verify_signed_upgrade(earlier, candidate, source):
     # All three cold-start packages have already been measured on this disposable emulator.
     # Start this separate install sequence from the older signed preview2 artifact.
     phone.PKG = metrics.PKG = HEAD_PACKAGE
@@ -263,7 +263,7 @@ def verify_signed_upgrade(earlier, candidate):
     phone.sh(f"pm grant {HEAD_PACKAGE} android.permission.RECORD_AUDIO")
     capture("upgrade-before-first-online", True)
     phone.wait_for_worker()
-    assert phone.dom("window.HaoduoyuApp.version") == "5.3.3"
+    assert phone.dom("window.HaoduoyuApp.version") == source
     phone.adb("emu","avd","hostmicon",check=False)
     recorded = record_without_receipt()
     seed("upgrade")
@@ -272,11 +272,11 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.tap_web("[data-notes-action=new]")
     assert phone.type_note(draft)
     phone.hide_keyboard()
-    draft_snapshot("new-533")
+    draft_snapshot("new-source")
     capture("upgrade-before-cached-offline", False, expected=records)
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
-    draft_screen("upgrade-533-draft")
-    draft_snapshot("reopen-533")
+    draft_screen("upgrade-source-draft")
+    draft_snapshot("reopen-source")
     original = pending_clip()
     assert recorded["bytes"] == original["bytes"] and recorded["durationMs"] == original["durationMs"]
     uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
@@ -286,9 +286,9 @@ def verify_signed_upgrade(earlier, candidate):
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-replaced-draft")
-    draft_snapshot("upgrade-534")
+    draft_snapshot("upgrade-target")
     for attempt in (1, 2):
-        stage = f"reopen-534-{attempt}"
+        stage = f"reopen-target-{attempt}"
         phone.sh(f"am force-stop {HEAD_PACKAGE}")
         phone.launch(stage, extra=phone.HOST)
         assert not phone.report["failures"], phone.report["failures"]
@@ -302,7 +302,7 @@ def verify_signed_upgrade(earlier, candidate):
         assert phone.dom("window.HaoduoyuApp.releaseTime") == release_time
         assert phone.dom("window.HaoduoyuApp.version") == os.environ["EXPECTED_RELEASE_VERSION"]
         phone.report["published_apk_release_time"] = release_time
-    phone.report["signed_upgrade"] = {"install_replace":"Success", "from_version":"5.3.3",
+    phone.report["signed_upgrade_" + source] = {"install_replace":"Success", "from_version":source,
                                      "to_version":phone.dom("window.HaoduoyuApp.version"),
                                      "unacked_clip_before_and_after":original, "uid_before_and_after":uid,
                                      "records_before_and_after":records, "offline_unsent_note_before_and_after":draft}
@@ -311,6 +311,7 @@ def verify_signed_upgrade(earlier, candidate):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--upgrade-534", required=True)
     parser.add_argument("--upgrade-base", required=True)
     parser.add_argument("--previous-live", required=True)
     parser.add_argument("--before", required=True)
@@ -337,8 +338,15 @@ def main():
         assert phone.sh(f"pm clear {HEAD_PACKAGE}").strip() == "Success"
         capture("head-first-offline", False, fallback=True)
         exercise_cached_launches("head")
-    with empty_workspace("signed-upgrade"):
-        verify_signed_upgrade(args.upgrade_base, args.after)
+    for source, earlier in (("5.3.3", args.upgrade_base), ("5.3.4", args.upgrade_534)):
+        phone.OUT = OUT / source
+        phone.OUT.mkdir(exist_ok=True)
+        phone.report["draft_reopens"] = []
+        with empty_workspace("signed-upgrade-" + source):
+            verify_signed_upgrade(earlier, args.after, source)
+        phone.report["drafts_" + source] = phone.report["draft_reopens"]
+        phone.OUT = OUT
+        phone.save_report()
 
 
 if __name__ == "__main__":

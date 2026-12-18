@@ -71,6 +71,7 @@ final class NativeRecording {
     private File file;
     private String id;
     private boolean recording, wantsStream;
+    boolean busyForUpdate() { return id != null || encoding; }
     private int maxMs;
     private long began;
 

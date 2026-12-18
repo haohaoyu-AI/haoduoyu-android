@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50304' versionName='5.3.4'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50305' versionName='5.3.5'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -765,7 +765,7 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head ${PUBLISHED_COMMIT:-$HEAD_SHA}" > validation/cold-start/builds.txt
-      - name: Verify the actual 5.3.3 release as the installed upgrade baseline
+      - name: Verify both official direct upgrade baselines
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -774,6 +774,9 @@ jobs:
           gh release download v5.3.3 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.3.apk
           echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
           mv haoduoyu-android-5.3.3.apk upgrade-base.apk
+          gh release download v5.3.4 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.4.apk
+          echo "4d4b0f78e6da04e6ac6cd6a30844ce4343a25afc2bd0d83dcba548aa4af0b4f4  haoduoyu-android-5.3.4.apk" | sha256sum -c -
+          mv haoduoyu-android-5.3.4.apk upgrade-534.apk
           out="$GITHUB_WORKSPACE/validation/cold-start"
           echo "v5.3.3/haoduoyu-android-5.3.3.apk" > "$out/upgrade-base-source.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging upgrade-base.apk > "$out/upgrade-base-badging.txt"
@@ -781,9 +784,11 @@ jobs:
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"
-          sha256sum upgrade-base.apk candidate/app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-apks.sha256"
+          sha256sum upgrade-base.apk upgrade-534.apk candidate/app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-apks.sha256"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs upgrade-base.apk | grep 'certificate SHA-256' > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-base-cert.txt"
           cmp "$GITHUB_WORKSPACE/validation/cold-start/"{upgrade-base,head}-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs upgrade-534.apk | grep 'certificate SHA-256' > "$GITHUB_WORKSPACE/validation/cold-start/upgrade-534-cert.txt"
+          cmp "$GITHUB_WORKSPACE/validation/cold-start/"{upgrade-534,head}-cert.txt
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
@@ -825,7 +830,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/pwa_cold_start.py --upgrade-base ${{ runner.temp }}/upgrade-base.apk --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
+          script: python3 .github/scripts/pwa_cold_start.py --upgrade-534 ${{ runner.temp }}/upgrade-534.apk --upgrade-base ${{ runner.temp }}/upgrade-base.apk --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
@@ -874,3 +879,73 @@ jobs:
           name: android-stage4-before
           path: .github/screenshots/stage4/*.png
           if-no-files-found: error
+
+  update-download:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the test-only pair with one disposable debug key
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          python3 ../../.github/scripts/update_walkthrough.py prepare
+          gradle --console=plain :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
+          sed -i "s/versionCode 50305/versionCode 50306/;s/versionName '5.3.5'/versionName '5.3.6'/" app/build.gradle
+          gradle --console=plain :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/next.apk"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/update_walkthrough.py ${{ runner.temp }}/current.apk ${{ runner.temp }}/next.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/updater/*.png') != ''
+
+  published-in-app-update:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the official installed app and check the latest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view --json tagName --jq .tagName)" = v5.3.5
+          gh release download v5.3.3 -p haoduoyu-android-5.3.3.apk
+          echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/update_walkthrough.py legacy haoduoyu-android-5.3.3.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/updater/*.png') != ''
