@@ -9,7 +9,7 @@
 // Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <web public dir> <dataset.json> [port]
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -45,6 +45,16 @@ const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owne
 // OpenAI requests (client_secrets, then calls) are answered here. POST /__speech?mode=fail makes OpenAI refuse the
 // session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
 // Nothing leaves the runner.
+const lecture = process.env.LECTURE_WALKTHROUGH === '1';
+let slowFlag = false, lastDelayedCheck = 0, createFault = '';
+if (lecture) {
+  environment.RECORDING_LIBRARY = '1';
+  environment.RECORDING_AUDIO = app.db;
+  environment.RECORDING_FREE_AI = {run: async model => model.includes('whisper')
+    ? {text: '今天我们从一杯咖啡的价格，来理解需求变化和市场供给之间的关系。'}
+    : {response: JSON.stringify({title:'供给与需求',one_line:'从咖啡的价格理解市场供需。',points:['价格会影响购买意愿。'],
+      outline:[{at:'00:00',text:'咖啡价格与需求'}]})}};
+}
 const walkthrough = process.env.VOICE_WALKTHROUGH === '1';
 const voice = {mode: 'ok', calls: [], transcript: '明早八点去取快递'};
 if (walkthrough) {
@@ -150,9 +160,40 @@ async function periodFault(method, path, payload) {
   if (title === '还图书') await new Promise(resolve => { release = resolve; });
   return Response.json({error:{code:'SYNTHETIC_PERIOD_FAILURE', message:'合成周次未保存'}}, {status:400});
 }
+// Only the widget job injects synthetic sessions only at loopback.
+// No test credential is sent to the device or its logs.
+let syntheticSession;
+const recordingScope = createHash('sha256').update('recording-owner:' + owner).digest('hex');
+const loginTest = process.env.WIDGET_LOGIN_TEST === '1';
+if (loginTest) {
+  // Synthetic D1 only. Do not provide external service credentials.
+  environment.RECORDING_LIBRARY = '1';
+  environment.RECORDING_AUDIO = app.db;
+  environment.ANDROID_LONG_RECORDING = '1';
+}
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
+      syntheticSession = await app.login();
+      environment.LOGIN_REQUIRED = '1';
+      environment.DIARY_PAGE = '1';
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__disconnect') {
+      outgoing.writeHead(204, {Connection: 'close'});
+      outgoing.end(() => server.closeIdleConnections());
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
+      await app.db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE user_id=?')
+        .bind('2000-01-01T00:00:00.000Z',owner).run();
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (url.pathname === '/__app_info') {
       // Earliest page script, on a dedicated probe so production assets remain byte-identical.
       outgoing.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});
@@ -183,6 +224,24 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end(JSON.stringify(interrupted));
       return;
     }
+    if (lecture && url.pathname === '/__create-fault' && incoming.method === 'POST') {
+      createFault = url.searchParams.get('once');
+      outgoing.end(JSON.stringify(createFault));
+      return;
+    }
+    if (lecture && url.pathname === '/__lecture-signal') {
+      if (incoming.method === 'POST') {
+        slowFlag = url.searchParams.get('slow') === '1';
+        lastDelayedCheck = 0;
+      }
+      outgoing.end(JSON.stringify({slowFlag, elapsed: lastDelayedCheck ? NativeDate.now() - lastDelayedCheck : 0}));
+      return;
+    }
+    if (lecture && url.pathname === '/__lecture' && incoming.method === 'POST') {
+      environment.RECORDING_AI_HARD_FREE = url.searchParams.get('enabled') === '0' ? '0' : '1';
+      outgoing.end('true');
+      return;
+    }
     if (url.pathname === '/__speech' && walkthrough) {
       if (incoming.method === 'POST' && ['ok', 'fail'].includes(url.searchParams.get('mode'))) voice.mode = url.searchParams.get('mode');
       if (incoming.method === 'POST' && url.searchParams.get('transcript')) voice.transcript = url.searchParams.get('transcript').slice(0, 200);
@@ -202,22 +261,38 @@ const server = createServer(async (incoming, outgoing) => {
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers))
         if (!['host', 'origin', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
+      if (syntheticSession) headers.set('Cookie',syntheticSession.cookie);
       if (incoming.headers.origin) headers.set('Origin', incoming.headers.origin);
+      if (lecture && slowFlag && url.pathname === '/api/v1/recordings/enabled') {
+        lastDelayedCheck = NativeDate.now();
+        await new Promise(resolve => setTimeout(resolve, 12000));
+      }
       const payload = body.length && headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : {};
       const speech = url.pathname === '/api/v1/speech/transcribe' && incoming.method === 'POST';
-      const speechReply = speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
+      const sameOwner = headers.get('X-Recording-Owner') === recordingScope;
+      const speechReply = speech && loginTest && !sameOwner
+        ? Response.json({error:{code:'RECORDING_OWNER_CHANGED'}}, {status:403})
+        : speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
         ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
-      const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
+      const fault = lecture && incoming.method === 'POST' && url.pathname === '/api/v1/recordings' ? createFault : '';
+      if (fault) createFault = '';
+      const refused = fault === 'reject' ? Response.json({error:{code:'VALIDATION_ERROR'}}, {status:422}) : null;
+      const result = refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
+        ...(fault ? {fault} : {}),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
-        ...(speech ? {audioBytes:body.length, mime:headers.get('content-type')} : {}),
+        ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),
+        ...(loginTest && url.pathname.startsWith('/api/v1/recordings/') && ['POST','PUT'].includes(incoming.method)
+          ? {sameOwner, prefer:headers.get('Prefer'), sha256:createHash('sha256').update(body).digest('hex')} : {}),
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
+      // The real Worker committed the row. Lose only its response, once.
+      if (fault === 'lose' && result.ok) { outgoing.destroy(); return; }
       if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {
         holdSuccessfulPath = null;
         interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};

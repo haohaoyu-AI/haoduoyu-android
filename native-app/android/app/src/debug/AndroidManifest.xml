@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only the CI competitor changes the emulator's ringer for the silent-mode test. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+</manifest>

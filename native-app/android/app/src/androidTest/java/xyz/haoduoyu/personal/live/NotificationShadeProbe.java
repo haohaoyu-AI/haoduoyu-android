@@ -39,6 +39,7 @@ public class NotificationShadeProbe {
         }
         return new JSONObject().put("text",String.valueOf(node.getText()))
                 .put("resource-id",String.valueOf(node.getViewIdResourceName()))
+                .put("visible",String.valueOf(node.isVisibleToUser()))
                 .put("content-desc",String.valueOf(node.getContentDescription()))
                 .put("bounds",bounds.toShortString()).put("children",children);
     }

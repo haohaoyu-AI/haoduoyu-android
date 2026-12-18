@@ -5,6 +5,12 @@
         clearTimeout(timer);
         timer = setTimeout(() => send({todayRefresh: true}), 200);
     };
+    // Older WebViews without the recorder port still need the cross-tab lock.
+    if (!window.HaoduoyuApp?.nativeLecture && typeof BroadcastChannel === 'function') {
+        const login = new BroadcastChannel('haoduoyu-site-login');
+        login.onmessage = event => { if (event.data === 'signed-out') send({siteLoginLost:true}); };
+        window.addEventListener('pagehide', () => login.close(), {once:true});
+    }
     const fetch = window.fetch;
     window.fetch = async function(input, init) {
         const response = await fetch.call(this, input, init);
@@ -12,6 +18,17 @@
         const method = (init?.method || input.method || "GET").toUpperCase();
         if (response.ok && url.origin === location.origin && url.pathname.startsWith("/api/v1/") &&
             (/todo|focus|widget-settings/.test(url.pathname)) && method !== "GET" && method !== "HEAD") refresh();
+        // 2026-12-17 网站要登录：退出、退出所有设备成功，或者网站答「请先登录」，挂件和通知栏马上遮住正文。
+        if (url.origin === location.origin && url.pathname.startsWith("/api/v1/")) {
+            if (response.ok && method === "POST" && /^\/api\/v1\/auth\/sign-out(-everywhere)?$/.test(url.pathname)) send({siteLoginLost: true});
+            else if (response.ok && method === "POST" && /^\/api\/v1\/auth\/(login|setup)$/.test(url.pathname)) send({siteLoginCheck: true});
+            else if (response.ok && method === "GET" && url.pathname === "/api/v1/auth/me") response.clone().json().then(body => {
+                if (body?.data?.login === true) send({siteLoginSeen: true});
+            }, () => {});
+            else if (response.status === 401) response.clone().json().then(body => {
+                if (body?.error?.code === "LOGIN_REQUIRED") send({siteLoginLost: true});
+            }, () => {});
+        }
         return response;
     };
     const settings = () => {

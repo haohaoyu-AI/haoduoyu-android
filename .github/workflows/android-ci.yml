@@ -53,10 +53,13 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50301' versionName='5.3.1'" "$RUNNER_TEMP/preview-badging.txt"
-          for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50303' versionName='5.3.3'" "$RUNNER_TEMP/preview-badging.txt"
+          for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
+          if grep -E 'android[.]permission[.](ACCESS_NOTIFICATION_POLICY|READ_PHONE_STATE|READ_CALL_LOG)' "$RUNNER_TEMP/preview-badging.txt"; then
+            exit 1
+          fi
           grep -F "launchable-activity: name='xyz.haoduoyu.personal.pwa.PwaShellActivity'" "$RUNNER_TEMP/preview-badging.txt"
       - name: Record APK checksum and verify the website is absent
         working-directory: native-app/android/app/build/outputs/apk/cloudPreview
@@ -117,8 +120,10 @@ jobs:
           test -s validation/p0/native-ideas-360x800.png
           for icon in masked layers-safe-zone monochrome; do test -s "validation/launcher/ic_launcher-$icon.png"; done
           test -s validation/native-ai-daily-renders/ai-daily-reminders-360.png
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event.repository.private
         with:
           name: android-visual-after
           path: |
@@ -206,11 +211,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
           script: python .github/scripts/pwa_parity.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pwa-apk-parity
-          path: validation/pwa-parity/
+          path: |
+            validation/pwa-parity/
+            !validation/pwa-parity/**/*.png
+            !validation/pwa-parity/**/*.jpg
+            !validation/pwa-parity/**/*.webp
+            !validation/pwa-parity/**/*.mp4
           if-no-files-found: error
   icon-shots:
     # 换图标时才跑：模拟器里拍应用列表和桌面图标、长按快捷菜单、启动画面、快捷设置磁贴。全程断网，不连网站。
@@ -258,7 +270,12 @@ jobs:
         if: always() && steps.icons.outputs.changed == 'true'
         with:
           name: android-icon-shots
-          path: validation/icon-shots/
+          path: |
+            validation/icon-shots/
+            !validation/icon-shots/**/*.png
+            !validation/icon-shots/**/*.jpg
+            !validation/icon-shots/**/*.webp
+            !validation/icon-shots/**/*.mp4
           if-no-files-found: error
   voice-walkthrough:
     needs: preview
@@ -266,7 +283,8 @@ jobs:
       contents: read
       actions: read
     # The App voice button used the way a person would (hold to speak, tap to record), on the CI-built APK with the
-    # haoduoyu-web change it ships with. The site's own /speech/realtime handler runs; only OpenAI's replies and the
+    # last native-button fixture. #422 uses a different WebView recorder, exercised in widget-device.
+    # The site's own /speech/realtime handler runs. Only OpenAI's replies and the
     # WebRTC peer are simulated. Screenshots at 360x800 CSS px. Nothing is sent to the production website.
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -337,11 +355,234 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
           script: python .github/scripts/voice_walkthrough.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_VOICE_COMMIT }}
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: voice-walkthrough
-          path: validation/voice-walkthrough/
+          path: |
+            validation/voice-walkthrough/
+            !validation/voice-walkthrough/**/*.png
+            !validation/voice-walkthrough/**/*.jpg
+            !validation/voice-walkthrough/**/*.webp
+            !validation/voice-walkthrough/**/*.mp4
+          if-no-files-found: error
+  quick-note-walkthrough:
+    needs: preview
+    permissions:
+      contents: read
+      actions: read
+    # Legacy quick-note regression on website 97, where the page
+    # records by itself: tap → words appear → tap again → saved, then hold to speak. Also the App next to that website
+    # in Chromium. Own Worker and database, so nothing here reaches the lesson counts of lecture-walkthrough.
+    # voice-walkthrough above stays on its older commit: it guards the App's own recorder, which the website keeps off.
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    env:
+      WEB_LIVE_COMMIT: 4f21d500b648dabe75753ba98f3a48a43d9a98ae
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_LIVE_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/quick-note-walkthrough"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/quick-note-walkthrough/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        env:
+          VOICE_WALKTHROUGH: '1'
+          LECTURE_WALKTHROUGH: '1'
+        run: |
+          if [ -L node_modules ]; then unlink node_modules; fi
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/quick-note-walkthrough/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture > /dev/null
+          curl -sf http://127.0.0.1:8797/__speech
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Phone fonts, a sounding microphone and Chromium for the website side
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_voice
+          pactl set-default-source ci_voice.monitor
+          pactl load-module module-sine sink=ci_voice frequency=440
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
+          XML
+          fc-cache -f > /dev/null
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+          python -m playwright install --with-deps chromium
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tap the large microphone, words appear, tap again to save
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/quick_note_walkthrough.py --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LIVE_COMMIT }}
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-note-walkthrough
+          path: |
+            validation/quick-note-walkthrough/
+            !validation/quick-note-walkthrough/**/*.png
+            !validation/quick-note-walkthrough/**/*.jpg
+            !validation/quick-note-walkthrough/**/*.webp
+            !validation/quick-note-walkthrough/**/*.mp4
+            !validation/quick-note-walkthrough/**/logcat.txt
+          if-no-files-found: error
+  lecture-walkthrough:
+    needs: preview
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    # Website 177, isolated login and synthetic microphone.
+    env:
+      WEB_LECTURE_COMMIT: 1ba15bdff3a21439e64bd6a167a9551bbef5cd53
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.WEB_LECTURE_COMMIT }}
+          path: web
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Record the identity of the delivered APK
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum -c app-cloudPreview.apk.sha256
+          mkdir -p "$GITHUB_WORKSPACE/validation/lecture-walkthrough"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-cloudPreview.apk > "$GITHUB_WORKSPACE/validation/lecture-walkthrough/apk-badging.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Start the website's Worker on synthetic records
+        working-directory: web
+        env:
+          VOICE_WALKTHROUGH: '1'
+          LECTURE_WALKTHROUGH: '1'
+          WIDGET_LOGIN_TEST: '1'
+        run: |
+          if [ -L node_modules ]; then unlink node_modules; fi
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs
+          nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
+            "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
+            > "$GITHUB_WORKSPACE/validation/lecture-walkthrough/fixture.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8797/__fixture > /dev/null
+          curl -sf http://127.0.0.1:8797/__speech
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Phone fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-roboto pulseaudio ffmpeg espeak-ng
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/lecture-runtime"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_lecture
+          pactl load-module module-remap-source master=ci_lecture.monitor source_name=ci_mic
+          pactl set-default-source ci_mic
+          socket=$(LC_ALL=C pactl info | sed -n 's/^Server String: //p')
+          echo "PULSE_SERVER=$socket" >> "$GITHUB_ENV"
+          echo "PULSE_SOURCE=ci_mic" >> "$GITHUB_ENV"
+          echo "QEMU_PA_SERVER=$socket" >> "$GITHUB_ENV"
+          echo "QEMU_PA_SOURCE=ci_mic" >> "$GITHUB_ENV"
+          test -n "$socket"
+          python -m pip install --quiet grpcio==1.71.0 grpcio-tools==1.71.0
+          python -m grpc_tools.protoc -I.github/scripts --python_out=.github/scripts --grpc_python_out=.github/scripts .github/scripts/lecture_tone.proto
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig><alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans CJK SC</family></prefer></alias></fontconfig>
+          XML
+          fc-cache -f > /dev/null
+          python -m pip install --quiet playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/download-artifact@v4
+        with:
+          name: widget-instrumentation
+          path: ${{ runner.temp }}/tests
+      - name: Check the official 5.3.1 upgrade source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v5.3.1 --dir "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && sha256sum -c SHA256SUMS.txt)
+          for apk in "$RUNNER_TEMP/old/"*.apk "$RUNNER_TEMP/candidate/app-cloudPreview.apk"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256' >> validation/lecture-walkthrough/certs.txt
+          done
+          test "$(sort -u validation/lecture-walkthrough/certs.txt | wc -l)" -eq 1
+      - name: Upgrade in place, record, pause, return from notification and resume offline
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -grpc 8556 -grpc-use-token -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/lecture_walkthrough.py --old ${{ runner.temp }}/old/haoduoyu-android-5.3.1.apk --apk ${{ runner.temp }}/candidate/app-cloudPreview.apk --web-commit ${{ env.WEB_LECTURE_COMMIT }} --probe ${{ runner.temp }}/tests
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lecture-walkthrough
+          path: |
+            validation/lecture-walkthrough/
+            !validation/lecture-walkthrough/**/*.png
+            !validation/lecture-walkthrough/**/*.jpg
+            !validation/lecture-walkthrough/**/*.webp
+            !validation/lecture-walkthrough/**/*.mp4
+            !validation/lecture-walkthrough/**/logcat.txt
           if-no-files-found: error
   widget-device:
     needs: preview
@@ -351,7 +592,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      WEB_COMMIT: a4670c28fbce2f7dd51004cd595d69b7bb66d942
+      WEB_COMMIT: 1ba15bdff3a21439e64bd6a167a9551bbef5cd53
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -379,6 +620,10 @@ jobs:
           if [ -L node_modules ]; then unlink node_modules; fi
           npm ci --no-audit --no-fund
           node scripts/build.mjs
+          node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs \
+            tests/notes-draft-cleanup.test.mjs tests/retained-drafts.test.mjs
+          node --test --test-name-pattern='private snapshots check every source owner|service keys require the original site owner|an orphan bootstrap' tests/site-login.test.mjs
+          export WIDGET_LOGIN_TEST=1
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &
@@ -397,7 +642,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify the launcher widget and system notification
+      - name: Enable synthetic microphone for the login and recording check
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_widget
+          pactl set-default-source ci_widget.monitor
+          pactl load-module module-sine sink=ci_widget frequency=440
+      - name: Verify the launcher widget, notification and candidate website recorder
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -405,13 +658,20 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
           script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: live-widget
-          path: validation/live-widget/
+          path: |
+            validation/live-widget/
+            !validation/live-widget/**/*.png
+            !validation/live-widget/**/*.jpg
+            !validation/live-widget/**/*.webp
+            !validation/live-widget/**/*.mp4
           if-no-files-found: error
   cold-start:
     # Launcher entry and first screen on a real emulator: the PR base build versus this
@@ -497,27 +757,19 @@ jobs:
             exit 1
           fi
           echo "base $BASE_SHA, head ${PUBLISHED_COMMIT:-$HEAD_SHA}" > validation/cold-start/builds.txt
-      - name: Build the installed upgrade baseline
+      - name: Verify the actual 5.3.1 release as the installed upgrade baseline
         env:
-          # PR checks cover 5.2.2. For the published asset, upgrade the final 5.2.3 preview.
-          INSTALLED_SHA: ${{ github.event_name == 'workflow_dispatch' && '1c23b19382efd75adba717cfeb87a5f95f490b7a' || 'b1d54c6' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git worktree add "$RUNNER_TEMP/installed" "$INSTALLED_SHA"
-          git -C "$RUNNER_TEMP/installed" rev-parse HEAD > validation/cold-start/upgrade-base-source.txt
-          cd "$RUNNER_TEMP/installed/native-app/android"
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleCloudPreview
-      - name: Sign the installed upgrade baseline
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          cd "$RUNNER_TEMP/installed"
-          bash .github/scripts/sign_cloud_preview.sh
-          cp native-app/android/app/build/outputs/apk/cloudPreview/app-cloudPreview.apk "$RUNNER_TEMP/upgrade-base.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/upgrade-base.apk" > "$GITHUB_WORKSPACE"/validation/cold-start/upgrade-base-badging.txt
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download v5.3.1 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.1.apk
+          echo "12c06fe6b0301ddd5cc4982d61b7c51054dbb7a15f4e44ed536976df9200099e  haoduoyu-android-5.3.1.apk" | sha256sum -c -
+          mv haoduoyu-android-5.3.1.apk upgrade-base.apk
+          out="$GITHUB_WORKSPACE/validation/cold-start"
+          echo "v5.3.1/haoduoyu-android-5.3.1.apk" > "$out/upgrade-base-source.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging upgrade-base.apk > "$out/upgrade-base-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50301' versionName='5.3.1'" "$out/upgrade-base-badging.txt"
       - name: Record both signed artifacts used for the upgrade
         run: |
           cd "$RUNNER_TEMP"
@@ -542,6 +794,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pillow playwright websocket-client
+      - name: Provide a silent input for the unacknowledged clip upgrade check
+        run: |
+          if ! command -v pulseaudio >/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q pulseaudio
+          fi
+          pulseaudio --start --exit-idle-time=-1
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -557,13 +816,20 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
           script: python3 .github/scripts/pwa_cold_start.py --upgrade-base ${{ runner.temp }}/upgrade-base.apk --previous-live ${{ runner.temp }}/previous-live.apk --before ${{ runner.temp }}/base.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-cold-start
-          path: validation/cold-start/
+          path: |
+            validation/cold-start/
+            !validation/cold-start/**/*.png
+            !validation/cold-start/**/*.jpg
+            !validation/cold-start/**/*.webp
+            !validation/cold-start/**/*.mp4
           if-no-files-found: error
   baseline:
     if: github.event_name == 'pull_request'

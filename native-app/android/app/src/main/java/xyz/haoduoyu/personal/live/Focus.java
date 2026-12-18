@@ -20,9 +20,11 @@ final class Focus {
     }
 
     static void refresh(Context c) throws IOException, JSONException {
-        JSONObject current = TodayData.api(c, "/focus/current", "GET", null);
+        TodayData.Session login = new TodayData.Session(c,false);
+        JSONObject current = login.send("/focus/current", "GET", null);
         JSONObject s = current.optJSONObject("session");
         synchronized (Focus.class) {
+            if (!login.current()) return;
             // Keep the snapshot used by an unacknowledged notification action.
             if (!read(c,"focus-command").has("path")) {
                 JSONObject old = read(c,"focus"), previous = old.optJSONObject("session");
@@ -66,6 +68,7 @@ final class Focus {
     }
 
     static String today(Context c) {
+        if (TodayData.signedOut(c)) return "—";
         JSONObject day = read(c, "focus").optJSONObject("today");
         return day != null && TodayData.day(Instant.now()).equals(day.optString("date"))
                 ? duration(day.optLong("total_seconds")) : "—";
@@ -96,6 +99,7 @@ final class Focus {
     }
 
     static synchronized void offline(Context c) throws JSONException {
+        if (TodayData.signedOut(c)) return;
         if (read(c, "local-focus").has("id")) { notify(c); return; }
         if (remoteNoticeVisible(c)) {
             TodaySurfaces.message(c,"已有跨设备专注，请在通知栏继续或结束");
@@ -110,8 +114,8 @@ final class Focus {
     }
 
     static PendingIntent action(Context c, JSONObject s, String name) {
-        Intent i = new Intent(c, TodayWidget.class).setAction(ACTION)
-                .setData(new Uri.Builder().scheme("focus").authority("action").appendPath(s.optString("id"))
+        Intent i = new Intent(c, TodayWidget.class).setAction(ACTION).putExtra(TodayData.EPOCH,TodayData.epoch(c))
+                .setData(new Uri.Builder().scheme("focus").authority("action").appendPath(Long.toString(TodayData.epoch(c))).appendPath(s.optString("id"))
                         .appendPath(name).appendPath(s.optString("version")).build())
                 .putExtra("id", s.optString("id")).putExtra("operation", name)
                 .putExtra("version", s.optLong("version")).putExtra("planned", !s.isNull("planned_seconds"));
@@ -122,7 +126,7 @@ final class Focus {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         JSONObject current = read(c,"focus"), local = read(c,"local-focus");
         JSONObject s = local.has("id") ? local : current.optJSONObject("session");
-        if (s == null || !nm.areNotificationsEnabled() || (!local.has("id")
+        if (TodayData.signedOut(c) || s == null || !nm.areNotificationsEnabled() || (!local.has("id")
                 && (!TodaySurfaces.enabled(c) || expired(c,s,current)))) {
             nm.cancel(NOTICE);
             return;
@@ -163,6 +167,7 @@ final class Focus {
     }
 
     static synchronized boolean recordCommand(Context c, Intent i) throws JSONException {
+        if (TodayData.signedOut(c)) return false;
         String op = i.getStringExtra("operation"), id = i.getStringExtra("id");
         if (!("finish".equals(op) || "pause".equals(op) || "resume".equals(op))) return false;
         JSONObject local = read(c,"local-focus");
@@ -206,7 +211,8 @@ final class Focus {
         return true;
     }
 
-    private static synchronized void acknowledge(Context c, JSONObject command, JSONObject result) throws JSONException {
+    private static synchronized void acknowledge(Context c, TodayData.Session login, JSONObject command, JSONObject result) throws JSONException {
+        if (!login.current()) return;
         SharedPreferences.Editor edit = TodayData.prefs(c).edit();
         JSONObject pending = read(c,"focus-command"), next = pending.optJSONObject("finish");
         JSONObject current = read(c,"focus");
@@ -226,15 +232,20 @@ final class Focus {
     }
 
     static boolean sync(Context c) throws IOException, JSONException {
+        TodayData.Session login = new TodayData.Session(c,false);
+        if (!login.current()) return false;
         boolean retry = false, reconcileDeadline = false;
         JSONObject cmd;
         while ((cmd = read(c,"focus-command")).has("path")) {
             try {
-                JSONObject session = TodayData.api(c,cmd.getString("path"),"POST",cmd.getJSONObject("body"));
-                acknowledge(c,cmd,session);
+                JSONObject session = login.send(cmd.getString("path"),"POST",cmd.getJSONObject("body"));
+                acknowledge(c,login,cmd,session);
             } catch (TodayData.ApiError e) {
                 if (e.retryable()) { retry = true; break; }
-                acknowledge(c,cmd,null);
+                // 没登录（2026-12-17 网站要登录）：核对命令和离线时段都留在手机里，不算被网站拒绝；
+                // 回 App 登录后第一次读到待办就补交（TodayWorker.refreshRows），打开 App 时也会再试（TodayWorker.schedule）。
+                if (e.status == 401) return false;
+                acknowledge(c,login,cmd,null);
                 // The sync worker reads /focus/current after draining the queue.
                 if (!(e.status == 409 && cmd.optBoolean("automatic")))
                     TodaySurfaces.message(c,"专注操作未生效，正在读取网站状态");
@@ -243,9 +254,10 @@ final class Focus {
         }
         SharedPreferences prefs = TodayData.prefs(c);
         for (String key : prefs.getAll().keySet()) if (key.startsWith("record-")) {
-            try { TodayData.api(c,"/focus/records","POST",read(c,key)); }
+            try { login.send("/focus/records","POST",read(c,key)); }
             catch (TodayData.ApiError e) {
                 if (e.retryable()) { retry = true; continue; }
+                if (e.status == 401) return false; // 没登录：这一段和后面的都留着，登录后再交
                 boolean overlap = e.status == 409 && "FOCUS_OVERLAP".equals(e.code);
                 SharedPreferences.Editor edit = prefs.edit().remove(key);
                 if (!overlap) edit.putString("rejected-"+key,prefs.getString(key,"{}"));
