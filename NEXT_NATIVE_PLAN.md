@@ -36,3 +36,10 @@
 - 本机备份检查和独立副本保存不等同于完整活动数据库恢复。
 - AI 诊断生成尚未接入；同步不以旧测试或接口名称代替真实兼容验证。
 - 未在用户手机安装、卸载或执行清理，未修改线上数据。
+
+## 待加：语音录入（2026-11-29 站长确认记下）
+
+- 网站碎碎念和每日待办已有语音转文字（免登录也能用）。3.0.2 套壳 App 和本仓库都**拒绝麦克风**：`MainActivity.java` 的 `onPermissionRequest` 直接 `request.deny()`，清单没有 `RECORD_AUDIO`。
+- 恢复开发时要做：清单加 `RECORD_AUDIO`（建议加 `MODIFY_AUDIO_SETTINGS`）；运行时向用户申请；`onPermissionRequest` 只对 `https://haoduoyu.xyz` 放行 `RESOURCE_AUDIO_CAPTURE`，其余照旧拒绝；用原签名发布。
+- 站长设想（未定）：App 里放一个大的一键录音按钮，作为所有录音的统一入口，之后分流到想法池、身体记录、情绪曲线。语音转文字可作为第一步。
+- 交接：AI共享记忆/更新日志/Claude-2026-11-29-交接-语音免登录与App麦克风.md
