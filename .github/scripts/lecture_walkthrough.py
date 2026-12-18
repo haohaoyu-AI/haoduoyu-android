@@ -1,11 +1,13 @@
 """Signed 5.3.1 -> 5.3.3 -> candidate, real mic service + loopback Worker. Only model replies are synthetic."""
 import argparse
+import base64
 import hashlib
 import json
 import math
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -150,6 +152,23 @@ def choose(mode):
 
 def read_row(key):
     return json.loads(P.sh("cat " + lessons + "/" + key + "/state.json"))
+
+
+def verify_first_segment(key, stage):
+    meta = read_row(key)["files"][0]
+    raw = subprocess.check_output(["adb", "exec-out", "cat", f"{lessons}/{key}/1.m4a"])
+    assert hashlib.sha256(raw).hexdigest() == meta["sha"]
+    with tempfile.NamedTemporaryFile(suffix=".m4a") as audio:
+        audio.write(raw)
+        audio.flush()
+        decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", audio.name, "-f", "s16le", "-"])
+    assert abs(len(decoded) / 32 - meta["duration"]) < 500
+    start = array("h", decoded[:2 * 32000])
+    onset = next((round(i / 16) for i, sample in enumerate(start) if abs(sample) > 200), None)
+    info["signed_latency"][stage].update(first_segment_ms=meta["duration"], decoded_ms=len(decoded) / 32,
+                                        first_2s_peak=max(map(abs, start)), first_2s_signal_ms=onset,
+                                        sha256=meta["sha"])
+    P.save_report()
 
 
 def verify_upload(key, rejected=0):
@@ -348,8 +367,12 @@ def version(expected, name):
 
 
 def delayed_grant(draft):
-    # A cached session can paint the diary button before the first native grant.
-    assert V.fixture("/__lecture-signal")["slowFlag"]
+    # The restored chooser legitimately covers the nav key. Test a cold grant
+    # in a separate document after checking and classifying the upgrade draft.
+    V.fixture("/__lecture-signal?slow=1", "POST")
+    P.dom("""Object.keys(localStorage).filter(k => k.startsWith('haoduoyu:lecture:'))
+      .forEach(k => localStorage.removeItem(k)); setTimeout(() => location.reload(), 50)""")
+    V.wait_for(lambda: V.fixture("/__lecture-signal")["elapsed"], bool, "delayed probe in new document")
     V.wait_for(lambda: P.visible_box(".nav-record"), bool, "cached recorder button")
     P.dom("""window.micOpens = 0;
       const originalMic = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -359,7 +382,8 @@ def delayed_grant(draft):
     assert "稍后再点" in (P.dom("document.querySelector('#phone-record-hint')?.innerText") or "")
     screen("02-not-ready")
     V.fixture("/__lecture-signal?slow=0", "POST")
-    V.wait_for(lambda: P.visible_box("#phone-choice .rl-kind:not(:disabled)"), bool, "delayed grant", 45)
+    V.wait_for(lambda: P.dom("Object.keys(localStorage).some(k => k.startsWith('haoduoyu:lecture:'))"),
+               bool, "delayed grant", 45)
     time.sleep(1)
     assert P.dom("window.micOpens") == 0
     assert not P.dom("!!document.querySelector('.nav-record.is-recording,#phone-pause')")
@@ -367,6 +391,106 @@ def delayed_grant(draft):
     assert P.sh("ls " + lessons).split() == [draft]
     info["delayed_grant"] = {"web_opens":0, "automatic_start":False}
     P.save_report()
+
+
+def storage(stage):
+    # Only these isolated AVD paths. du reports allocated KiB, not uncompressed ZIP lengths.
+    apk = P.sh("pm path " + P.PKG).strip().splitlines()[0].split(":", 1)[1]
+    data = "/data/user/0/" + P.PKG
+    model = data + "/no_backup/vosk-model-small-cn-0.22"
+
+    def kib(path):
+        value = P.sh(f"if [ -d '{path}' ]; then du -sk '{path}'; else echo 0; fi")
+        return int(value.split()[0])
+
+    info.setdefault("storage", {})[stage] = {
+        "apk_bytes": int(P.sh(f"stat -c %s '{apk}'").strip()),
+        "code_kib": kib(apk.rsplit("/", 1)[0]), "data_kib": kib(data),
+        "model_in_data_kib": kib(model), "lectures_in_data_kib": kib(lessons),
+    }
+    P.save_report()
+
+
+def arm_latency_probe():
+    P.adb("logcat", "-c")
+    P.dom(r"""(() => {
+      const times = window.captionTimes = {};
+      const receive = window.__phoneRecorder;
+      window.addEventListener('pointerup', () => { times.up = Date.now(); }, {once:true,capture:true});
+      window.__phoneRecorder = snapshot => {
+        receive(snapshot);
+        const row = snapshot?.rows?.find(r => r.active);
+        if (!row) return;
+        times.unavailable = !!row.captions?.unavailable;
+        if (times.shown || !/[一-龥]/.test(row.captions?.text || '')) return;
+        requestAnimationFrame(() => {
+          const words = document.querySelector('#phone-words');
+          if (document.visibilityState === 'visible' && words?.getClientRects().length &&
+              words.innerText.includes(row.captions.text)) {
+            times.shown = Date.now();
+            window.__phoneRecorder = receive;
+          }
+        });
+      };
+      window.unhookTimes = () => { window.__phoneRecorder = receive; };
+    })()""")
+
+
+def collect_latency(stage):
+    until = time.monotonic() + 12
+    while True:
+        ui = P.dom("window.captionTimes")
+        if ui.get("shown") or ui.get("unavailable") or time.monotonic() >= until:
+            break
+        time.sleep(.4)
+    P.dom("window.unhookTimes()")
+    log = P.adb("logcat", "-d", "-s", "RecordingProbe:I")
+    timing = {k:int(v) for k,v in re.findall(r"RecordingProbe\s*:\s+(pcm|signal|install|load) (\d+)", log)}
+    result = dict(tap_to_pcm_ms=timing["pcm"] - ui["up"], install_ms=timing.get("install"),
+                  decoder_load_ms=timing.get("load"), unavailable=ui.get("unavailable"),
+                  tap_to_chinese_ms=ui["shown"] - ui["up"] if ui.get("shown") else None,
+                  signal_to_chinese_ms=ui["shown"] - timing["signal"]
+                  if "signal" in timing and ui.get("shown") else None)
+    info.setdefault("signed_latency", {})[stage] = result
+    storage(stage)
+    print("Signed AVD", stage, result, info["storage"][stage], flush=True)
+    assert result["tap_to_pcm_ms"] >= 0 and P.dom(status) == "录音中"
+    if info["preview"]:
+        assert timing.get("load") is not None and not result["unavailable"]
+    screen(stage + "-captions")
+
+
+def signed_pcm_fallback(pcm):
+    # Even if the AVD did not route its virtual microphone, exercise the
+    # installed signed decoder via the existing page PCM port. No fake words,
+    # no fake recorder snapshot. Report separately from visible mic captions.
+    blocks = [base64.b64encode(pcm[i:i + 3200]).decode() for i in range(0, len(pcm), 3200)]
+    P.dom("""((blocks) => {
+      const id = crypto.randomUUID(), previous = window.__haoduoyuPreview;
+      const send = (action, pcm) => HaoduoyuVoicePort.postMessage(JSON.stringify({type:'preview', id, action, pcm}));
+      window.__haoduoyuPreview = event => {
+        if (event.id !== id) return previous?.(event);
+        if (!window.bridgeMs && /[一-龥]/.test(event.text || '')) window.bridgeMs = performance.now() - began;
+      };
+      send('start');
+      const began = performance.now();
+      send('audio', blocks.shift());
+      const timer = setInterval(() => {
+        if (blocks.length) send('audio', blocks.shift());
+        else clearInterval(timer);
+      }, 100);
+      window.endBridgeProbe = () => {
+        clearInterval(timer);
+        window.__haoduoyuPreview = previous;
+        send('stop');
+      };
+    })(""" + json.dumps(blocks) + ")")
+    try:
+        info["signed_pcm_port_to_chinese_ms"] = round(V.wait_for(
+            lambda: P.dom("window.bridgeMs"), bool, "signed decoder response to direct PCM", 18, .25))
+        P.save_report()
+    finally:
+        P.dom("window.endBridgeProbe()")
 
 
 def exercise(args):
@@ -404,6 +528,11 @@ def exercise(args):
     V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "5.3.3 diary")
     time.sleep(2)
     start_take()
+    draft = P.sh("ls " + lessons).strip()
+    # Cross a real five-minute AAC boundary in the official previous APK.
+    V.wait_for(lambda: read_row(draft)["saved"], lambda ms: ms >= 300000,
+               "5.3.3 automatic file rotation", 480, 4)
+    time.sleep(2)
     click("pause")
     see(status, "已暂停")
     click("pause")
@@ -411,17 +540,15 @@ def exercise(args):
     time.sleep(2)
     tap(".nav-record")
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
-    draft = P.sh("ls " + lessons).strip()
     original = read_row(draft)
-    assert original["mode"] == "pick" and original["ended"] and len(original["files"]) == 2
+    assert original["mode"] == "pick" and original["ended"] and len(original["files"]) == 3
+    assert original["files"][1]["start"] == 300000 and original["saved"] > 300000
     assert not any(c.get("id") == draft for c in P.fixture_calls())
-    # Model a cold grant with a cached diary and a pending choice on the disposable AVD.
-    P.dom("Object.keys(localStorage).filter(k => k.startsWith('haoduoyu:lecture:')).forEach(k => localStorage.removeItem(k))")
+    storage("5.3.3")
     assert "Success" in P.adb("install", "-r", args.apk, timeout=240)
+    storage("candidate-installed")
     info["install"] = "adb install -r"
-    V.fixture("/__lecture-signal?slow=1", "POST")
     P.launch("after", extra=P.EMULATOR_HOST)
-    delayed_grant(draft)
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     upgraded = read_row(draft)
     assert upgraded["mode"] == "pick" and upgraded["files"] == original["files"]
@@ -435,7 +562,9 @@ def exercise(args):
     tap('[data-phone=kind][data-mode="long"]')
     click("done")
     verify_upload(draft)
-    info["original_draft_533"] = {"parts":2, "ms":upgraded["saved"], "verified":True}
+    info["original_draft_533"] = {"parts":len(upgraded["files"]), "ms":upgraded["saved"], "verified":True}
+    P.save_report()
+    delayed_grant(draft)
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
@@ -487,6 +616,7 @@ def exercise(args):
     time.sleep(1)
     assert not P.dom("!!document.querySelector('#phone-pause')")
     assert set(P.sh("ls " + lessons).split()) == known
+    arm_latency_probe()
     # Force the second tap at the tricky boundary, after the native snapshot
     # cleared "opening" but before the double-tap interval has elapsed.
     P.dom("""(() => {
@@ -504,6 +634,7 @@ def exercise(args):
     assert P.visible_box("#phone-words")
     if not info["preview"]:
         see("document.querySelector('#phone-words')?.innerText", "原声继续录制")
+    collect_latency("first")
     click("captions")
     assert P.dom("document.querySelector('#phone-words').hidden")
     screen("05-collapsed")
@@ -542,6 +673,7 @@ def exercise(args):
     saved = P.dom(clock)
     assert saved >= after
     assert read_row(key)["saved"] > 0
+    verify_first_segment(key, "first")
     screen("08-pause")
     assert saved == P.dom(clock)
     assert "|" + P.PKG + "|529|" not in P.sh("cmd notification list")
@@ -560,9 +692,13 @@ def exercise(args):
     see(library, "长录音")
     screen("11-library")
     # A cancelled discard must keep the original choice, and a confirmed one must never reach the server.
+    arm_latency_probe()
     start_take()
+    collect_latency("repeat")
     discard, = set(P.sh("ls " + lessons).split()) - known - {key}
     tap(".nav-record")
+    see("document.querySelector('#phone-choice')?.innerText", "长录音")
+    verify_first_segment(discard, "repeat")
     click("drop")
     click("cancel")
     click("drop")
@@ -572,7 +708,32 @@ def exercise(args):
     info["discard"] = True
     for mode in ("note", "diary"):
         known = set(P.sh("ls " + lessons).split())
+        if mode == "note":
+            # Let the 1.5 s command retry window expire before delivering
+            # the first active snapshot. A tap 30 ms later must not finish it.
+            P.dom("""(() => {
+              const receive = window.__phoneRecorder;
+              let pending = false;
+              window.__phoneRecorder = snapshot => {
+                if (!snapshot?.rows?.some(r => r.active)) return receive(snapshot);
+                if (pending) return;
+                pending = true;
+                setTimeout(() => {
+                  window.__phoneRecorder = receive;
+                  receive(snapshot);
+                  setTimeout(() => {
+                    document.querySelector('.nav-record').click();
+                    window.slowSecondTap = true;
+                  }, 30);
+                }, 1800);
+              };
+            })()""")
         start_take()
+        if mode == "note":
+            V.wait_for(lambda: P.dom("window.slowSecondTap"), bool, "delayed double tap")
+            time.sleep(1)
+            assert P.dom(status) == "录音中"
+            info["slow_double_tap"] = True
         short = next(k for k in P.sh("ls " + lessons).split() if k not in known)
         time.sleep(3)
         # Force one permanent refusal before creation and one lost successful reply.
@@ -635,7 +796,6 @@ def exercise_recovery():
     for i, meta in enumerate(manifest["files"], 1):
         data = subprocess.check_output(["adb", "exec-out", "cat", folder + "/" + str(i) + ".m4a"])
         assert hashlib.sha256(data).hexdigest() == meta["sha"]
-        import tempfile
         with tempfile.NamedTemporaryFile(suffix=".m4a") as audio:
             audio.write(data)
             audio.flush()
@@ -696,8 +856,9 @@ def exercise_encoding():
                            "-ac", "1", "-f", "s16le", "-y", str(raw)])
     P.adb("push", str(raw), "/data/local/tmp/counting.pcm")
     P.sh("chmod 644 /data/local/tmp/counting.pcm")
+    if info["preview"] and any(t["tap_to_chinese_ms"] is None for t in info["signed_latency"].values()):
+        signed_pcm_fallback(raw.read_bytes())
     raw.unlink()
-    started = time.monotonic()
     # Deny the decoder process microphone use at the app-op level. PCM is
     # supplied by this synthetic test only. Restore the isolated debug app for AAC.
     P.sh(f"cmd appops set {pkg} RECORD_AUDIO deny")
@@ -706,9 +867,11 @@ def exercise_encoding():
         result = P.sh(f"am instrument -w -e class {captions} {runner}", timeout=120)
         (OUT / "offline-captions.txt").write_text(result)
         assert "OK (1 test)" in result, result
-        info["offline_mandarin"] = {"silence_seconds":31, "new_mic_clients":0, "chinese":True}
+        info["offline_mandarin"] = json.loads(P.sh("cat /data/user/0/" + pkg + "/files/decoder-times.json"))
+        P.save_report()
     finally:
         P.sh(f"cmd appops set {pkg} RECORD_AUDIO allow")
+    started = time.monotonic()
     probe = "xyz.haoduoyu.personal.pwa.LectureEncodingTest"
     output = P.sh(f"am instrument -w -e class {probe} {runner}", timeout=1200)
     (OUT / "encoding-test.txt").write_text(output)
@@ -717,6 +880,12 @@ def exercise_encoding():
     device = subprocess.check_output(["adb", "exec-out", "cat", folder + "/files/device.pcm"])
     direct_peak = max(map(abs, array("h", device)))
     info["raw_device"] = {"peak": direct_peak, "match": speech_match(tone[2], device)}
+    # A silent emulator has no speech onset. Keep first PCM and decoder timings
+    # but do not present the separate instrumented test as signed UI evidence.
+    if direct_peak >= 200 and info["preview"]:
+        assert all(t["signal_to_chinese_ms"] is not None for t in info["signed_latency"].values())
+    if direct_peak >= 200:
+        assert all(t["first_2s_signal_ms"] is not None for t in info["signed_latency"].values())
     # If the comparator microphone is usable, require real speech in BOTH signed recordings.
     # If this AVD supplies only muted samples, record that limitation explicitly.
     if not info["microphone_match"]:
@@ -733,7 +902,6 @@ def exercise_encoding():
         file = folder + "/no_backup/lectures/" + manifest["id"] + "/" + str(seq) + ".m4a"
         data = subprocess.check_output(["adb", "exec-out", "cat", file])
         assert len(data) == meta["size"] and hashlib.sha256(data).hexdigest() == meta["sha"]
-        import tempfile
         with tempfile.NamedTemporaryFile(suffix=".m4a") as item:
             item.write(data)
             item.flush()

@@ -93,6 +93,7 @@ final class LectureCapture {
         long capacity = (LectureStore.FILES - store.read(id).optJSONArray("files").length()) * (long) FILE_MS;
         long maxSamples = Math.min(capacity, LectureStore.LIMIT - start) * RATE / 1000;
         byte[] buffer = new byte[2048];
+        boolean measuring = SyntheticBackend.from(store.app, null) != null;
         while (!stop && samples < maxSamples) {
             long now = SystemClock.elapsedRealtime();
             if (now >= check) {
@@ -117,6 +118,19 @@ final class LectureCapture {
                 continue;
             }
             emptySince = -1;
+            // Only the isolated AVD reports timestamps. An empty or muted mic
+            // must never count as speech when measuring first-word latency.
+            if (measuring) {
+                if (samples == 0) android.util.Log.i("RecordingProbe", "pcm " + System.currentTimeMillis());
+                for (int i = 1; i < size; i += 2) {
+                    if (Math.abs((buffer[i] << 8) | (buffer[i - 1] & 255)) > 200) {
+                        android.util.Log.i("RecordingProbe", "signal " + System.currentTimeMillis());
+                        measuring = false;
+                        break;
+                    }
+                }
+                if (samples >= 10L * RATE) measuring = false;
+            }
             feed(buffer, size);
             Preview sink = preview;
             if (sink != null) {

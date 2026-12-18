@@ -4,6 +4,8 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.*;
 import java.io.*;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.json.JSONObject;
@@ -16,6 +18,9 @@ import org.vosk.Recognizer;
  */
 public final class OfflineCaptionService extends Service {
     private static final String MODEL = "vosk-model-small-cn-0.22";
+    // Expanded length of the archive pinned in build.gradle. ZipInputStream
+    // can otherwise accept EOF between two valid entries as a complete ZIP.
+    private static final long MODEL_BYTES = 68_292_271L;
     private static final Object INSTALL = new Object();
     private final HandlerThread worker = new HandlerThread("caption-decoder", android.os.Process.THREAD_PRIORITY_BACKGROUND);
     private Handler decoder;
@@ -39,8 +44,20 @@ public final class OfflineCaptionService extends Service {
             if (ready.isDirectory()) return ready;
             if (root.getUsableSpace() < LectureStore.MIN_SPACE + 80L * 1024 * 1024)
                 throw new IOException("Not enough room for captions");
-            File stage = new File(root, MODEL + ".partial");
-            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(getAssets().open(MODEL + ".zip")))) {
+            try (InputStream archive = getAssets().open(MODEL + ".zip")) {
+                return unpack(archive, ready);
+            }
+        }
+    }
+
+    File unpack(InputStream archive, File ready) throws IOException {
+        // Unique staging only. Never sweep the no-backup root (it also owns
+        // the recordings) or follow links when unwinding a failed extraction.
+        File stage = Files.createTempDirectory(ready.getParentFile().toPath(), MODEL + ".partial-").toFile();
+        boolean published = false;
+        long expanded = 0;
+        try {
+            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(archive))) {
                 byte[] buffer = new byte[65536];
                 ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
@@ -57,13 +74,30 @@ public final class OfflineCaptionService extends Service {
                         int n;
                         while ((n = zip.read(buffer)) != -1) {
                             if (closed) throw new InterruptedIOException();
+                            expanded += n;
+                            if (expanded > MODEL_BYTES) throw new IOException("Oversized model");
                             output.write(buffer, 0, n);
                         }
                     }
                 }
             }
-            if (!stage.renameTo(ready)) throw new IOException("Cannot install model");
+            if (closed) throw new InterruptedIOException();
+            if (expanded != MODEL_BYTES || !new File(stage, "am/final.mdl").isFile() || !stage.renameTo(ready))
+                throw new IOException("Cannot install model");
+            published = true;
             return ready;
+        } finally {
+            if (!published) Files.walkFileTree(stage.toPath(), new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                    Files.delete(path);
+                    return FileVisitResult.CONTINUE;
+                }
+                @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                    if (error != null) throw error;
+                    Files.delete(dir);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
         }
     }
 
@@ -73,8 +107,15 @@ public final class OfflineCaptionService extends Service {
         try {
             if (!msg.replyTo.equals(client)) {
                 release();
-                model = new Model(install().getPath());
+                long start = SystemClock.elapsedRealtime();
+                File installed = install();
+                long ready = SystemClock.elapsedRealtime();
+                model = new Model(installed.getPath());
                 recognizer = new Recognizer(model, LectureCapture.RATE);
+                if (SyntheticBackend.from(this, null) != null) {
+                    android.util.Log.i("RecordingProbe", "install " + (ready - start));
+                    android.util.Log.i("RecordingProbe", "load " + (SystemClock.elapsedRealtime() - ready));
+                }
                 client = msg.replyTo;
             }
             if (closed) return true;

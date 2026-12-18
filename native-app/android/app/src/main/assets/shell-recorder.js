@@ -175,11 +175,14 @@ if (connected) (() => {
       hint('原声已留在手机，上传进度见录音库');
     showUploads();
     const active = rows.find(row => row.active);
-    if (!active || active.id !== take?.id) resetClock();
+    if (!active || active.id !== take?.id) {
+      resetClock();
+      // Guard the newly painted stop action even if startup outlasted the
+      // retry window. Clock ticks for the same take must never extend it.
+      if (active) stopAllowedAt = performance.now() + 600;
+    }
     take = active;
     if (take) {
-      // A permission prompt or a slow service can delay the first snapshot.
-      if (opening) stopAllowedAt = performance.now() + 600;
       opening = null;
       paint();
     }
@@ -262,12 +265,10 @@ if (connected) (() => {
       if (take) {
         if (!take.finishing && performance.now() >= stopAllowedAt) command('finish', {id:take.id});
       } else if (!opening && !find('.app-voice-button.is-recording,#rl-rec-layer,#rl-sheet-layer')) {
-        opening = true;
-        // The first native snapshot can arrive between the taps of a double tap.
-        stopAllowedAt = performance.now() + 600;
+        const id = opening = crypto.randomUUID();
         find('#main audio')?.pause();
-        command('start', {id:crypto.randomUUID()});
-        setTimeout(() => { opening = null; }, 1500);
+        command('start', {id});
+        setTimeout(() => { if (opening === id) opening = null; }, 1500);
       }
     }
   }, true);

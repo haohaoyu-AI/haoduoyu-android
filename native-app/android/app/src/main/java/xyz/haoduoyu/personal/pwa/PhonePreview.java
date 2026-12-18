@@ -22,7 +22,7 @@ final class PhonePreview implements ServiceConnection {
     private Messenger remote;
     private String id;
     private boolean bound, sending;
-    private volatile boolean closed;
+    private volatile boolean closed, overloaded;
 
     static boolean available(Context context) {
         ActivityManager manager = context.getSystemService(ActivityManager.class);
@@ -50,15 +50,17 @@ final class PhonePreview implements ServiceConnection {
     // Nonblocking producer. At most 256 x 4096 bytes including main-thread
     // deliveries during first-use model setup. Only one outstanding Binder call.
     void offer(String key, byte[] pcm, int count) {
-        if (closed) return;
-        int n = pending.incrementAndGet();
-        if (n > 256) {
-            if (n == 257) main.post(timeout);
+        if (closed || overloaded) return;
+        if (pending.incrementAndGet() > 256) {
+            // Lost PCM is terminal for this preview. A late acknowledgement can
+            // renew the inactivity timer, but must never revoke this shutdown.
+            overloaded = true;
+            main.post(this::stop);
             return;
         }
         byte[] block = Arrays.copyOf(pcm, count);
         main.post(() -> {
-            if (closed || !key.equals(id)) return;
+            if (closed || overloaded || !key.equals(id)) return;
             waiting.add(block);
             drain();
         });
@@ -89,7 +91,7 @@ final class PhonePreview implements ServiceConnection {
     @Override public void onNullBinding(ComponentName name) { stop(); }
 
     private void drain() {
-        if (closed || sending || remote == null || waiting.isEmpty()) return;
+        if (closed || overloaded || sending || remote == null || waiting.isEmpty()) return;
         Message message = Message.obtain();
         message.replyTo = reply;
         message.getData().putByteArray("pcm", waiting.remove());
@@ -99,7 +101,7 @@ final class PhonePreview implements ServiceConnection {
 
     private boolean result(Message message) {
         if (closed) return true;
-        if (message.what != 0) { stop(); return true; }
+        if (overloaded || message.what != 0) { stop(); return true; }
         // Silence still produces acknowledgements. Only a stalled decoder times out.
         main.removeCallbacks(timeout);
         main.postDelayed(timeout, 15000);
