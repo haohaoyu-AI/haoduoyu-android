@@ -118,16 +118,36 @@ def candidate_recording(login):
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-recordings .rl-list')"), True, "library")
     assert phone.tap_web('.nav-record')
     phone.wait_value(lambda: bool(phone.visible_box('#phone-pause')), True, "native capture running")
+    prefs = "/data/user/0/" + phone.PKG + "/shared_prefs/today-surfaces.xml"
+    def locked():
+        # Never persist the preference file. Only read its lock and generation.
+        xml = ET.fromstring(phone.sh("cat " + prefs))
+        return (xml.find("./boolean[@name='site-signed-out']").get("value") == "true",
+                int(xml.find("./long[@name='site-epoch']").get("value")))
+    phone.wait_value(lambda: locked()[0], False, "launcher restored before cross-tab logout")
+    epoch = locked()[1]
     since = len(phone.fixture_calls())
     time.sleep(3.2)
     (OUT / "candidate-recording.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    # Only the other tab knows about the logout. Cut every path to this fixture
+    # before issuing the broadcast, including existing reverse-tunnel connections.
+    phone.set_network(False)
+    with urlopen(Request(phone.HOST + "/__disconnect", method="POST")) as response:
+        assert response.status == 204
     with urlopen(Request(phone.HOST + "/api/v1/auth/sign-out", method="POST",
                          headers={"Origin":phone.HOST, "X-Public-Business":"1"})) as response:
         assert response.status == 200
+    cutoff = len(phone.fixture_calls())
+    assert locked() == (False, epoch)
     phone.dom("new BroadcastChannel('haoduoyu-site-login').postMessage('signed-out')")
-    wait_node(lambda n: "用户名" in n.get("text", "") or "没传完的录音" in n.get("text", ""))
-    phone.wait_value(lambda: phone.dom("!!document.querySelector('#login-form')"), True, "signed out")
-    snap("candidate-recording-locked")
+    phone.wait_value(lambda: locked()[0] and locked()[1] > epoch, True, "broadcast invalidated stale actions")
+    phone.sh("input keyevent KEYCODE_HOME")
+    wait_node(lambda n: "请回 App 登录后查看" in n.get("text", ""))
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办") for n in phone.ui_nodes())
+    snap("broadcast-offline-locked")
+    assert_locked_shade("broadcast-offline-shade")
+    assert not phone.fixture_calls()[cutoff:], "new network traffic before launcher lock"
+    phone.report["broadcast_logout"] = {"offline": True, "stale_actions_invalidated":True, "requests":0}
     folder = "/data/user/0/" + phone.PKG + "/no_backup/lectures"
     phone.wait_value(lambda: bool(phone.sh(f"ls {folder}/*/1.m4a", check=False).strip().endswith("1.m4a")),
                      True, "logout sealed the last segment")
@@ -137,6 +157,13 @@ def candidate_recording(login):
     clip = {"id":manifest["id"], "sha256":manifest["files"][0]["sha"], "ms":manifest["saved"]}
     assert "|" + phone.PKG + "|528|" not in phone.sh("cmd notification list")
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
+    phone.set_network(True)
+    phone.sh(f"am start-activity -W -n {phone.PKG}/{phone.LAUNCHER} -a android.intent.action.MAIN "
+             f"-c android.intent.category.LAUNCHER --es {phone.EXTRA} {phone.HOST}")
+
+    wait_node(lambda n: "用户名" in n.get("text", "") or "没传完的录音" in n.get("text", ""))
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#login-form')"), True, "signed out")
+    snap("candidate-recording-locked")
     phone.report["candidate_recording"] = {"saved_on_logout":clip}
     phone.save_report()
     reopen()
@@ -304,12 +331,15 @@ def main(apk, debug_apk, tests):
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "signed in before logout")
     assert phone.dom("fetch('/api/v1/auth/sign-out',{method:'POST',headers:{'X-Public-Business':'1'}}).then(r=>r.status)") == 200
     phone.sh("input keyevent KEYCODE_HOME")
-    locked = wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
+    wait_node(lambda n: "请回 App 登录后查看" in n.get("text",""))
     assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", first) for n in phone.ui_nodes())
     snap("desktop-locked")
     assert_locked_shade("notification-locked")
     login()
-    click(locked)
+    # The notification shade can still intercept the tap while collapsing.
+    # Reacquire the clickable RemoteView from the launcher after it regains focus.
+    click(wait_node(lambda n: "请回 App 登录后查看" in n.get("text","")
+                    and n.get("clickable") == "true" and n.get("package") != "com.android.systemui"))
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "same owner")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 4")

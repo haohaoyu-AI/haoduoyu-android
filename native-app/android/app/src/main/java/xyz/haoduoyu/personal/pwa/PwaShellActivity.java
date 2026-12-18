@@ -489,6 +489,10 @@ public final class PwaShellActivity extends Activity {
     private int binding;
     private String recordingOwner = "";
 
+    private void clearRecorderPage() {
+        if (trustedPage()) web.evaluateJavascript("window.__phoneRecorder?.(null)", null);
+    }
+
     private void bindRecorder(JSONObject command) {
         int ticket = ++binding, page = generation;
         web.evaluateJavascript("window.__recordingOwner?.()", value -> {
@@ -507,8 +511,12 @@ public final class PwaShellActivity extends Activity {
         String action = command.optString("action"), id = command.optString("id");
         try {
             if ("logout".equals(action)) {
+                // An explicit cross-tab sign-out must invalidate pending intents and
+                // redraw the launcher even when the next request cannot reach the site.
+                if (command.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(this);
                 binding++;
                 recordingOwner = "";
+                clearRecorderPage();
                 hideLectureFallback();
                 lectureScope = lectureAccount = "";
                 waitingLecture = null;
@@ -523,6 +531,7 @@ public final class PwaShellActivity extends Activity {
                 String identity = lectureAccount + "/" + recordingOwner;
                 if (!lectures.bind(identity, lectureScope, command.optBoolean("offline"))) {
                     lectureScope = "";
+                    clearRecorderPage();
                     if (!command.optBoolean("offline") || !old.startsWith(lectures.origin() + "/" + identity + "/")) {
                         lectures.session.edit().remove("owner").commit();
                         LectureService.freeze();
@@ -536,7 +545,8 @@ public final class PwaShellActivity extends Activity {
                 for (JSONObject item : lectures.mine()) {
                     String key = item.optString("id");
                     if (!LectureService.owns(key)) lectures.recover(key);
-                    if (!LectureStore.pending(item) && item.optLong("saved") > 0) LectureUpload.enqueue(this, key, 0);
+                    if (!LectureStore.pending(item) && !item.optBoolean("blocked") && item.optLong("saved") > 0)
+                        LectureUpload.enqueue(this, key, 0);
                 }
             }
             if (lectureScope.isEmpty() || !lectures.owner().equals(lectures.origin() + "/" + lectureAccount
@@ -576,8 +586,7 @@ public final class PwaShellActivity extends Activity {
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
                 LectureService.control(lectures, id, "finish".equals(action));
                 handler.postDelayed(this::sendLectures, 300);
-            } else if ("retry".equals(action) && row.optBoolean("ended")) {
-                lectures.update(id, "retry", true, "error", "", "next", 0);
+            } else if ("retry".equals(action) && lectures.requestRetry(id)) {
                 LectureUpload.enqueue(this, id, 0);
             } else if ("delete".equals(action)) lectures.requestDelete(id, command.optInt("version"));
             sendLectures();
@@ -616,7 +625,7 @@ public final class PwaShellActivity extends Activity {
                     row.optLong("uploaded") < saved ? "已存手机，等待上传" : "已上传，等待整理";
             rows.put(LectureStore.obj("id", id, "mode", row.optString("mode", "long"),
                     "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
-                    "version", row.optInt("version"), "problem", !error.isEmpty(),
+                    "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
                     "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
                     "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,

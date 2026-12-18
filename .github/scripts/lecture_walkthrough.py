@@ -152,13 +152,14 @@ def read_row(key):
     return json.loads(P.sh("cat " + lessons + "/" + key + "/state.json"))
 
 
-def verify_upload(key):
+def verify_upload(key, rejected=0):
     row = read_row(key)
     path = "/api/v1/recordings/" + key
     V.wait_for(lambda: [c for c in P.fixture_calls() if c["path"] == path + "/finish" and c["status"] == 200],
                bool, "original id finished", 180, 1)
     calls = P.fixture_calls()
-    assert len([c for c in calls if c.get("id") == key and c["method"] == "POST"]) == 1
+    creates = [c for c in calls if c.get("id") == key and c["method"] == "POST"]
+    assert [c["status"] for c in creates] == [422] * rejected + [200], creates
     for seq, meta in enumerate(row["files"], 1):
         writes = [c for c in calls if c["path"] == path + "/segments/" + str(seq) and c["method"] == "PUT"]
         assert len(writes) == 1 and writes[0]["sameOwner"] and writes[0]["sha256"] == meta["sha"], writes
@@ -346,6 +347,28 @@ def version(expected, name):
     return P.sh("stat -c %u /data/user/0/" + P.PKG).strip()
 
 
+def delayed_grant():
+    # A real 5.3.1 cache can paint the diary button before the first native grant.
+    assert V.fixture("/__lecture-signal")["slowFlag"]
+    V.wait_for(lambda: P.visible_box(".nav-record"), bool, "cached recorder button")
+    P.dom("""window.micOpens = 0;
+      const originalMic = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = (...args) => { window.micOpens++; return originalMic(...args); };
+      void 0""")
+    tap(".nav-record")
+    assert "稍后再点" in (P.dom("document.querySelector('#phone-record-hint')?.innerText") or "")
+    screen("02-not-ready")
+    V.fixture("/__lecture-signal?slow=0", "POST")
+    V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "delayed grant", 45)
+    time.sleep(1)
+    assert P.dom("window.micOpens") == 0
+    assert not P.dom("!!document.querySelector('.nav-record.is-recording,#phone-pause')")
+    assert "|" + P.PKG + "|528|" not in P.sh("cmd notification list")
+    assert not P.sh("ls " + lessons + " 2>/dev/null", check=False).strip()
+    info["delayed_grant"] = {"web_opens":0, "automatic_start":False}
+    P.save_report()
+
+
 def exercise(args):
     global tone, runner
     P.prepare_phone()
@@ -371,9 +394,13 @@ def exercise(args):
     time.sleep(2)
     P.dom("clip('stop')")
     see("window.oldVoice", "finished")
+    assert P.dom("JSON.parse(localStorage.getItem('haoduoyu.session.v1')).diaryPage === true")
+    assert not P.dom("localStorage.getItem('haoduoyu:lecture:public-business')")
     assert "Success" in P.adb("install", "-r", args.apk, timeout=240)
     info["install"] = "adb install -r"
+    V.fixture("/__lecture-signal?slow=1", "POST")
     P.launch("after", extra=P.EMULATOR_HOST)
+    delayed_grant()
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
@@ -384,6 +411,23 @@ def exercise(args):
     assert ".m4a.json" in P.sh("ls " + cache)
     P.dom("HaoduoyuVoicePort.postMessage(JSON.stringify({type:'native-record',id:'lecture-upgrade',action:'ack'}))")
     V.wait_for(lambda: P.sh("ls " + cache), lambda text: ".m4a.json" not in text, "old receipt acknowledged")
+    # Exercise the real chooser renderer at its segment boundaries, without
+    # sending a synthetic id to the service or recording hours of filler.
+    limits = P.dom("""(() => {
+      const owner = window.__recordingOwner();
+      const result = [2,24,25].map(parts => {
+        window.__phoneRecorder({owner, rows:[{id:'choice-' + parts, mode:'pick', parts, saved:parts * 1000}]});
+        const sheet = document.querySelector('#phone-choice');
+        const disabled = [...sheet.querySelectorAll('[data-phone=kind]:disabled')].map(b => b.dataset.mode);
+        sheet.querySelector('[data-mode=long]').click();
+        return {parts, disabled, selected:sheet.querySelector('.is-on').dataset.mode};
+      });
+      window.__phoneRecorder({owner, rows:[]});
+      return result;
+    })()""")
+    assert limits == [{"parts":n, "disabled":["note"] + (["diary"] if n > 24 else []), "selected":"long"}
+                      for n in [2, 24, 25]], limits
+    info["choice_limits"] = limits
     info["preview"] = P.dom("!!HaoduoyuApp.localPreview")
     P.adb("install", "-r", args.probe + "/debug/app-debug.apk")
     P.adb("install", "-r", "-t", args.probe + "/androidTest/debug/app-debug-androidTest.apk")
@@ -394,6 +438,7 @@ def exercise(args):
     V.fixture("/__lecture", "POST")
     V.wait_for(lambda: P.visible_box(".mobile-nav-item[data-nav=diary]"), bool, "authenticated diary")
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
+    assert P.dom("window.micOpens") == 0
     time.sleep(4)
     screen("05-record")
     key = P.sh("ls " + lessons).strip()
@@ -459,8 +504,31 @@ def exercise(args):
         start_take()
         short = next(k for k in P.sh("ls " + lessons).split() if k not in known)
         time.sleep(3)
+        # Force one permanent refusal before creation and one lost successful reply.
+        fault = "reject" if mode == "note" else "lose"
+        assert V.fixture("/__create-fault?once=" + fault, "POST") == fault
+        P.set_network(False)
         choose(mode)
-        verify_upload(short)
+        card = '#phone-uploads [data-id="' + short + '"]'
+        see("document.querySelector('" + card + "')?.innerText", "等待上传")
+        assert not any(c.get("id") == short for c in P.fixture_calls())
+        original = read_row(short)["files"]
+        P.set_network(True)
+        seen = see("document.querySelector('" + card + "')?.innerText", "重试")
+        assert "已上传" not in seen and read_row(short)["files"] == original
+        screen("11-" + fault)
+        if mode == "note":
+            assert read_row(short)["blocked"] and read_row(short)["next"] == 0
+            P.sh("am force-stop " + P.PKG)
+            P.launch("refused-create-restart", extra=P.EMULATOR_HOST)
+            tap(".mobile-nav-item.library-link")
+            see("document.querySelector('" + card + "')?.innerText", "网站未接收")
+            assert len([c for c in P.fixture_calls() if c.get("id") == short]) == 1
+            tap(card + ' [data-phone=retry]')
+        verify_upload(short, rejected=int(fault == "reject"))
+        V.wait_for(lambda: P.dom("!document.querySelector('" + card + "')"), bool, "pending card retired")
+        assert read_row(short)["files"] == original
+        info.setdefault("creation_faults", {})[mode] = fault
         result = V.fixture("/api/v1/recordings/" + short)["data"]
         assert result["mode"] == mode and result["segment_count"] == 1
 

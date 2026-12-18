@@ -46,7 +46,7 @@ public final class LectureUpload extends Worker {
         synchronized (SENDER) {
             try {
                 JSONObject row = store.read(id);
-                if (!store.owns(row) || LectureStore.pending(row) || isStopped()) return Result.success();
+                if (!store.owns(row) || LectureStore.pending(row) || row.optBoolean("blocked") || isStopped()) return Result.success();
                 deleting = row.optBoolean("deleting");
                 if (!deleting && row.optLong("saved") == 0) return Result.success();
                 long due = row.optLong("next") - System.currentTimeMillis();
@@ -61,7 +61,7 @@ public final class LectureUpload extends Worker {
             } catch (Rejected e) {
                 if ("CANCELED".equals(e.code)) return Result.success();
                 if (e.status == 401 || e.status == 403 || e.status == 404)
-                    return problem("请用原账号打开录音库后再试", false);
+                    return problem("请用原账号打开录音库后再试", false, e.status == 401);
                 if ("VERSION_CONFLICT".equals(e.code)) {
                     try { store.update(id, "deleting", false); }
                     catch (IOException ignored) { return Result.retry(); }
@@ -71,7 +71,7 @@ public final class LectureUpload extends Worker {
                     try { store.update(id, "part", 0); } catch (IOException ignored) { return Result.retry(); }
                 }
                 if ("AUDIO_CACHE_FULL".equals(e.code)) return problem("网站空间不足，稍后自动补传", true);
-                if (e.status == 429 || e.status >= 500 || "SEGMENT_BUSY".equals(e.code) || "AUDIO_INCOMPLETE".equals(e.code))
+                if (e.status == 408 || e.status == 429 || e.status >= 500 || "SEGMENT_BUSY".equals(e.code) || "AUDIO_INCOMPLETE".equals(e.code))
                     return problem("网站暂时忙，稍后自动补传", true);
                 return problem("网站未接收，请保留手机原声并重试", false);
             } catch (IOException | JSONException | RuntimeException error) {
@@ -82,12 +82,16 @@ public final class LectureUpload extends Worker {
     }
 
     private Result problem(String message, boolean again) {
+        return problem(message, again, false);
+    }
+
+    private Result problem(String message, boolean again, boolean needsLogin) {
         try {
             JSONObject row = store.read(id);
             if (row == null || deleting != row.optBoolean("deleting")) return Result.success();
             int attempt = Math.min(7, row.optInt("attempt") + 1);
             long seconds = Math.max(retrySeconds, 15L << attempt);
-            store.update(id, "error", message, "attempt", attempt, "retry", false,
+            store.update(id, "error", message, "attempt", attempt, "retry", false, "blocked", !again && !needsLogin,
                     "next", again ? System.currentTimeMillis() + seconds * 1000 : 0);
             if (again) enqueue(store.app, id, seconds);
             return Result.success();
@@ -120,12 +124,27 @@ public final class LectureUpload extends Worker {
         JSONObject row = current();
         String mode = row.optString("mode", "long");
         if (!row.optBoolean("created")) {
-            // If a create reply was lost, replay the identical UUID before deleting. Never create after a delete.
-            if (!deleting && !row.optBoolean("attempted")) store.update(id, "attempted", true);
-            JSONObject created = call("POST", "/recordings", obj("id", id, "source", "app", "mode", mode,
-                    "native_lecture", "long".equals(mode), "title", row.optString("title"), "duration_ms", 0, "started_at", row.getLong("started_at")));
+            // A committed create may have lost its reply. Reconcile the same UUID
+            // before sending again, and never append to an unrelated or deleted row.
+            JSONObject created = null;
+            if (row.optBoolean("attempted")) {
+                try { created = call("GET", path, null); }
+                catch (Rejected missing) {
+                    if (missing.status != 404 || !"NOT_FOUND".equals(missing.code)) throw missing;
+                }
+            }
+            if (created == null) {
+                if (!deleting) store.update(id, "attempted", true);
+                created = call("POST", "/recordings", obj("id", id, "source", "app", "mode", mode,
+                        "native_lecture", "long".equals(mode), "title", row.optString("title"), "duration_ms", 0,
+                        "started_at", row.getLong("started_at")));
+            }
             if (!id.equals(created.optString("id")) || created.getLong("started_at") != row.getLong("started_at"))
                 throw new Rejected("CONFLICT", 409);
+            // A deleted Android recording has a minimal receipt without source or mode.
+            if (deleting && created.optLong("deleted_at") > 0) { store.clear(id); return; }
+            if (!"app".equals(created.optString("source")) || !mode.equals(created.optString("mode"))
+                    || !created.isNull("deleted_at")) throw new Rejected("CONFLICT", 409);
             row = store.update(id, "created", true, "version", created.optInt("version", 1));
         }
         if (deleting) {
@@ -284,6 +303,7 @@ public final class LectureUpload extends Worker {
                 try (OutputStream out = c.getOutputStream()) { out.write(data); }
             }
             int status = c.getResponseCode();
+            if (status < 0) throw new IOException("未收到上传回执");
             retrySeconds = Math.max(0, c.getHeaderFieldInt("Retry-After", 0));
             long date = c.getHeaderFieldDate("Retry-After", 0);
             if (date > 0) retrySeconds = Math.max(retrySeconds, (date - System.currentTimeMillis()) / 1000);
@@ -296,7 +316,12 @@ public final class LectureUpload extends Worker {
                     if (bytes.size() + n > 4 * 1024 * 1024) throw new IOException();
                     bytes.write(buffer, 0, n);
                 }
-                JSONObject response = new JSONObject(bytes.toString("UTF-8"));
+                JSONObject response;
+                try { response = new JSONObject(bytes.toString("UTF-8")); }
+                catch (JSONException malformed) {
+                    if (!ok) throw new Rejected("", status);
+                    throw malformed;
+                }
                 if (!ok) {
                     JSONObject error = response.optJSONObject("error");
                     throw new Rejected(error == null ? "" : error.optString("code"), status);

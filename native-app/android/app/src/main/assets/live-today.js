@@ -5,6 +5,12 @@
         clearTimeout(timer);
         timer = setTimeout(() => send({todayRefresh: true}), 200);
     };
+    // Older WebViews without the recorder port still need the cross-tab lock.
+    if (!window.HaoduoyuApp?.nativeLecture && typeof BroadcastChannel === 'function') {
+        const login = new BroadcastChannel('haoduoyu-site-login');
+        login.onmessage = event => { if (event.data === 'signed-out') send({siteLoginLost:true}); };
+        window.addEventListener('pagehide', () => login.close(), {once:true});
+    }
     const fetch = window.fetch;
     window.fetch = async function(input, init) {
         const response = await fetch.call(this, input, init);

@@ -46,7 +46,7 @@ const environment = {DB: app.db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owne
 // session description, as a stand-in for any handshake failure; &transcript= sets what the whole recording "says".
 // Nothing leaves the runner.
 const lecture = process.env.LECTURE_WALKTHROUGH === '1';
-let slowFlag = false, lastDelayedCheck = 0;
+let slowFlag = false, lastDelayedCheck = 0, createFault = '';
 if (lecture) {
   environment.RECORDING_LIBRARY = '1';
   environment.RECORDING_AUDIO = app.db;
@@ -182,6 +182,11 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end();
       return;
     }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__disconnect') {
+      outgoing.writeHead(204, {Connection: 'close'});
+      outgoing.end(() => server.closeIdleConnections());
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
       await app.db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE user_id=?')
         .bind('2000-01-01T00:00:00.000Z',owner).run();
@@ -217,6 +222,11 @@ const server = createServer(async (incoming, outgoing) => {
       if (incoming.method === 'POST') release?.();
       outgoing.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
       outgoing.end(JSON.stringify(interrupted));
+      return;
+    }
+    if (lecture && url.pathname === '/__create-fault' && incoming.method === 'POST') {
+      createFault = url.searchParams.get('once');
+      outgoing.end(JSON.stringify(createFault));
       return;
     }
     if (lecture && url.pathname === '/__lecture-signal') {
@@ -264,19 +274,25 @@ const server = createServer(async (incoming, outgoing) => {
         ? Response.json({error:{code:'RECORDING_OWNER_CHANGED'}}, {status:403})
         : speech && body.length > 32 && headers.get('content-type')?.startsWith('audio/')
         ? Response.json({data:{text:walkthrough ? voice.transcript : '合成语音'}}) : null;
-      const result = speechReply ?? draftResponse(incoming.method, url.pathname, payload)
+      const fault = lecture && incoming.method === 'POST' && url.pathname === '/api/v1/recordings' ? createFault : '';
+      if (fault) createFault = '';
+      const refused = fault === 'reject' ? Response.json({error:{code:'VALIDATION_ERROR'}}, {status:422}) : null;
+      const result = refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
+        ...(fault ? {fault} : {}),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
         ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),
         ...(loginTest && url.pathname.startsWith('/api/v1/recordings/') && ['POST','PUT'].includes(incoming.method)
           ? {sameOwner, prefer:headers.get('Prefer'), sha256:createHash('sha256').update(body).digest('hex')} : {}),
         completed: payload.completed, fields: Object.keys(payload).sort(),
         at: NativeDate.now()});
+      // The real Worker committed the row. Lose only its response, once.
+      if (fault === 'lose' && result.ok) { outgoing.destroy(); return; }
       if (url.pathname === holdSuccessfulPath && incoming.method === 'PATCH' && result.ok) {
         holdSuccessfulPath = null;
         interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};

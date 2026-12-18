@@ -69,27 +69,90 @@ if (connected) (() => {
         '<div class="rl-after-acts"><button class="btn" data-phone="drop">丢弃</button>' +
         (row.saved ? '<button class="btn primary" data-phone="done">完成</button>' : '') + '</div></div>';
   }
+  let pendingUploads = [], hintTimer;
+  function hint(text) {
+    let box = find('#phone-record-hint');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'phone-record-hint';
+      box.className = 'card';
+      box.setAttribute('role', 'status');
+      box.style.cssText = 'position:fixed;z-index:55;bottom:calc(86px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;padding:10px 14px;pointer-events:none';
+      document.body.append(box);
+    }
+    put(box, text);
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => box.remove(), 3200);
+  }
+
+  // Keep the phone's queue outside the site's list. Website 177 hardcodes
+  // phone rows as long recordings and may replace its entire list on refresh.
+  function showUploads() {
+    const body = find('#notes-recordings .rl-body');
+    let panel = find('#phone-uploads');
+    if (!pendingUploads.length || !body || owner !== window.__recordingOwner()) {
+      panel?.remove();
+      return;
+    }
+    const key = JSON.stringify(pendingUploads.map(row => [row.id, row.status_label, row.problem]));
+    if (panel?.dataset.state === key) return;
+    panel?.remove();
+    panel = document.createElement('section');
+    panel.id = 'phone-uploads';
+    panel.dataset.state = key;
+    panel.setAttribute('aria-label', '手机待传录音');
+    for (const row of pendingUploads) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.id = row.id;
+      card.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin-bottom:8px';
+      const label = document.createElement('span');
+      label.textContent = (row.mode === 'note' ? '随手记' : '日记') + ' · ' + row.business_day +
+        ' · ' + clock(row.duration_ms) + ' · ' + row.status_label;
+      card.append(label);
+      if (row.problem) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn';
+        retry.style.flex = 'none';
+        retry.dataset.phone = 'retry';
+        retry.textContent = '重试';
+        card.append(retry);
+      }
+      panel.append(card);
+    }
+    body.before(panel);
+  }
+
   function reset() {
     clearTimeout(timer);
     resetClock();
     owner = take = choosing = opening = null;
     confirmed.clear();
+    pendingUploads = [];
+    find('#phone-uploads')?.remove();
+    find('#phone-record-hint')?.remove();
     find('#phone-choice')?.remove();
   }
   window.addEventListener('haoduoyu:lecture-reset', reset);
   if (typeof BroadcastChannel === 'function') {
     const login = new BroadcastChannel('haoduoyu-site-login');
     login.onmessage = event => {
-      if (event.data === 'signed-out') { reset(); command('logout'); }
+      if (event.data === 'signed-out') { reset(); command('logout', {siteLoginLost:true}); }
     };
     window.addEventListener('pagehide', () => login.close(), {once:true});
   }
   window.addEventListener('storage', () => { if (owner && owner !== window.__recordingOwner()) reset(); });
   window.__phoneRecorder = snapshot => {
-    if (snapshot.owner !== window.__recordingOwner() || find('#login-form')) { reset(); return; }
+    if (!snapshot || snapshot.owner !== window.__recordingOwner() || find('#login-form')) { reset(); return; }
     if (owner && owner !== snapshot.owner) reset();
     owner = snapshot.owner;
     const rows = snapshot.rows;
+    pendingUploads = rows.filter(row => !row.active && (row.mode === 'note' || row.mode === 'diary') &&
+      (!row.site || row.problem));
+    if (choosing && pendingUploads.some(row => row.id === choosing.id))
+      hint('原声已留在手机，上传进度见录音库');
+    showUploads();
     const active = rows.find(row => row.active);
     if (!active) resetClock();
     take = active;
@@ -110,15 +173,29 @@ if (connected) (() => {
     }
     confirmed = new Set(rows.filter(row => row.site).map(row => row.id));
     clearTimeout(timer);
-    if (!document.hidden && (take || rows.some(row => !row.site)))
+    if (!document.hidden && (take || rows.some(row => !row.site && !row.blocked && row.mode !== 'pick')))
       timer = setTimeout(() => command('snapshot'), take ? 500 : 2500);
   };
   window.addEventListener('click', event => {
     const button = event.target.closest?.('[data-phone],.nav-record,[data-rl-action="lecture-start"]');
-    if (!button || !owner || owner !== window.__recordingOwner()) return;
+    if (!button) return;
+    // Even before the first grant the website can paint a cached diary button.
+    // Consume that gesture now. Never replay it after a later bind.
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (!owner || owner !== window.__recordingOwner()) {
+      hint('录音还没准备好，请稍后再点一次');
+      return;
+    }
     const action = button.dataset.phone;
+    if (action === 'retry') {
+      const id = button.closest('#phone-uploads [data-id]')?.dataset.id;
+      if (pendingUploads.some(row => row.id === id && row.problem)) {
+        button.disabled = true;
+        command('retry', {id});
+      }
+      return;
+    }
     if (action === 'pause' && take) command(take.paused ? 'resume' : 'pause', {id:take.id});
     else if (choosing) {
       const id = choosing.id;
@@ -139,7 +216,10 @@ if (connected) (() => {
   document.addEventListener('DOMContentLoaded', () => {
     const css = [...document.styleSheets].find(s => s.href && new URL(s.href).origin === location.origin);
     css?.insertRule('.rl-lecture-entry{display:none!important}');
-    new MutationObserver(() => { if (take && !find('.nav-record-status')) paint(); })
+    new MutationObserver(() => {
+      if (take && !find('.nav-record-status')) paint();
+      if (pendingUploads.length && !find('#phone-uploads')) showUploads();
+    })
       .observe(document.body, {childList:true, subtree:true});
   });
 })();

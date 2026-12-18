@@ -211,12 +211,22 @@ final class LectureStore {
         if (!pending(read(id))) LectureUpload.enqueue(app, id, 0);
     }
 
+    boolean requestRetry(String id) throws IOException {
+        synchronized (LOCK) {
+            JSONObject row = read(id);
+            if (!owns(row) || !row.optBoolean("ended") || pending(row) || row.optBoolean("retry")
+                    || (!row.optBoolean("site") && row.optString("error").isEmpty())) return false;
+            update(id, "retry", true, "blocked", false, "error", "", "next", 0);
+            return true;
+        }
+    }
+
     void requestDelete(String id, int version) throws IOException {
         synchronized (LOCK) {
             JSONObject row = read(id);
             if (!owns(row) || !row.optBoolean("ended")) return;
             if (!row.optBoolean("attempted")) { clear(id); return; }
-            update(id, "deleting", true, "deleteVersion", version, "error", "", "next", 0, "retry", false);
+            update(id, "deleting", true, "blocked", false, "deleteVersion", version, "error", "", "next", 0, "retry", false);
         }
         LectureUpload.enqueue(app, id, 0);
     }

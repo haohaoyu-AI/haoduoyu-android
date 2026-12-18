@@ -75,6 +75,55 @@ public class LectureStoreTest {
         store.clear(id);
     }
 
+    @Test public void rejectedTakeSurvivesLogoutAndOnlyOriginalOwnerCanRetryOnce() throws Exception {
+        LectureStore store = new LectureStore(RuntimeEnvironment.getApplication());
+        String id = uuid(), grant = uuid();
+        store.bind("public-business/first", grant, false);
+        store.create(id, "");
+        store.update(id, "ended", true, "saved", 1500, "files", new JSONArray().put(1));
+        assertTrue(store.choose(id, "note"));
+        store.update(id, "blocked", true, "error", "网站未接收", "attempted", true);
+        store.session.edit().remove("owner").commit();
+        LectureStore restart = new LectureStore(RuntimeEnvironment.getApplication());
+        assertFalse(restart.requestRetry(id));
+        restart.bind("public-business/second", grant, false);
+        assertTrue(restart.mine().isEmpty());
+        assertFalse(restart.requestRetry(id));
+        restart.bind("public-business/first", grant, false);
+        assertTrue(restart.read(id).getBoolean("blocked"));
+        assertTrue(restart.requestRetry(id));
+        assertFalse(restart.requestRetry(id));
+        JSONObject retry = restart.read(id);
+        assertFalse(retry.getBoolean("blocked"));
+        assertTrue(retry.getBoolean("attempted"));
+        assertEquals(1500, retry.getLong("saved"));
+        assertEquals(id, retry.getString("id"));
+        restart.clear(id);
+    }
+
+    @Test public void overLimitChoiceKeepsTheUnclassifiedTakeAndLongRemainsAvailable() throws Exception {
+        LectureStore store = new LectureStore(RuntimeEnvironment.getApplication());
+        store.bind("public-business/first", uuid(), false);
+        for (int parts : new int[]{2, 24, 25}) {
+            JSONArray files = new JSONArray();
+            for (int seq = 1; seq <= parts; seq++) files.put(seq);
+            for (String mode : new String[]{"diary", "long"}) {
+                String id = uuid();
+                store.create(id, "");
+                store.update(id, "ended", true, "files", files, "saved", parts * 1000);
+                assertFalse(store.choose(id, "note"));
+                if (parts > 24) assertFalse(store.choose(id, "diary"));
+                assertTrue(LectureStore.pending(store.read(id)));
+                String chosen = parts > 24 ? "long" : mode;
+                assertTrue(store.choose(id, chosen));
+                assertEquals(chosen, store.read(id).getString("mode"));
+                assertEquals(parts, store.read(id).getJSONArray("files").length());
+                assertFalse(store.choose(id, "long"));
+                store.clear(id);
+            }
+        }
+    }
+
     @Test public void threeHoursOfAacAndInterruptedFileLimit() throws Exception {
         long ms = 0;
         for (int i = 0; i < 36; i++) {
