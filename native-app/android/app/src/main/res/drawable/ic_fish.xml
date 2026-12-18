@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="48" android:viewportHeight="48">
     <path android:fillColor="@color/launcher_background" android:pathData="M11 0H37A11 11 0 0 1 48 11V37A11 11 0 0 1 37 48H11A11 11 0 0 1 0 37V11A11 11 0 0 1 11 0Z" />
-    <path android:strokeColor="#302E2A" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" />
+    <group>
+        <clip-path android:pathData="@string/fish_clip" />
+        <path android:name="water" android:fillColor="@color/fish_water" android:pathData="@string/water_rest" />
+    </group>
+    <path android:strokeColor="@color/fish_ink" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="@string/fish_line" />
 </vector>
