@@ -428,6 +428,22 @@ def trial_focus(reopen, expired_id):
     # No substitutions for page controls, handlers, native replies or Android storage.
     reopen()
     def tap(selector):
+        # Opening the panel fetches summary and current in parallel. Both
+        # replace the controls. Wait for one stable target, then tap once.
+        target = json.dumps(selector)
+        def stable():
+            return phone.dom("""(selector => {
+              const node = document.querySelector(selector);
+              if (!node || node.disabled || !node.getClientRects().length) return false;
+              const box = node.getBoundingClientRect(), now = performance.now();
+              const last = window.focusTarget;
+              if (last?.node !== node || last.x !== box.x || last.y !== box.y) {
+                window.focusTarget = {node, x:box.x, y:box.y, at:now};
+                return false;
+              }
+              return now - last.at >= 500;
+            })(""" + target + ")")
+        phone.wait_value(stable, True, "stable focus control " + selector)
         assert phone.tap_web(selector), selector
     def session():
         with urlopen(phone.HOST + "/api/v1/focus/current") as response:
@@ -456,12 +472,22 @@ def trial_focus(reopen, expired_id):
     phone.wait_value(local_status, (active["id"], "running", active["version"]), "page to native")
     phone.wait_value(lambda: has_notice(7914), True, "page focus in notification")
     screenshot("trial-focus")
+    phone.dom("window.beforeWidgetNavigation = true")
     phone.sh("input keyevent KEYCODE_HOME")
     click(wait_node(lambda n: n.get("resource-id","").endswith(":id/live_control") and n.get("text") == "暂停"))
     phone.wait_value(lambda: (session() or {}).get("status"), "paused", "widget paused web session")
     paused = session()
     assert paused["id"] == active["id"] and paused["version"] > active["version"]
-    open_daily(launcher(), "return to web focus")
+    click(launcher())
+    # OPEN loads the todos URL. A still-visible old document is not evidence
+    # that the new page has adopted the pause from the launcher.
+    def returned():
+        try:
+            return phone.dom("!window.beforeWidgetNavigation && document.visibilityState === 'visible' && !!document.querySelector('#todo-form')")
+        except RuntimeError as error:
+            if "context" not in str(error).lower(): raise
+            return False
+    phone.wait_value(returned, True, "return to refreshed web focus")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('.mobile-bar .focus-chip.is-paused')"), True,
                      "page refreshed widget pause")
     if not phone.dom("!!document.querySelector('#focus-panel')"):
