@@ -7,6 +7,7 @@ import re
 import select
 import socket
 import threading
+import time
 import xml.etree.ElementTree as ET
 from update_walkthrough import adb, shell, tap, wait
 
@@ -90,8 +91,9 @@ for tool in ("iptables", "ip6tables"):
     shell(f"{tool} -I OUTPUT 1 {rule} && {tool} -C OUTPUT {rule}")
 shell(f"settings put global http_proxy 127.0.0.1:{PORT}")
 assert shell("settings get global http_proxy") == f"127.0.0.1:{PORT}"
-probe = shell(f"printf 'CONNECT haoduoyu.xyz:443 HTTP/1.0\\r\\n\\r\\n' | nc -w 3 127.0.0.1 {PORT} || true")
-assert "403" in probe and "haoduoyu.xyz" in denied
+# Android toybox nc can exit at stdin EOF before the proxy response.
+probe = shell(f"(printf 'CONNECT haoduoyu.xyz:443 HTTP/1.0\\r\\n\\r\\n'; sleep 2) | nc -w 5 127.0.0.1 {PORT} || true")
+assert probe.startswith("HTTP/1.0 403") and "haoduoyu.xyz" in denied, (probe[:16], "haoduoyu.xyz" in denied)
 denied.clear()
 print("IPv4/IPv6 app egress blocked, production CONNECT rejected, no TLS interception", flush=True)
 shell("settings put global captive_portal_mode 0; svc data disable; svc wifi disable")
@@ -110,6 +112,7 @@ assert draft["id"]
 shell(f"am force-stop {PKG}")
 shell("svc wifi enable")
 wait(lambda: "TRANSPORT_WIFI" in shell("dumpsys connectivity") or "Transports: WIFI" in shell("dumpsys connectivity"))
+started = time.monotonic()
 launch()
 try:
     wait(lambda: "api.github.com" in seen and int(pref("app-update").get("checked",0)) > 0, 80)
@@ -122,8 +125,10 @@ if phase == "v5.3.6":
     wait(lambda: pref("app-update").get("state") == "校验通过，可以安装", 240)
     expected = hashlib.sha256(Path("5.3.6/haoduoyu-android-5.3.6.apk").read_bytes()).hexdigest()
     assert pref("app-update")["sha"] == expected
+    print("Verified download ready after foreground seconds", round(time.monotonic()-started,2), flush=True)
     assert "github.com" in seen
     tap({"安装"})
+    print("Tapped app installation prompt after foreground seconds", round(time.monotonic()-started,2), flush=True)
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.3.6" in shell("dumpsys package " + PKG))
     installed("5.3.6")
