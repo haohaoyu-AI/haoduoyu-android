@@ -64,7 +64,7 @@ def check_controls(page, script):
     key = "restored"
     page.evaluate("id => show(id,true)", key)
     tap(start, "resume")
-    tap(start + 10, "finish", ".nav-record")
+    tap(start + 10, "finish", "[data-phone=finish]")
     print("Recorder controls:", taps, "trusted clicks,", len(expected), "expected commands")
 
 

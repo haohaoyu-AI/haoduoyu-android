@@ -111,6 +111,8 @@ final class Focus {
         stamp(c,local);
         TodayData.prefs(c).edit().putString("local-focus", local.toString()).commit();
         notify(c);
+        TodayWidget.updateFocus(c);
+        TodaySurfaces.notifyToday(c);
     }
 
     static PendingIntent action(Context c, JSONObject s, String name) {
@@ -157,13 +159,27 @@ final class Focus {
             if (!local.has("id")) b.setTimeoutAfter(remaining * 1000);
         } else b.setContentText((timed ? "剩余 " + duration(remaining) : "已专注 " + duration(elapsed))
                 + (waiting ? " · 等待联网同步" : ""));
+        if (local.has("id")) b.setSubText("仅本机 · 联网后补交");
         if (!waiting) b.addAction(0,running ? "暂停" : "继续",action(c,s,running ? "pause" : "resume"));
         b.addAction(0,"结束",action(c,s,"finish"));
         nm.notify(NOTICE,b.build());
     }
 
     static void command(Context c, Intent i) throws JSONException {
-        if (recordCommand(c,i)) FocusWorker.sync(c);
+        if ("start".equals(i.getStringExtra("operation"))) {
+            if (TodayData.signedOut(c) || read(c,"local-focus").has("id")
+                    || read(c,"focus").optJSONObject("session") != null || read(c,"focus-command").has("path")) return;
+            android.net.ConnectivityManager network = c.getSystemService(android.net.ConnectivityManager.class);
+            if (network.getActiveNetwork() == null) {
+                offline(c);
+                TodaySurfaces.message(c,"仅本机计时，联网后补交");
+            }
+            else FocusWorker.start(c);
+        } else if (recordCommand(c,i)) {
+            TodayWidget.updateFocus(c);
+            TodaySurfaces.notifyToday(c);
+            FocusWorker.sync(c);
+        }
     }
 
     static synchronized boolean recordCommand(Context c, Intent i) throws JSONException {

@@ -45,7 +45,27 @@ public final class WidgetEntry extends Activity {
         if (!valid()) { finish(); return; }
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this);
-        if ("more".equals(getIntent().getAction())) {
+        if ("row".equals(getIntent().getAction())) {
+            Intent item = getIntent();
+            org.json.JSONArray rows = TodayData.rows(this);
+            JSONObject found = null;
+            for (int i=0; i<rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row != null && row.optString("id").equals(item.getStringExtra("id"))) found = row;
+            }
+            if (found == null) { finish(); return; }
+            if (item.getBooleanExtra("complete",false)) {
+                if (saved == null && valid()) TodayWorker.complete(this,item.getStringExtra("id"),
+                        item.getStringExtra("date"),item.getLongExtra("version",-1));
+                finish();
+                return;
+            }
+            dialog.setTitle("查看待办").setMessage(found.optString("text"))
+                    .setPositiveButton("打开今日",(d,b) -> {
+                        try { if (valid()) TodaySurfaces.open(this).send(); }
+                        catch (PendingIntent.CanceledException ignored) { }
+                    });
+        } else if ("more".equals(getIntent().getAction())) {
             String[] tags = WidgetTags.names(this).toArray(new String[0]);
             dialog.setTitle("选择标签").setSingleChoiceItems(tags,Arrays.asList(tags).indexOf(WidgetTags.selected(this)),(d,i) -> {
                 if (!valid()) return;
@@ -62,15 +82,18 @@ public final class WidgetEntry extends Activity {
         } else if ("focus".equals(getIntent().getAction())) {
             dialog.setTitle("今日专注 " + Focus.today(this));
             JSONObject local = Focus.read(this,"local-focus");
-            boolean active = Focus.remoteNoticeVisible(this);
+            JSONObject remote = Focus.read(this,"focus").optJSONObject("session");
             String message;
             if (local.has("id")) {
                 boolean running = "running".equals(local.optString("status"));
                 message = "本机已专注 " + Focus.duration(Focus.seconds(this,local,local));
                 dialog.setPositiveButton("结束",(d,b) -> localAction(local,"finish"))
                         .setNeutralButton(running ? "暂停" : "继续",(d,b) -> localAction(local,running ? "pause" : "resume"));
-            } else if (active) {
-                message = "已有跨设备专注，请在通知栏继续或结束。";
+            } else if (remote != null) {
+                boolean running = "running".equals(remote.optString("status"));
+                message = running ? "跨设备专注中" : "跨设备专注已暂停";
+                dialog.setPositiveButton("结束",(d,b) -> localAction(remote,"finish"))
+                        .setNeutralButton(running ? "暂停" : "继续",(d,b) -> localAction(remote,running ? "pause" : "resume"));
             } else {
                 message = "断网时可在本机计时，可回到这里暂停或结束，联网后自动补交。";
                 dialog.setPositiveButton("开始离线专注",(d,b) -> TodaySurfaces.offlineFocus(this));

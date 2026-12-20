@@ -117,6 +117,11 @@ public final class OfflineCaptionService extends Service {
                     android.util.Log.i("RecordingProbe", "load " + (SystemClock.elapsedRealtime() - ready));
                 }
                 client = msg.replyTo;
+            } else if (msg.getData().getBoolean("restart")) {
+                // Reuse the loaded model. The recorder and pending PCM keep running.
+                recognizer.close();
+                recognizer = null;
+                recognizer = new Recognizer(model, LectureCapture.RATE);
             }
             if (closed) return true;
             byte[] pcm = msg.getData().getByteArray("pcm");

@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50305' versionName='5.3.5'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50306' versionName='5.3.6'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -598,9 +598,10 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      # Website PR 436, including its five-item navigation and native splash detection.
+      # Trial 141 web, including tap-to-type, hold-to-talk and native text-only recovery.
       # lecture-walkthrough keeps the previous website for upgrade compatibility.
-      WEB_COMMIT: a1c73c5d504a79c2c98da8cbcdd23468097dfcdd
+      WEB_COMMIT: bf47b06d17f3f38d65dd622322804c5c169064ab
+      OLD_WEB_COMMIT: 0cba31e1b2ea282c4e0f3aa16eca27962091b43b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -609,10 +610,24 @@ jobs:
           ref: ${{ env.WEB_COMMIT }}
           path: web
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.OLD_WEB_COMMIT }}
+          path: previous-web
+          sparse-checkout: public
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: cloud-preview
           path: ${{ runner.temp }}/candidate
+      - name: Verify signed Android 5.3.5 for the website 211 upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download v5.3.5 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.5.apk
+          echo "59318c888c904184e8030f265bedbe2eda692871628db7a8691ca725c698b803  haoduoyu-android-5.3.5.apk" | sha256sum -c -
       - name: Record the identity of the delivered APK
         run: |
           cd "$RUNNER_TEMP/candidate"
@@ -631,7 +646,7 @@ jobs:
           node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs \
             tests/notes-draft-cleanup.test.mjs tests/retained-drafts.test.mjs
           node --test --test-name-pattern='private snapshots check every source owner|service keys require the original site owner|an orphan bootstrap' tests/site-login.test.mjs
-          export WIDGET_LOGIN_TEST=1
+          export WIDGET_LOGIN_TEST=1 PREVIOUS_ASSETS="$GITHUB_WORKSPACE/previous-web/public"
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &
@@ -653,11 +668,12 @@ jobs:
       - name: Enable synthetic microphone for the login and recording check
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q pulseaudio
+          sudo apt-get install -y -q pulseaudio espeak-ng ffmpeg
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=ci_widget
           pactl set-default-source ci_widget.monitor
-          pactl load-module module-sine sink=ci_widget frequency=440
+          espeak-ng --stdout -v cmn -s 140 '一，二，三，四，五，六，七，八，九，十。' | ffmpeg -loglevel error -i pipe:0 -af apad=pad_dur=1 -ar 48000 -ac 1 "$RUNNER_TEMP/digits.wav"
+          (while paplay --device=ci_widget "$RUNNER_TEMP/digits.wav"; do :; done) </dev/null >/dev/null 2>&1 &
       - name: Verify the launcher widget, notification and candidate website recorder
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -667,7 +683,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
+          script: python .github/scripts/widget_device.py ${{ runner.temp }}/haoduoyu-android-5.3.5.apk ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
@@ -898,9 +914,11 @@ jobs:
         run: |
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           python3 ../../.github/scripts/update_walkthrough.py prepare
+          cp app/build.gradle "$RUNNER_TEMP/target.gradle"
+          sed -i "s/versionCode 50306/versionCode 50305/;s/versionName '5.3.6'/versionName '5.3.5'/" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
-          sed -i "s/versionCode 50305/versionCode 50306/;s/versionName '5.3.5'/versionName '5.3.6'/" app/build.gradle
+          cp "$RUNNER_TEMP/target.gradle" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/next.apk"
       - name: Enable KVM
@@ -921,7 +939,7 @@ jobs:
         if: always() && hashFiles('validation/updater/*.png') != ''
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.5'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.6'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -930,7 +948,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view --json tagName --jq .tagName)" = v5.3.5
+          test "$(gh release view --json tagName --jq .tagName)" = v5.3.6
           gh release download v5.3.3 -p haoduoyu-android-5.3.3.apk
           echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
       - name: Enable KVM

@@ -141,10 +141,31 @@ def start_take():
     return V.wait_for(lambda: P.dom(clock), lambda c: c and c > "00:00", "nav timer")
 
 
-def choose(mode):
-    tap('.nav-record')
+def choose(mode, listen_key=None):
+    click('finish')
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
-    assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["随手记","日记","长录音"]
+    assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["日记","长录音"]
+    assert P.dom("!document.querySelector('#phone-choice .is-on') && document.querySelector('[data-phone=done]').disabled")
+    if listen_key:
+        original = read_row(listen_key)
+        assert original["mode"] == "pick" and len(original["files"]) >= 2
+        click("listen")
+        def started(part):
+            V.wait_for(lambda: P.adb("logcat", "-d", "-s", "HaoduoyuPwa:I"),
+                       lambda log: f"audio pending playback {part}" in log, "unclassified playback " + str(part))
+        started(1)
+        nodes = P.ui_nodes(save_as="pending-player")
+        control = P.find_node(nodes, "下一段")
+        assert control is not None and control.get("enabled") == "true"
+        screen("pending-player")
+        l,t,r,b = P.bounds(control)
+        P.tap((l+r)//2, (t+b)//2)
+        started(2)
+        P.sh("input keyevent KEYCODE_BACK")
+        see("document.querySelector('#phone-choice')?.innerText", "长录音")
+        after = read_row(listen_key)
+        assert after["mode"] == "pick" and after["files"] == original["files"]
+        info["pending_playback"] = {"parts_started":[1,2], "offline":True, "manifest_unchanged":True}
     tap('[data-phone=kind][data-mode="' + mode + '"]')
     click("done")
     V.wait_for(lambda: P.dom("!document.querySelector('#phone-choice')"), bool, "classification persisted")
@@ -568,7 +589,7 @@ def exercise(args):
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
-    assert info["uid"] == version("5.3.5", "02-upgraded")
+    assert info["uid"] == version("5.3.6", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
     assert "fixture=lecture" in P.dom("document.cookie")
     cache = "/data/user/0/" + P.PKG + "/cache/voice-fixture"
@@ -589,7 +610,7 @@ def exercise(args):
       window.__phoneRecorder({owner, rows:[]});
       return result;
     })()""")
-    assert limits == [{"parts":n, "disabled":["note"] + (["diary"] if n > 24 else []), "selected":"long"}
+    assert limits == [{"parts":n, "disabled":(["diary"] if n > 24 else []), "selected":"long"}
                       for n in [2, 24, 25]], limits
     info["choice_limits"] = limits
     info["preview"] = P.dom("!!HaoduoyuApp.localPreview")
@@ -625,16 +646,24 @@ def exercise(args):
         receive(snapshot);
         if (!snapshot?.rows?.some(r => r.active)) return;
         window.__phoneRecorder = receive;
-        document.querySelector('.nav-record').click();
+        document.querySelector('[data-phone=finish]').click();
         window.secondTap = true;
       };
     })()""")
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
     assert P.dom("window.secondTap") is True
     assert P.visible_box("#phone-words")
+    collect_latency("first")
+    screen("record-full")
+    click("collapse")
+    assert not P.visible_box("#phone-pause")
+    before = P.dom(clock)
+    V.wait_for(lambda: P.dom(clock), lambda c: c and c > before, "collapsed timer advances")
+    screen("record-collapsed")
+    tap(".nav-record")
+    assert P.visible_box("#phone-words") and P.dom(status) == "录音中"
     if not info["preview"]:
         see("document.querySelector('#phone-words')?.innerText", "原声继续录制")
-    collect_latency("first")
     click("captions")
     assert P.dom("document.querySelector('#phone-words').hidden")
     screen("05-collapsed")
@@ -681,7 +710,7 @@ def exercise(args):
     time.sleep(4)
     assert P.dom(clock) > saved
     V.capture("09-offline", "断网后继续")
-    choose("long")
+    choose("long", listen_key=key)
     assert not any(c.get("id") == key for c in P.fixture_calls())
     screen("10-local")
     P.set_network(True)
@@ -694,9 +723,13 @@ def exercise(args):
     start_take()
     collect_latency("repeat")
     discard, = set(P.sh("ls " + lessons).split()) - known - {key}
-    tap(".nav-record")
+    click("finish")
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     verify_first_segment(discard, "repeat")
+    click("later")
+    assert read_row(discard)["mode"] == "pick" and not any(c.get("id") == discard for c in P.fixture_calls())
+    tap('#phone-uploads [data-id="' + discard + '"] [data-phone=classify]')
+    see("document.querySelector('#phone-choice')?.innerText", "长录音")
     click("drop")
     click("cancel")
     click("drop")
@@ -704,9 +737,10 @@ def exercise(args):
     V.wait_for(lambda: P.sh("ls " + lessons), lambda ids: discard not in ids, "confirmed local discard")
     assert not any(c.get("id") == discard for c in P.fixture_calls())
     info["discard"] = True
-    for mode in ("note", "diary"):
+    for fault in ("reject", "lose"):
+        mode = "diary"
         known = set(P.sh("ls " + lessons).split())
-        if mode == "note":
+        if fault == "reject":
             # Let the 1.5 s command retry window expire before delivering
             # the first active snapshot. A tap 30 ms later must not finish it.
             P.dom("""(() => {
@@ -720,14 +754,14 @@ def exercise(args):
                   window.__phoneRecorder = receive;
                   receive(snapshot);
                   setTimeout(() => {
-                    document.querySelector('.nav-record').click();
+                    document.querySelector('[data-phone=finish]').click();
                     window.slowSecondTap = true;
                   }, 30);
                 }, 1800);
               };
             })()""")
         start_take()
-        if mode == "note":
+        if fault == "reject":
             V.wait_for(lambda: P.dom("window.slowSecondTap"), bool, "delayed double tap")
             time.sleep(1)
             assert P.dom(status) == "录音中"
@@ -735,7 +769,7 @@ def exercise(args):
         short = next(k for k in P.sh("ls " + lessons).split() if k not in known)
         time.sleep(3)
         # Force one permanent refusal before creation and one lost successful reply.
-        fault = "reject" if mode == "note" else "lose"
+
         assert V.fixture("/__create-fault?once=" + fault, "POST") == fault
         P.set_network(False)
         choose(mode)
@@ -747,7 +781,7 @@ def exercise(args):
         seen = see("document.querySelector('" + card + "')?.innerText", "重试")
         assert "已上传" not in seen and read_row(short)["files"] == original
         screen("11-" + fault)
-        if mode == "note":
+        if fault == "reject":
             assert read_row(short)["blocked"] and read_row(short)["next"] == 0
             P.sh("am force-stop " + P.PKG)
             P.launch("refused-create-restart", extra=P.EMULATOR_HOST)
@@ -758,7 +792,7 @@ def exercise(args):
         verify_upload(short, rejected=int(fault == "reject"))
         V.wait_for(lambda: P.dom("!document.querySelector('" + card + "')"), bool, "pending card retired")
         assert read_row(short)["files"] == original
-        info.setdefault("creation_faults", {})[mode] = fault
+        info.setdefault("creation_faults", {})[fault] = fault
         result = V.fixture("/api/v1/recordings/" + short)["data"]
         assert result["mode"] == mode and result["segment_count"] == 1
 
@@ -785,12 +819,12 @@ def arm_caption_change(scenario):
       window.changeCaption = () => {
         window.__phoneRecorder = receive;
         const unavailable = scenario === 'retry';
-        const text = unavailable ? '' : '一二三四五六七八九十'.repeat(24);
+        const text = unavailable ? '故障前的字幕仍在' : '一二三四五六七八九十'.repeat(24);
         const captions = {text, unavailable};
         receive({...latest, rows:latest.rows.map(r => r.active ? {...r, captions} : r)});
         const words = document.querySelector('#phone-words');
         const retry = document.querySelector('[data-phone=retry-captions]');
-        return unavailable ? !!retry.getClientRects().length && words.innerText.includes('原声继续录制')
+        return unavailable ? !!retry.getClientRects().length && words.innerText.includes(text) && words.innerText.includes('原声继续录制')
                            : words.innerText === text && words.scrollHeight > words.clientHeight;
       };
       window.hasActiveRow = () => latest?.rows?.some(r => r.active && !r.paused);

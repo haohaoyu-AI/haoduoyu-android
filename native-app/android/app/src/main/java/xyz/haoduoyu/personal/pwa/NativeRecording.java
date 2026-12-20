@@ -55,6 +55,9 @@ final class NativeRecording {
     private final Handler handler;
     private final PendingRecordings pending;
     private final HashSet<String> sent = new HashSet<>();
+    // A legacy page treats every unsolicited finished clip as an upload. A new document
+    // only gets the ids of text drafts until it explicitly retries one of them.
+    private final HashSet<String> requestedText = new HashSet<>();
     private boolean deliveryReady, encoding;
     private int deliveryEpoch;
     private final Consumer<JSONObject> deliver;
@@ -70,7 +73,34 @@ final class NativeRecording {
     private volatile int chunkGeneration;
     private File file;
     private String id;
-    private boolean recording, wantsStream;
+    private boolean recording, wantsStream, textOnly;
+    private String owner = "", captureOwner = "";
+
+    void loadLegacy(File directory) { pending.load(directory); }
+
+    void owner(String next) {
+        if (owner.equals(next)) return;
+        pauseDelivery();
+        if (textOnly && id != null) background();
+        requestedText.clear();
+        owner = next;
+    }
+
+    private boolean mine(PendingRecordings.Clip clip) {
+        return !clip.metadata.optBoolean("textOnly") || (!owner.isEmpty() && owner.equals(clip.metadata.optString("owner")));
+    }
+    boolean isTextDraft(String id) {
+        PendingRecordings.Clip clip = pending.clips.get(id);
+        return clip != null && clip.metadata.optBoolean("textOnly");
+    }
+
+    org.json.JSONArray pendingTextIds() {
+        org.json.JSONArray ids = new org.json.JSONArray();
+        for (PendingRecordings.Clip clip : pending.clips.values())
+            if (mine(clip) && clip.metadata.optBoolean("textOnly")) ids.put(clip.metadata.optString("id"));
+        return ids;
+    }
+
     boolean busyForUpdate() { return id != null || encoding; }
     private int maxMs;
     private long began;
@@ -160,18 +190,29 @@ final class NativeRecording {
         String key = data.optString("id");
         if (key.isEmpty()) return;
         String action = data.optString("action");
+        PendingRecordings.Clip clip = pending.clips.get(key);
+        if (clip != null && !mine(clip)) return;
+        if ("retry".equals(action) && foreground && clip != null) {
+            if (clip.metadata.optBoolean("textOnly")) requestedText.add(key);
+            sent.remove(key);
+            resumeDelivery();
+            return;
+        }
         if ("ack".equals(action)) {
             pending.acknowledge(key);
+            requestedText.remove(key);
             sent.remove(key);
             return;
         }
         if ("start".equals(action)) {
             if (id != null || pending.clips.containsKey(key)) {
                 deliver.accept(error(key, "busy", "已有录音正在进行"));
-            } else if (!foreground) {
+            } else if (!foreground || (data.optBoolean("textOnly") && owner.isEmpty())) {
                 deliver.accept(error(key, "permission", "请在应用内开始录音"));
             } else {
                 id = key;
+                textOnly = data.optBoolean("textOnly");
+                captureOwner = owner;
                 wantsStream = data.optBoolean("stream", false);
                 maxMs = Math.max(1, Math.min(MAX_MS, data.optInt("maxMs", MAX_MS)));
                 if (allowed) permission(true);
@@ -269,7 +310,9 @@ final class NativeRecording {
 
     void leaveDocument() {
         pauseDelivery();
-        clear();
+        if (textOnly && recording) finish("background");
+        else clear();
+        requestedText.clear();
     }
 
     private void cancel() {
@@ -306,9 +349,11 @@ final class NativeRecording {
                 finished = event(key, "finished", "mime", "audio/mp4", "ext", "m4a",
                         "durationMs", duration, "reason", reason);
             }
+            if (textOnly) finished.put("textOnly", true).put("owner", captureOwner);
             pending.keep(file, finished);
+            if (textOnly) requestedText.add(key);
             file = null; // Owned by the pending store until an ack or expiry.
-        } catch (IOException | RuntimeException failed) {
+        } catch (IOException | JSONException | RuntimeException failed) {
             clear();
             deliver.accept(error(key, "io", "未能保存录音"));
             return;
@@ -347,7 +392,8 @@ final class NativeRecording {
         if (!deliveryReady || encoding) return;
         for (PendingRecordings.Clip clip : pending.clips.values()) {
             String key = clip.metadata.optString("id");
-            if (!sent.add(key)) continue;
+            if (!mine(clip) || (clip.metadata.optBoolean("textOnly") && !requestedText.contains(key))
+                    || !sent.add(key)) continue;
             int owner = deliveryEpoch;
             encoding = true;
             new Thread(() -> {
@@ -357,7 +403,10 @@ final class NativeRecording {
                 JSONObject reply = result;
                 handler.post(() -> {
                     encoding = false;
-                    if (owner == deliveryEpoch && pending.clips.get(key) == clip) deliver.accept(reply);
+                    if (owner == deliveryEpoch && pending.clips.get(key) == clip) {
+                        requestedText.remove(key);
+                        deliver.accept(reply);
+                    }
                     deliverNext();
                 });
             }, "native-record-encode").start();
@@ -375,7 +424,7 @@ final class NativeRecording {
         }
         stream = null;
         recording = false;
-        wantsStream = false;
+        wantsStream = textOnly = false;
         id = null;
         release();
     }

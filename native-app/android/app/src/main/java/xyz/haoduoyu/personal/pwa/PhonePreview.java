@@ -19,6 +19,9 @@ final class PhonePreview implements ServiceConnection {
     private final Runnable timeout = this::stop;
     private final ArrayDeque<byte[]> waiting = new ArrayDeque<>();
     private final AtomicInteger pending = new AtomicInteger();
+    private final CaptionSignal signal;
+    private byte[] decoding;
+    private boolean restart;
     private Messenger remote;
     private String id;
     private boolean bound, sending;
@@ -30,6 +33,11 @@ final class PhonePreview implements ServiceConnection {
     }
 
     PhonePreview(Context context, Handler main, Consumer<JSONObject> emit) {
+        this(context, main, emit, false);
+    }
+
+    PhonePreview(Context context, Handler main, Consumer<JSONObject> emit, boolean watchCaptions) {
+        signal = watchCaptions ? new CaptionSignal() : null;
         app = context.getApplicationContext();
         this.main = main;
         this.emit = emit;
@@ -94,7 +102,12 @@ final class PhonePreview implements ServiceConnection {
         if (closed || overloaded || sending || remote == null || waiting.isEmpty()) return;
         Message message = Message.obtain();
         message.replyTo = reply;
-        message.getData().putByteArray("pcm", waiting.remove());
+        decoding = waiting.remove();
+        message.getData().putByteArray("pcm", decoding);
+        if (restart) {
+            message.getData().putBoolean("restart", true);
+            restart = false;
+        }
         sending = true;
         try { remote.send(message); } catch (RemoteException | RuntimeException error) { stop(); }
     }
@@ -102,14 +115,21 @@ final class PhonePreview implements ServiceConnection {
     private boolean result(Message message) {
         if (closed) return true;
         if (overloaded || message.what != 0) { stop(); return true; }
-        // Silence still produces acknowledgements. Only a stalled decoder times out.
+        // Model installation gets the original 15s. Subsequent replies have a
+        // shorter transport deadline, separate from recognition progress.
         main.removeCallbacks(timeout);
-        main.postDelayed(timeout, 15000);
+        main.postDelayed(timeout, signal == null ? 15000 : 6000);
         pending.decrementAndGet();
         sending = false;
         String words = message.getData().getString("text", "");
-        if (!words.isEmpty()) emit.accept(LectureStore.obj("id", id, "text", words,
-                "complete", message.getData().getBoolean("complete")));
+        boolean complete = message.getData().getBoolean("complete");
+        if (signal != null && signal.stalled(decoding, words, complete)) {
+            restart = true;
+            emit.accept(LectureStore.obj("id", id, "stalled", true));
+        } else if (!words.isEmpty()) {
+            emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete));
+        }
+        decoding = null;
         drain();
         return true;
     }
@@ -119,6 +139,7 @@ final class PhonePreview implements ServiceConnection {
         closed = true;
         main.removeCallbacks(timeout);
         waiting.clear();
+        decoding = null;
         if (bound) {
             try { app.unbindService(this); } catch (RuntimeException gone) { /* already disconnected */ }
         }

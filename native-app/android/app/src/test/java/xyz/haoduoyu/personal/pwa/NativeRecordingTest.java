@@ -345,6 +345,33 @@ public class NativeRecordingTest {
         assertFalse(voice.hasPending());
     }
 
+    @Test public void textOnlyWaitsForOriginalOwnerAndMatchingSaveEvenAfterRestart() throws Exception {
+        voice.owner("alice");
+        voice.command(new JSONObject().put("id","a").put("action","start").put("textOnly",true),
+                true,true,() -> fail());
+        Files.write(cache.getRoot().listFiles()[0].toPath(), new byte[]{1,2,3});
+        idleFor(1000);
+        command("a","stop",true);
+        for (File f : cache.getRoot().listFiles()) assertTrue(f.setLastModified(1));
+        voice = new NativeRecording(main(),cache.getRoot(),events::add,this::recorder,this::openTap);
+        voice.owner("bob");
+        assertEquals(0,voice.pendingTextIds().length());
+        command("a","retry",true);
+        command("a","ack",true);
+        assertTrue(voice.hasPending());
+        voice.owner("alice");
+        assertEquals("a",voice.pendingTextIds().getString(0));
+        voice.resumeDelivery();
+        assertFalse(voice.busyForUpdate());
+        assertEquals(1,events.size());
+        command("a","retry",true);
+        finished("stop");
+        command("b","ack",true);
+        assertTrue(voice.hasPending());
+        command("a","ack",true);
+        assertFalse(voice.hasPending());
+    }
+
     @Test public void unacknowledgedClipExpiresAfterOneDay() throws Exception {
         started();
         voice.pauseDelivery();

@@ -171,9 +171,54 @@ if (loginTest) {
   environment.RECORDING_AUDIO = app.db;
   environment.ANDROID_LONG_RECORDING = '1';
 }
+let rejectNextVoiceNote = false;
+let focusSummaryGate, scopeGate;
+let staticRoot = loginTest && process.env.PREVIOUS_ASSETS || assetDir;
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__notes_scope') {
+      const count = scopeGate?.count || 0;
+      if (url.searchParams.has('hold')) {
+        scopeGate = {...Promise.withResolvers(), count:0};
+      } else if (url.searchParams.has('release')) {
+        scopeGate?.resolve();
+        scopeGate = undefined;
+      }
+      outgoing.end(JSON.stringify({count}));
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__focus_summary') {
+      const count = focusSummaryGate?.count || 0;
+      if (url.searchParams.has('hold')) {
+        focusSummaryGate = {...Promise.withResolvers(), count:0};
+      } else if (url.searchParams.has('release')) {
+        focusSummaryGate?.resolve();
+        focusSummaryGate = undefined;
+      }
+      outgoing.end(JSON.stringify({count}));
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__upgrade_shell') {
+      staticRoot = assetDir;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__fail_voice_note') {
+      rejectNextVoiceNote = true;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_public') {
+      syntheticSession = undefined;
+      delete environment.LOGIN_REQUIRED;
+      delete environment.DIARY_PAGE;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';
@@ -184,7 +229,7 @@ const server = createServer(async (incoming, outgoing) => {
     }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__disconnect') {
       outgoing.writeHead(204, {Connection: 'close'});
-      outgoing.end(() => server.closeIdleConnections());
+      outgoing.end(() => server.closeAllConnections());
       return;
     }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_expire') {
@@ -205,6 +250,7 @@ const server = createServer(async (incoming, outgoing) => {
           Reflect.set(meta, 'version', 'modified');
           Reflect.set(window, 'HaoduoyuApp', {});
           window.probeResult = {atStart, version:meta.version, buildTime:meta.buildTime,
+            emptyTextQueue:Array.isArray(window.__haoduoyuTextPending) && window.__haoduoyuTextPending.length === 0,
             frozen:Object.isFrozen(meta), protected:!Object.getOwnPropertyDescriptor(window,'HaoduoyuApp').configurable &&
             window.HaoduoyuApp === meta && meta.version !== 'modified'};
         }
@@ -277,13 +323,21 @@ const server = createServer(async (incoming, outgoing) => {
       const fault = lecture && incoming.method === 'POST' && url.pathname === '/api/v1/recordings' ? createFault : '';
       if (fault) createFault = '';
       const refused = fault === 'reject' ? Response.json({error:{code:'VALIDATION_ERROR'}}, {status:422}) : null;
-      const result = refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
+      const noteFault = loginTest && incoming.method === 'PUT' && url.pathname.startsWith('/api/v1/note-entries/')
+        && (headers.get('X-Fixture-Save') === 'fail' || (rejectNextVoiceNote && payload.text === '合成语音')) ? Response.json({error:{code:'SYNTHETIC_FAILURE'}}, {status:503}) : null;
+      if (noteFault) rejectNextVoiceNote = false;
+      const result = noteFault ?? refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
+        ...(loginTest && url.pathname === '/api/v1/recordings/enabled' ? {
+          androidGrant: headers.get('X-Recording-Client') === 'android-v1',
+          publicWorkspace: !syntheticSession && environment.LOGIN_REQUIRED !== '1',
+          unauthorized: result.status === 401 && (await result.clone().json()).error?.code === 'UNAUTHORIZED'
+        } : {}),
         ...(fault ? {fault} : {}),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
         ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),
@@ -298,6 +352,14 @@ const server = createServer(async (incoming, outgoing) => {
         interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};
         await new Promise(resolve => { release = resolve; });
       }
+      if (scopeGate && url.pathname === '/api/v1/workbench-snapshot/scope' && result.ok) {
+        scopeGate.count++;
+        await scopeGate.promise;
+      }
+      if (focusSummaryGate && url.pathname === '/api/v1/focus/summary' && result.ok) {
+        focusSummaryGate.count++;
+        await focusSummaryGate.promise;
+      }
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
       outgoing.writeHead(result.status, out);
@@ -307,7 +369,7 @@ const server = createServer(async (incoming, outgoing) => {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (incoming.method === 'GET' && files.has(name)) {
       outgoing.writeHead(200, {'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'no-cache'});
-      outgoing.end(await readFile(join(assetDir, name)));
+      outgoing.end(await readFile(join(staticRoot, name)));
       return;
     }
     outgoing.writeHead(404, {'Content-Type': 'text/plain'});

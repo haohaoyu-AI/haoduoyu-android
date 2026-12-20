@@ -228,8 +228,8 @@ def legacy(path):
     tap({"现在更新"})
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
-    wait(lambda: "versionName=5.3.5" in shell(f"dumpsys package {PKG}"))
-    print("Official 5.3.3 to 5.3.5 via legacy in-app download and Android installer passed")
+    wait(lambda: "versionName=5.3.6" in shell(f"dumpsys package {PKG}"))
+    print("Official 5.3.3 to 5.3.6 via legacy in-app download and Android installer passed")
 
 
 if __name__ == "__main__":

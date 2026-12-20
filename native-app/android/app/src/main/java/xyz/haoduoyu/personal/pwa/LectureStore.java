@@ -126,8 +126,7 @@ final class LectureStore {
             JSONObject row = read(id);
             if (!owns(row) || !row.optBoolean("ended") || !pending(row) || row.optLong("saved") <= 0) return false;
             int count = row.optJSONArray("files").length();
-            if (!("long".equals(mode) || ("diary".equals(mode) && count <= 24)
-                    || ("note".equals(mode) && count == 1 && row.optLong("saved") <= 600000))) return false;
+            if (!("long".equals(mode) || ("diary".equals(mode) && count <= 24))) return false;
             update(id, "mode", mode);
             return true;
         }
