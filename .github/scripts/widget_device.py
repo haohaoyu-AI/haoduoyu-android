@@ -30,7 +30,13 @@ def live_nodes(save_as=None):
     if not probe_runner:
         return phone.ui_nodes(save_as=save_as)
     nodes = shade_nodes(probe_runner)
-    if save_as and nodes:
+    if save_as:
+        # Rebinding the instrumentation during a notification replacement can
+        # transiently yield no active root. Never accept an empty capture.
+        deadline = time.monotonic() + 25
+        while not nodes and time.monotonic() < deadline:
+            nodes = shade_nodes(probe_runner)
+        assert nodes, f"no accessibility root for {save_as}"
         ET.ElementTree(nodes[0]).write(OUT / (save_as + ".xml"), encoding="utf-8")
     return [node for node in nodes if node.get("visible") == "true"]
 
@@ -190,6 +196,41 @@ def assert_locked_shade(name):
     launcher(locked=True)
 
 
+def upgrade_shell():
+    def version():
+        with urlopen(phone.HOST + "/sw.js") as response:
+            return re.search(r'"version":"([a-f0-9]{64})"', response.read().decode()).group(1)
+    def active():
+        return phone.dom("""caches.match('/__haoduoyu_sw_internal__/active')
+            .then(r=>r?.json()).then(data=>data?.version)""")
+    old = version()
+    phone.launch("prior web shell", extra=phone.HOST)
+    phone.wait_for_worker()
+    phone.wait_value(active, old, "previous web shell ready")
+    with urlopen(Request(phone.HOST + "/__upgrade_shell", method="POST")) as response:
+        assert response.status == 204
+    new = version()
+    assert old != new
+    phone.dom("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
+    phone.wait_value(active, new, "candidate shell activated")
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(False)
+    phone.launch("candidate shell offline restart")
+    assert not phone.report["failures"]
+    assert active() == new
+    phone.wait_value(lambda: phone.dom("!!navigator.serviceWorker.controller && !navigator.onLine && !!document.querySelector('.nav-record')"),
+                     True, "upgraded cached page opened offline")
+    with urlopen(phone.HOST + "/app.js") as response:
+        digest = hashlib.sha256(response.read()).hexdigest()
+    assert phone.dom("""fetch('/app.js').then(r=>r.arrayBuffer()).then(b=>crypto.subtle.digest('SHA-256',b))
+        .then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''))""") == digest
+    screenshot("upgraded-offline")
+    phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest}
+    phone.save_report()
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(True)
+
+
 def trial_web(reopen):
     # No substitutions for page controls, handlers, native replies or Android storage.
     # Loopback speech returns fixed text. Reject only the first matching note PUT.
@@ -229,6 +270,27 @@ def trial_web(reopen):
     phone.wait_value(lambda: has_notice(7914), False, "web finish removed notification")
     phone.report["trial_focus"] = {"versions":[active["version"],paused["version"],resumed["version"]],
                                      "same_session":True, "web_commit":os.environ["WEB_COMMIT"]}
+    phone.save_report()
+
+    phone.wait_value(lambda: bool(phone.visible_box("#focus-panel [data-action=focus-start]")), True, "idle panel")
+    cutoff = len(phone.fixture_calls())
+    phone.set_network(False)
+    phone.wait_value(lambda: phone.dom("!navigator.onLine"), True, "page is offline")
+    tap("#focus-panel [data-action=focus-start]")
+    local = "document.querySelector('#focus-panel')?.textContent.includes('仅本机')"
+    phone.wait_value(lambda: phone.dom(local), True, "local focus marked")
+    tap("#focus-panel [data-action=focus-pause]")
+    screenshot("trial-local-paused")
+    phone.set_network(True)
+    phone.wait_value(lambda: phone.dom("navigator.onLine"), True, "page reconnected")
+    assert phone.dom(local) and session() is None
+    tap("#focus-panel [data-action=focus-resume]")
+    assert phone.dom(local)
+    tap("#focus-panel [data-action=focus-finish]")
+    phone.wait_value(lambda: bool(phone.visible_box("#focus-panel [data-action=focus-start]")), True, "local focus closed")
+    assert session() is None
+    assert not [c for c in phone.fixture_calls()[cutoff:] if c["path"].startswith("/api/v1/focus/") and c["method"] != "GET"]
+    phone.report["trial_local_focus"] = {"reconnected":True, "shared_writes":0}
     phone.save_report()
 
     def notes():
@@ -407,6 +469,25 @@ def candidate_recording(login):
     phone.wait_value(lambda: phone.dom(timer) > before, True, "fresh install collapsed timer")
     assert not phone.visible_box("#phone-pause")
     screenshot("fresh-collapsed")
+    assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
+    phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"hold while central recorder is collapsed")
+    phone.dom("""(() => {
+      const receive = window.__haoduoyuNativeRecord;
+      window.busyEvents = [];
+      window.__haoduoyuNativeRecord = e => {
+        busyEvents.push([e.event,e.code]);
+        return receive(e);
+      };
+    })()""")
+    x, y = phone.visible_box("#app-voice-button")
+    phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
+    try:
+        phone.wait_value(lambda: phone.dom("busyEvents"), [["error","busy"]], "short voice rejected before mic access")
+    finally:
+        phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd","touchPoints":[]})
+    assert phone.dom("window.__haoduoyuTextPending") == [] and has_notice(528)
+    assert phone.dom(timer) > before
+    phone.report["collapsed_mic"] = {"short_start":"busy","central_timer_advanced":True}
     assert phone.tap_web(".nav-record")
     assert phone.visible_box("#phone-words")
     before = phone.dom(timer)
@@ -543,6 +624,7 @@ def main(apk, debug_apk, tests):
     assert len(created) == 1, created
     with urlopen(phone.HOST + "/__fixture") as fixture:
         todo_id = json.load(fixture)["todos"][0]["id"]
+    upgrade_shell()
     focus_id = str(uuid4())
     with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
                          data=json.dumps({"id":focus_id, "todo_id":todo_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),

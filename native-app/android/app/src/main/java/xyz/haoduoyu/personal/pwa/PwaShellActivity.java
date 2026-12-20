@@ -747,7 +747,11 @@ public final class PwaShellActivity extends Activity {
         boolean textDraft = voice.isTextDraft(data.optString("id"));
         if (data.has("pageOwner") && (data.optBoolean("textOnly") || textDraft)
                 && !data.optString("pageOwner").equals(recordingOwner)) return;
-        if (LectureService.running() && "start".equals(action)) return;
+        if (LectureService.running() && "start".equals(action)) {
+            recordEvent(LectureStore.obj("id",data.optString("id"),"event","error","code","busy",
+                    "message","请先结束底栏录音","textOnly",data.optBoolean("textOnly"),"owner",recordingOwner));
+            return;
+        }
         if (resumed && "start".equals(data.optString("action"))) voice.resumeDelivery();
         voice.command(data, resumed, hasMicrophone(), this::requestMicrophonePermission);
         if (textDraft && "ack".equals(action)) publishTextPending();

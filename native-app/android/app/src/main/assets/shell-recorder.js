@@ -93,7 +93,7 @@ if (connected) (() => {
       document.body.append(sheet);
     }
     const kinds = [['diary','日记','当天日记',row.parts <= 24],['long','长录音','录音库',true]];
-    if (choosing?.id !== row.id) selected = kinds.find(k => k[3])[0];
+    if (choosing?.id !== row.id) selected = null;
     choosing = row;
     sheet.innerHTML = dropping
       ? '<div class="rl-backdrop"></div><div class="rl-dialog rl-drop" role="alertdialog"><h3>不要这段？</h3><p>删除后无法找回。</p><div class="rl-actions"><button class="btn" data-phone="cancel">取消</button><button class="btn rl-solid-danger" data-phone="discard">确认丢弃</button></div></div>'
@@ -104,7 +104,7 @@ if (connected) (() => {
             '" data-phone="kind" data-mode="' + mode + '" aria-pressed="' + (mode === selected) + '"' + (ok ? '' : ' disabled') +
             '><b>' + name + '</b><small>' + (ok ? hint : '分段过多') + '</small></button>').join('') + '</div>' : '') +
         '<div class="rl-after-acts"><button class="btn" data-phone="drop">丢弃</button>' +
-        (row.saved ? '<button class="btn" data-phone="later">稍后归类</button><button class="btn primary" data-phone="done">完成</button>' : '') + '</div></div>';
+        (row.saved ? '<button class="btn" data-phone="later">稍后归类</button><button class="btn primary" data-phone="done"' + (selected ? '' : ' disabled') + '>完成</button>' : '') + '</div></div>';
   }
   let pendingUploads = [], hintTimer;
   function hint(text) {
@@ -344,7 +344,7 @@ if (connected) (() => {
       if (action === 'kind') { selected = button.dataset.mode; ask(choosing); }
       if (action === 'drop' || action === 'cancel') ask(choosing, action === 'drop');
       if (action === 'discard') command('delete', {id});
-      if (action === 'done') command('choose', {id, mode:selected});
+      if (action === 'done' && selected) command('choose', {id, mode:selected});
     } else if (!action) {
       if (take) {
         collapsed = false;

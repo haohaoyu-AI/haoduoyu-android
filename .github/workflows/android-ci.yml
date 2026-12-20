@@ -600,7 +600,8 @@ jobs:
     env:
       # Trial 141 web, including tap-to-type, hold-to-talk and native text-only recovery.
       # lecture-walkthrough keeps the previous website for upgrade compatibility.
-      WEB_COMMIT: 4d64dd091dffd168f8b6ec364975f16751f6c065
+      WEB_COMMIT: 1067fef07e3fdbfcce485dba9c413e74889bfcc4
+      OLD_WEB_COMMIT: 4d64dd091dffd168f8b6ec364975f16751f6c065
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -608,6 +609,13 @@ jobs:
           repository: haohaoyu-AI/haoduoyu-web
           ref: ${{ env.WEB_COMMIT }}
           path: web
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ env.OLD_WEB_COMMIT }}
+          path: previous-web
+          sparse-checkout: public
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -631,7 +639,7 @@ jobs:
           node --test tests/site-login-recordings.test.mjs tests/site-login-offline.test.mjs \
             tests/notes-draft-cleanup.test.mjs tests/retained-drafts.test.mjs
           node --test --test-name-pattern='private snapshots check every source owner|service keys require the original site owner|an orphan bootstrap' tests/site-login.test.mjs
-          export WIDGET_LOGIN_TEST=1
+          export WIDGET_LOGIN_TEST=1 PREVIOUS_ASSETS="$GITHUB_WORKSPACE/previous-web/public"
           nohup node ../.github/scripts/pwa_fixture_server.mjs "$PWD" "$PWD/public" \
             "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 \
             > "$GITHUB_WORKSPACE/validation/live-widget/fixture.log" 2>&1 &

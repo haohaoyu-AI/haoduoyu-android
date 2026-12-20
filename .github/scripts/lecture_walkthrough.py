@@ -145,6 +145,7 @@ def choose(mode):
     click('finish')
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["日记","长录音"]
+    assert P.dom("!document.querySelector('#phone-choice .is-on') && document.querySelector('[data-phone=done]').disabled")
     tap('[data-phone=kind][data-mode="' + mode + '"]')
     click("done")
     V.wait_for(lambda: P.dom("!document.querySelector('#phone-choice')"), bool, "classification persisted")
@@ -798,12 +799,12 @@ def arm_caption_change(scenario):
       window.changeCaption = () => {
         window.__phoneRecorder = receive;
         const unavailable = scenario === 'retry';
-        const text = unavailable ? '' : '一二三四五六七八九十'.repeat(24);
+        const text = unavailable ? '故障前的字幕仍在' : '一二三四五六七八九十'.repeat(24);
         const captions = {text, unavailable};
         receive({...latest, rows:latest.rows.map(r => r.active ? {...r, captions} : r)});
         const words = document.querySelector('#phone-words');
         const retry = document.querySelector('[data-phone=retry-captions]');
-        return unavailable ? !!retry.getClientRects().length && words.innerText.includes('原声继续录制')
+        return unavailable ? !!retry.getClientRects().length && words.innerText.includes(text) && words.innerText.includes('原声继续录制')
                            : words.innerText === text && words.scrollHeight > words.clientHeight;
       };
       window.hasActiveRow = () => latest?.rows?.some(r => r.active && !r.paused);

@@ -172,9 +172,16 @@ if (loginTest) {
   environment.ANDROID_LONG_RECORDING = '1';
 }
 let rejectNextVoiceNote = false;
+let staticRoot = loginTest && process.env.PREVIOUS_ASSETS || assetDir;
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__upgrade_shell') {
+      staticRoot = assetDir;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__fail_voice_note') {
       rejectNextVoiceNote = true;
       outgoing.writeHead(204);
@@ -318,7 +325,7 @@ const server = createServer(async (incoming, outgoing) => {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (incoming.method === 'GET' && files.has(name)) {
       outgoing.writeHead(200, {'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'no-cache'});
-      outgoing.end(await readFile(join(assetDir, name)));
+      outgoing.end(await readFile(join(staticRoot, name)));
       return;
     }
     outgoing.writeHead(404, {'Content-Type': 'text/plain'});
