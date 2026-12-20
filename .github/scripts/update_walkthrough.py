@@ -266,6 +266,10 @@ def legacy(path):
     print("Official 5.3.6 SHA-256 and UID verified after installation", flush=True)
     # The package manager can expose the new version before replacement
     # broadcasts finish. Wait for a completed installation before cold launch.
+    # Android publishes versionName while the package can still be frozen.
+    # Require the system to deliver this installation's completion callback.
+    wait(lambda: "AppUpdate$Result" in shell("logcat -d -b events -s am_proc_start:I | grep -F " + PKG + " || true"))
+    print("System delivered installer result to the replacement package", flush=True)
     # Relaunch from Home, not from the still-closing system installation task.
     shell("input keyevent KEYCODE_HOME")
     wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
