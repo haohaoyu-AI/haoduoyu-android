@@ -269,12 +269,14 @@ def legacy(path):
     # Android publishes versionName while the package can still be frozen.
     # Require the system to deliver this installation's completion callback.
     def replaced():
-        # Any receiver may have started the new process before the update
-        # callback. Check the broadcast itself, not just process creation.
-        events = shell("dumpsys activity broadcasts | grep -F " + PKG + " | grep -E 'AppUpdate|PACKAGE_REPLACED' || true")
-        if "AppUpdate$Result" in events or "PACKAGE_REPLACED" in events:
+        # AppUpdate$Result also handles the earlier request for user approval.
+        # Only a replacement broadcast or a bound process after installPackageLI
+        # proves the replacement can launch. Do not use the approval broadcast.
+        events = shell("logcat -d -b events | grep -F " + PKG + " | grep -E 'am_kill|am_proc_bound' || true")
+        _, stopped, after = events.rpartition("installPackageLI")
+        if stopped and "am_proc_bound" in after:
             return True
-        return "AppUpdate$Result" in shell("logcat -d -b events | grep am_proc_start | grep -F " + PKG + " || true")
+        return "PACKAGE_REPLACED" in shell("dumpsys activity broadcasts | grep -F " + PKG + " | grep PACKAGE_REPLACED || true")
     try:
         wait(replaced, 30)
     finally:
