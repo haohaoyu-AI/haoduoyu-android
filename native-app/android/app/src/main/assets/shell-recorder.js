@@ -99,7 +99,7 @@ if (connected) (() => {
       ? '<div class="rl-backdrop"></div><div class="rl-dialog rl-drop" role="alertdialog"><h3>不要这段？</h3><p>删除后无法找回。</p><div class="rl-actions"><button class="btn" data-phone="cancel">取消</button><button class="btn rl-solid-danger" data-phone="discard">确认丢弃</button></div></div>'
       : '<div class="rl-backdrop"></div><div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true"><div class="rl-grab"></div>' +
         '<div class="rl-sheet-head"><h2>' + (row.saved ? '录好了 · ' + clock(row.saved) : '未录到声音') + '</h2></div>' +
-        (row.saved ? '<p class="rl-after-note">原声已存手机，选好种类后上传。</p><div class="rl-kinds" style="grid-template-columns:1fr 1fr">' +
+        (row.saved ? '<p class="rl-after-note">原声已存手机，选好种类后上传。</p><button class="btn" data-phone="listen">回听本机原声</button><div class="rl-kinds" style="grid-template-columns:1fr 1fr">' +
           kinds.map(([mode,name,hint,ok]) => '<button class="rl-kind' + (mode === selected ? ' is-on' : '') +
             '" data-phone="kind" data-mode="' + mode + '" aria-pressed="' + (mode === selected) + '"' + (ok ? '' : ' disabled') +
             '><b>' + name + '</b><small>' + (ok ? hint : '分段过多') + '</small></button>').join('') + '</div>' : '') +
@@ -341,6 +341,7 @@ if (connected) (() => {
       lastToggle = {id, until:now + 500};
     } else if (choosing) {
       const id = choosing.id;
+      if (action === 'listen') command('listen', {id});
       if (action === 'kind') { selected = button.dataset.mode; ask(choosing); }
       if (action === 'drop' || action === 'cancel') ask(choosing, action === 'drop');
       if (action === 'discard') command('delete', {id});

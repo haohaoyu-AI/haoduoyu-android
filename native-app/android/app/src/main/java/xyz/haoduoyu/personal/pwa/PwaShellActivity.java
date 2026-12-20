@@ -477,6 +477,7 @@ public final class PwaShellActivity extends Activity {
     private static final int LECTURE_PERMISSION = 528;
     private LectureStore lectures;
     private PhonePreview preview;
+    private final LecturePlayback playback = new LecturePlayback(part -> traceAudio("pending playback " + part));
     private String lectureAccount = "", lectureScope = "";
     private JSONObject waitingLecture;
     private boolean showLecture, requestingLecture, interruptionShown;
@@ -493,6 +494,7 @@ public final class PwaShellActivity extends Activity {
     private String recordingOwner = "";
 
     private void clearRecorderPage() {
+        playback.stop();
         if (trustedPage()) web.evaluateJavascript("window.__phoneRecorder?.(null)", null);
     }
 
@@ -547,6 +549,7 @@ public final class PwaShellActivity extends Activity {
                     return;
                 }
                 if (!old.equals(lectures.owner())) {
+                    playback.stop();
                     waitingLecture = null;
                     LectureService.freeze();
                 }
@@ -562,6 +565,12 @@ public final class PwaShellActivity extends Activity {
             if ("snapshot".equals(action) || "bind".equals(action)) { sendLectures(); return; }
             if (!resumed || !LectureStore.valid(id)) return;
             JSONObject row = lectures.read(id);
+            if ("listen".equals(action)) {
+                if (lectures.owns(row) && LectureStore.pending(row) && row.optBoolean("ended")
+                        && !LectureService.running()) playback.open(this, lectures, id);
+                return;
+            }
+            playback.stop();
             if ("start".equals(action) || "resume".equals(action)) {
                 if (waitingLecture != null || requestingLecture) return;
                 if (!hasMicrophone() || (Build.VERSION.SDK_INT >= 33 && !noticesAllowed()
@@ -730,6 +739,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void leaveVoiceDocument() {
+        playback.stop();
         LectureService.hideCaptions();
         if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
@@ -838,6 +848,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        playback.stop();
         AppUpdate.leaving(this);
         handler.removeCallbacks(refreshSurfaces);
         if (slowProbe != null) handler.removeCallbacks(slowProbe);
@@ -865,6 +876,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        playback.stop();
         hideLectureFallback();
         leaveVoiceDocument();
         handler.removeCallbacksAndMessages(null);

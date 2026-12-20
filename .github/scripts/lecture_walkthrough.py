@@ -141,11 +141,31 @@ def start_take():
     return V.wait_for(lambda: P.dom(clock), lambda c: c and c > "00:00", "nav timer")
 
 
-def choose(mode):
+def choose(mode, listen_key=None):
     click('finish')
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["日记","长录音"]
     assert P.dom("!document.querySelector('#phone-choice .is-on') && document.querySelector('[data-phone=done]').disabled")
+    if listen_key:
+        original = read_row(listen_key)
+        assert original["mode"] == "pick" and len(original["files"]) >= 2
+        click("listen")
+        def started(part):
+            V.wait_for(lambda: P.adb("logcat", "-d", "-s", "HaoduoyuPwa:I"),
+                       lambda log: f"audio pending playback {part}" in log, "unclassified playback " + str(part))
+        started(1)
+        nodes = P.ui_nodes(save_as="pending-player")
+        control = P.find_node(nodes, "下一段")
+        assert control is not None and control.get("enabled") == "true"
+        screen("pending-player")
+        l,t,r,b = P.bounds(control)
+        P.tap((l+r)//2, (t+b)//2)
+        started(2)
+        P.sh("input keyevent KEYCODE_BACK")
+        see("document.querySelector('#phone-choice')?.innerText", "长录音")
+        after = read_row(listen_key)
+        assert after["mode"] == "pick" and after["files"] == original["files"]
+        info["pending_playback"] = {"parts_started":[1,2], "offline":True, "manifest_unchanged":True}
     tap('[data-phone=kind][data-mode="' + mode + '"]')
     click("done")
     V.wait_for(lambda: P.dom("!document.querySelector('#phone-choice')"), bool, "classification persisted")
@@ -690,7 +710,7 @@ def exercise(args):
     time.sleep(4)
     assert P.dom(clock) > saved
     V.capture("09-offline", "断网后继续")
-    choose("long")
+    choose("long", listen_key=key)
     assert not any(c.get("id") == key for c in P.fixture_calls())
     screen("10-local")
     P.set_network(True)

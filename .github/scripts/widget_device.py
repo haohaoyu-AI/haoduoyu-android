@@ -337,7 +337,19 @@ def trial_web(reopen):
     assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", receipt)
     audio = receipt[:-5]
     digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
-    reopen()
+    # Preserve the same server session. No test login or new grant between failure and retry.
+    owner = phone.dom("window.__recordingOwner()")
+    assert re.fullmatch("[0-9a-f]{64}", owner)
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(False)
+    phone.launch("signed-in cold start offline")
+    assert not phone.report["failures"]
+    phone.wait_value(lambda: phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller"), True, "cached signed-in shell")
+    phone.wait_value(lambda: phone.dom("window.__recordingOwner()"), owner, "offline identity preserved")
+    assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
+    screenshot("trial-offline-restart")
+    phone.set_network(True)
+    phone.wait_value(lambda: phone.dom("navigator.onLine && window.__recordingOwner()"), owner, "same owner after reconnect")
     phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [key], "reopened id restored")
     phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")), True, "real retry after restart")
     assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
@@ -353,7 +365,7 @@ def trial_web(reopen):
     assert not any(c["path"].startswith("/api/v1/recordings") and c["method"] != "GET" for c in calls)
     screenshot("trial-save-retried")
     phone.report["trial_voice"] = {"web_commit":os.environ["WEB_COMMIT"],"tap_opened_editor_with_tags":True,
-        "text_only":True,"same_audio_after_restart":True,"save_status":writes(),"retry_then_ack":True,"audio_removed":True}
+        "text_only":True,"cold_offline_owner_restored":True,"same_audio_after_restart":True,"save_status":writes(),"retry_then_ack":True,"audio_removed":True}
     phone.save_report()
 
 
@@ -556,6 +568,31 @@ def candidate_recording(login):
     sealed = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
     assert sealed["ended"] and sealed["mode"] == "pick" and sealed["files"] == manifest["files"]
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
+    assert phone.tap_web('[data-phone=later]')
+    reopen()
+    phone.wait_value(lambda: bool(phone.visible_box('[data-phone=listen]')), True, "cold restart preserves unclassified audio")
+    assert phone.tap_web('[data-phone=listen]')
+    wait_node(lambda n: "正在回听第 1 段" in n.get("text","") or n.get("text") == "回听结束")
+    screenshot("pending-recording-reopened")
+    # Simulate the other tab replacing its site identity. No real second account.
+    phone.dom("""(() => {
+        const key = 'haoduoyu.session.v1';
+        window.originalSession = localStorage.getItem(key);
+        const next = JSON.parse(originalSession);
+        next.me.recordingScope = 'f'.repeat(64);
+        localStorage.setItem(key, JSON.stringify(next));
+        window.dispatchEvent(new StorageEvent('storage', {key}));
+    })()""")
+    phone.wait_value(lambda: phone.dom("!document.querySelector('#phone-choice')"), True, "switch hides original audio")
+    phone.wait_value(lambda: any(n.get("class") == "android.webkit.WebView" for n in live_nodes()), True,
+                     "switch closes private player")
+    phone.dom("localStorage.setItem('haoduoyu.session.v1',originalSession)")
+    reopen()
+    phone.wait_value(lambda: bool(phone.visible_box('[data-phone=listen]')), True, "original owner regained pending audio")
+    pending = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
+    assert pending["mode"] == "pick" and pending["files"] == sealed["files"]
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
+    phone.report["pending_playback"] = {"cold_restart":True,"simulated_owner_switch":True,"uploads":0}
     assert phone.tap_web('[data-phone=kind][data-mode=long]')
     phone.wait_value(lambda: phone.dom("document.querySelector('#phone-choice [aria-pressed=true]')?.dataset.mode"),
                      "long", "long selected before confirmation")
