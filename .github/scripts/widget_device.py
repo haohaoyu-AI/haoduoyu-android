@@ -232,6 +232,21 @@ def upgrade_shell(previous_apk, apk):
     assert re.fullmatch("[0-9a-f]{64}", owner)
     uid = phone.sh("cmd package list packages -U " + phone.PKG).strip()
     assert "uid:" in uid
+    phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
+    phone.adb("emu","avd","hostmicon",check=False)
+    # The released 5.3.5 stops on the second tap of the central button.
+    assert phone.tap_web(".nav-record")
+    phone.wait_value(lambda: phone.dom("document.querySelector('.nav-record.is-recording .nav-label')?.textContent >= '00:03'"),
+                     True, "released APK recorded an original")
+    assert phone.tap_web(".nav-record")
+    phone.wait_value(lambda: bool(phone.visible_box("#phone-choice [data-phone=kind][data-mode=long]")), True, "211 recording awaits classification")
+    folder = f"/data/user/0/{phone.PKG}/no_backup/lectures"
+    original = json.loads(phone.sh(f"cat {folder}/*/state.json"))
+    assert original["ended"] and original["mode"] == "pick" and len(original["files"]) == 1
+    original_id = original["id"]
+    assert re.fullmatch("[0-9a-f-]{36}",original_id)
+    audio = f"{folder}/{original_id}/1.m4a"
+    assert phone.sh("sha256sum " + audio).split()[0] == original["files"][0]["sha"]
     screenshot("211-before-upgrade")
     phone.sh(f"am force-stop {phone.PKG}")
     phone.set_network(False)
@@ -293,6 +308,53 @@ def upgrade_shell(previous_apk, apk):
     assert phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
     phone.wait_value(lambda: phone.dom(todo), True, "212 synchronized todo available offline")
     screenshot("212-synced-offline")
+    phone.wait_value(lambda: bool(phone.visible_box("[data-phone=listen]")), True, "211 recording restored on 212")
+    assert phone.tap_web("[data-phone=listen]")
+    phone.wait_value(lambda: "audio pending playback 1" in phone.adb("logcat","-d","-s","HaoduoyuPwa:I"),
+                     True, "released original played offline")
+    screenshot("212-upgraded-original")
+    phone.sh("input keyevent KEYCODE_BACK")
+    assert phone.tap_web("[data-phone=later]")
+    after = json.loads(phone.sh(f"cat {folder}/{original_id}/state.json"))
+    assert after["mode"] == "pick" and after["files"] == original["files"]
+    assert phone.sh("sha256sum " + audio).split()[0] == original["files"][0]["sha"]
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls())
+    phone.set_network(True)
+    # A synthetic 211 browser draft with the actual old IndexedDB shape.
+    # The Android original remains separate in no_backup; never expose it to the page.
+    legacy = str(uuid4())
+    assert phone.dom("""(id => new Promise((resolve,reject) => {
+      const open = indexedDB.open('haoduoyu-recording-outbox',1);
+      open.onupgradeneeded = () => open.result.createObjectStore('pending',{keyPath:'id'});
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('pending','readwrite');
+        tx.objectStore('pending').put({id:id+':1', recordingId:id, seq:1, mode:'pick', pick:'ask',
+          owner:JSON.stringify(['login',window.__recordingOwner()]), localOnly:true,
+          title:'合成旧网页待归类',startMs:0,durationMs:3000,startedAt:Date.now(),blob:new Blob(['synthetic'])});
+        tx.oncomplete = () => {db.close(); resolve(true)};
+        tx.onabort = () => reject(tx.error);
+      };
+    }))(""" + json.dumps(legacy) + ")")
+    assert phone.tap_web(".mobile-nav-item.library-link")
+    phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('.rl-item[data-id="{legacy}"]')"""),
+                     True, "212 library shows old web queue")
+    phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('#phone-uploads [data-id="{original_id}"]')"""),
+                     True, "212 library also shows the native unclassified recording")
+    screenshot("212-both-queues")
+    assert phone.dom("""(id => Promise.all(['haoduoyu-recording-outbox','haoduoyu-recording-outbox-212'].map(
+      name=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open(name);
+        open.onsuccess=()=>{
+          const db=open.result, req=db.transaction('pending').objectStore('pending').get(id+':1');
+          req.onsuccess=()=>{ db.close();resolve(req.result?.blob?.size || 0); };
+          req.onerror=()=>reject(req.error);
+        };
+        open.onerror=()=>reject(open.error);
+      }))))(""" + json.dumps(legacy) + ")") == [9,0]
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls())
+    phone.report["legacy_browser_queue"] = {"synthetic_211_row":True, "visible":True,"copied":False}
+    phone.report["released_pending"] = {"unchanged":True,"played_offline":True,"uploaded":False}
     phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
         "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.5 candidate"],
         "same_uid":True, "same_owner":True, "offline_versions":[211,212]}
@@ -398,6 +460,21 @@ def trial_web(reopen):
     for cross_day in (False, True):
         prefix = "prior-date-" if cross_day else ""
         notes()
+        if cross_day:
+            # Fail only the dated request receipt. Let the web bundle and Android
+            # write their normal audio copies and perform their real retry logic.
+            phone.dom("""(() => {
+              const put = IDBObjectStore.prototype.put;
+              window.receiptFault = 0;
+              IDBObjectStore.prototype.put = function(row, ...args) {
+                if (this.transaction.db.name === 'haoduoyu-native-recordings-212' && row?.date && row?.text) {
+                  receiptFault++;
+                  throw new DOMException('fixture', 'QuotaExceededError');
+                }
+                return put.call(this,row,...args);
+              };
+              window.restoreReceipt = () => { IDBObjectStore.prototype.put = put; };
+            })()""")
         with urlopen(Request(phone.HOST + "/__fail_voice_note", method="POST")) as response:
             assert response.status == 204
         since = len(phone.fixture_calls())
@@ -414,6 +491,16 @@ def trial_web(reopen):
         path = "/api/v1/note-entries/" + key
         def writes():
             return [c["status"] for c in phone.fixture_calls()[since:] if c["path"] == path and c["method"] == "PUT"]
+        if cross_day:
+            phone.wait_value(lambda: phone.dom("receiptFault > 0 && document.body.innerText.includes('重试信息没存好')"),
+                             True, "receipt persistence rejected")
+            assert writes() == [] and not phone.dom("bridgeLog.some(e=>e.action==='ack')")
+            assert phone.dom("window.__haoduoyuTextPending") == [key]
+            folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
+            clip_hash = phone.sh(f"cd {folder} && sha256sum *.m4a").split()[0]
+            screenshot("trial-receipt-storage-failed")
+            phone.dom("restoreReceipt()")
+            tap(".app-voice-retry")
         phone.wait_value(writes,[503],"first real save failed")
         phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")),True,"real retry offered")
         assert phone.dom("window.__haoduoyuTextPending") == [key]
@@ -425,6 +512,9 @@ def trial_web(reopen):
         audio = receipt[:-5]
         digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
         if cross_day:
+            assert digest == clip_hash
+            phone.report["receipt_storage_failure"] = {"puts":0,"ack":False,"same_audio":True}
+            phone.save_report()
             # Only move the failed synthetic draft back one Beijing date. Neither
             # the device clock nor the Worker's validation rules are changed.
             assert phone.dom("""(async id => {
@@ -612,12 +702,17 @@ def candidate_recording(login):
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]")
     phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"hold while central recorder is collapsed")
     phone.dom("""(() => {
-      const receive = window.__haoduoyuNativeRecord;
       window.busyEvents = [];
-      window.__haoduoyuNativeRecord = e => {
-        busyEvents.push([e.event,e.code]);
-        return receive(e);
-      };
+      // voiceStart installs its receiver immediately before dispatching start.
+      window.addEventListener('haoduoyu:native-record', function observe({detail}) {
+        if (detail.action !== 'start' || !detail.textOnly) return;
+        window.removeEventListener('haoduoyu:native-record',observe,true);
+        const receive = window.__haoduoyuNativeRecord;
+        window.__haoduoyuNativeRecord = e => {
+          if (e.id === detail.id) busyEvents.push([e.event,e.code]);
+          return receive(e);
+        };
+      },true);
     })()""")
     x, y = phone.visible_box("#app-voice-button")
     phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
