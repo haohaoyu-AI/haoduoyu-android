@@ -237,16 +237,26 @@ def legacy(path):
     installed = shell(f"pm path {PKG}").removeprefix("package:")
     assert shell("sha256sum " + installed).split()[0] == "601261d269610d70de2e6d1aaf3ec91cde7cdf357eee15e23caf6db30705d956"
     print("Official 5.3.6 SHA-256 and UID verified after installation", flush=True)
+    # The package manager can expose the new version before replacement
+    # broadcasts finish. Wait for a completed installation before cold launch.
+    shell("am wait-for-broadcast-idle")
     shell(f"am force-stop {PKG}")
     adb("logcat", "-c")
-    launch()
+    started = shell(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+                    f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {ROOT}")
+    print("Relaunch", started, flush=True)
+    assert "Status: ok" in started
     def resumed():
         activity = shell("dumpsys activity activities")
         return any(PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity" in line and
                    ("topResumedActivity" in line or "mResumedActivity" in line or "ResumedActivity:" in line)
                    for line in activity.splitlines())
-    wait(resumed)
-    wait(lambda: "page ready" in shell("logcat -d -s HaoduoyuPwa:I"))
+    try:
+        wait(resumed, 35)
+        wait(lambda: "page ready" in shell("logcat -d -s HaoduoyuPwa:I"))
+    finally:
+        print(shell("dumpsys activity activities | grep -E 'Resumed|topResumed|mFocusedApp|PwaShellActivity' | head -12"))
+        print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
     print("Same UID, installed SHA-256 and relaunch verified")
     print("Official 5.3.3 to 5.3.6 via legacy in-app download and Android installer passed")
 
