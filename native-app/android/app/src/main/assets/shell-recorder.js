@@ -6,7 +6,6 @@ if (connected) (() => {
   let owner, take, timer, selected, choosing, opening, confirmed = new Set();
   let stopAllowedAt = 0;
   let lastToggle, cancelId, collapsed = false;
-  const deferred = new Set();
   window.__recordingOwner = () => {
     try {
       const me = JSON.parse(localStorage.getItem('haoduoyu.session.v1'))?.me;
@@ -54,7 +53,8 @@ if (connected) (() => {
     }
     bar.style.display = collapsed ? 'none' : 'flex';
     put(bar.querySelector('strong'), clock(take.duration_ms));
-    put(bar.querySelector('span'), take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
+    put(bar.querySelector('span'), take.tip || (take.mode === 'pick' && navigator.onLine === false
+      ? '原声先存手机，选好类别并联网后才上传。' : take.paused ? '已存手机' : '可锁屏录音'));
     const bars = bar.querySelector('#phone-level').children;
     const height = take.paused || take.finishing ? 2 : Math.min(20, 2 + Math.sqrt(take.level || 0) / 2);
     for (let j = 0; j < bars.length - 1; j++) bars[j].style.height = bars[j + 1].style.height;
@@ -99,7 +99,7 @@ if (connected) (() => {
       ? '<div class="rl-backdrop"></div><div class="rl-dialog rl-drop" role="alertdialog"><h3>不要这段？</h3><p>删除后无法找回。</p><div class="rl-actions"><button class="btn" data-phone="cancel">取消</button><button class="btn rl-solid-danger" data-phone="discard">确认丢弃</button></div></div>'
       : '<div class="rl-backdrop"></div><div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true"><div class="rl-grab"></div>' +
         '<div class="rl-sheet-head"><h2>' + (row.saved ? '录好了 · ' + clock(row.saved) : '未录到声音') + '</h2></div>' +
-        (row.saved ? '<p class="rl-after-note">原声已存手机，选好种类后上传。</p><button class="btn" data-phone="listen">回听本机原声</button><div class="rl-kinds" style="grid-template-columns:1fr 1fr">' +
+        (row.saved ? '<p class="rl-after-note">原声已存手机，选好类别并联网后才上传。</p><button class="btn" data-phone="listen">回听本机原声</button><div class="rl-kinds" style="grid-template-columns:1fr 1fr">' +
           kinds.map(([mode,name,hint,ok]) => '<button class="rl-kind' + (mode === selected ? ' is-on' : '') +
             '" data-phone="kind" data-mode="' + mode + '" aria-pressed="' + (mode === selected) + '"' + (ok ? '' : ' disabled') +
             '><b>' + name + '</b><small>' + (ok ? hint : '分段过多') + '</small></button>').join('') + '</div>' : '') +
@@ -168,7 +168,6 @@ if (connected) (() => {
     stopAllowedAt = 0;
     lastToggle = null;
     confirmed.clear();
-    deferred.clear();
     pendingUploads = [];
     find('#phone-uploads')?.remove();
     find('#phone-record-hint')?.remove();
@@ -195,10 +194,11 @@ if (connected) (() => {
     if (owner && owner !== snapshot.owner) reset();
     owner = snapshot.owner;
     const rows = snapshot.rows;
-    pendingUploads = rows.filter(row => !row.active && (row.mode === 'note' || row.mode === 'diary' || deferred.has(row.id) && row.mode === 'pick') &&
+    pendingUploads = rows.filter(row => !row.active && (row.mode === 'note' || row.mode === 'diary' || row.deferred && row.mode === 'pick') &&
       (!row.site || row.problem));
     if (choosing && pendingUploads.some(row => row.id === choosing.id))
-      hint('原声已留在手机，上传进度见录音库');
+      hint(pendingUploads.some(row => row.id === choosing.id && row.mode === 'pick')
+        ? '原声已存手机，可在录音库归类' : '原声已留在手机，上传进度见录音库');
     showUploads();
     const active = rows.find(row => row.active);
     if (!active || active.id !== take?.id) {
@@ -215,7 +215,7 @@ if (connected) (() => {
       if (snapshot.open) collapsed = false;
       paint();
     }
-    const pending = !take && rows.find(row => !row.active && row.mode === 'pick' && !deferred.has(row.id));
+    const pending = !take && rows.find(row => !row.active && row.mode === 'pick' && !row.deferred);
     if (!pending) { choosing = null; find('#phone-choice')?.remove(); }
     else if (choosing?.id !== pending.id) ask(pending, pending.id === cancelId);
     // Website 177 assumes every phone row is a long recording. Only send those
@@ -311,17 +311,12 @@ if (connected) (() => {
       return;
     }
     if (action === 'later' && choosing) {
-      deferred.add(choosing.id);
-      choosing = null;
-      find('#phone-choice')?.remove();
-      hint('原声已存手机，可在录音库归类');
-      command('snapshot');
+      command('defer', {id:choosing.id});
       return;
     }
     if (action === 'classify' && !take) {
       const id = button.closest('#phone-uploads [data-id]')?.dataset.id;
-      deferred.delete(id);
-      command('snapshot');
+      command('classify', {id});
       return;
     }
     if (action === 'retry') {

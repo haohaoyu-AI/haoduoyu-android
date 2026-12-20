@@ -883,6 +883,12 @@ def candidate_recording(login, expired_id):
     phone.report["collapsed_mic"] = {"short_start":"busy","central_timer_advanced":True}
     assert phone.tap_web(".nav-record")
     assert phone.visible_box("#phone-words")
+    words = "document.querySelector('#phone-words').innerText"
+    native_text = """(() => {
+      const value = document.querySelector('#phone-words').innerText.split('\\n')[0];
+      return /[一二三四五六七八九十]/.test(value) ? value : '';
+    })()"""
+    prior = phone.dom(native_text)
     before = phone.dom(timer)
     phone.sh("input keyevent KEYCODE_SLEEP")
     time.sleep(3)
@@ -893,6 +899,35 @@ def candidate_recording(login, expired_id):
                      True, "fresh install unlocked without losing timer")
     screenshot("fresh-unlocked")
     phone.report["fresh_lock"] = {"before":before, "after":phone.dom(timer), "foreground_notice":True}
+    # Never count replayed captions as microphone output. Probe the unmodified
+    # signed UI first, then exercise rendering across a separate lock cycle.
+    after_unlock = phone.dom(words)
+    time.sleep(4)
+    later = phone.dom(words)
+    phone.report["fresh_lock"].update(synthetic_mandarin_source=True,
+        before_digits=bool(prior), retained=bool(prior and prior in later),
+        new_digits_after_unlock=bool(re.search("[一二三四五六七八九十]", later[len(after_unlock):])
+                                     and later.startswith(after_unlock)))
+    screenshot("fresh-after-speech")
+    phone.dom("""(() => {
+      const original = window.__phoneRecorder;
+      window.replayText = '合成字幕第一句';
+      window.__phoneRecorder = snap => original({...snap, rows:snap.rows.map(row => row.active
+        ? {...row,captions:{text:replayText}} : row)});
+      window.restoreRecorder = () => {window.__phoneRecorder = original;};
+    })()""")
+    phone.wait_value(lambda: phone.dom(words), "合成字幕第一句", "mock caption before lock")
+    phone.sh("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    phone.sh("input keyevent KEYCODE_WAKEUP")
+    phone.sh("wm dismiss-keyguard")
+    phone.wait_value(lambda: phone.dom(words), "合成字幕第一句", "mock caption restored")
+    phone.dom("window.replayText += '\\n合成字幕第二句'")
+    phone.wait_value(lambda: phone.dom(words), "合成字幕第一句\n合成字幕第二句", "mock caption appended")
+    screenshot("fresh-replayed-captions")
+    phone.dom("restoreRecorder()")
+    phone.report["fresh_lock"]["separate_mock_append"] = True
+    phone.save_report()
     def locked():
         xml = surface_prefs()
         return (xml.find("./boolean[@name='site-signed-out']").get("value") == "true",
@@ -905,6 +940,9 @@ def candidate_recording(login, expired_id):
     # Only the other tab knows about the logout. Cut every path to this fixture
     # before issuing the broadcast, including existing reverse-tunnel connections.
     disconnect_device()
+    phone.wait_value(lambda: phone.dom("document.querySelector('#phone-pause span')?.textContent.includes('选好类别并联网后才上传')"),
+                     True, "offline unclassified audio remains local")
+    screenshot("fresh-offline-tip")
     with urlopen(Request(phone.HOST + "/api/v1/auth/sign-out", method="POST",
                          headers={"Origin":phone.HOST, "X-Public-Business":"1"})) as response:
         assert response.status == 200
@@ -948,7 +986,16 @@ def candidate_recording(login, expired_id):
     assert sealed["ended"] and sealed["mode"] == "pick" and sealed["files"] == manifest["files"]
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
     assert phone.tap_web('[data-phone=later]')
+    phone.wait_value(lambda: json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json")).get("deferred"),
+                     True, "later persisted before process death")
     reopen()
+    phone.wait_value(lambda: bool(phone.visible_box(".mobile-nav-item.library-link")), True, "library after restart")
+    assert phone.tap_web(".mobile-nav-item.library-link")
+    classify = f"""#phone-uploads [data-id="{clip['id']}"] [data-phone=classify]"""
+    phone.wait_value(lambda: bool(phone.visible_box(classify)), True, "deferred recording still reachable")
+    assert phone.dom("!document.querySelector('#phone-choice')")
+    screenshot("pending-restart-library")
+    assert phone.tap_web(classify)
     phone.wait_value(lambda: bool(phone.visible_box('[data-phone=listen]')), True, "cold restart preserves unclassified audio")
     assert phone.tap_web('[data-phone=listen]')
     wait_node(lambda n: "正在回听第 1 段" in n.get("text","") or n.get("text") == "回听结束")
@@ -971,7 +1018,7 @@ def candidate_recording(login, expired_id):
     pending = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
     assert pending["mode"] == "pick" and pending["files"] == sealed["files"]
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])
-    phone.report["pending_playback"] = {"cold_restart":True,"simulated_owner_switch":True,"uploads":0}
+    phone.report["pending_playback"] = {"cold_restart":True,"deferred_without_prompt":True,"simulated_owner_switch":True,"uploads":0}
     assert phone.tap_web('[data-phone=kind][data-mode=long]')
     phone.wait_value(lambda: phone.dom("document.querySelector('#phone-choice [aria-pressed=true]')?.dataset.mode"),
                      "long", "long selected before confirmation")
@@ -1108,6 +1155,15 @@ def widget_checks(apk, debug_apk, tests):
             return json.load(response)["data"]["session"] is None
     phone.wait_value(finished, True, "remote focus ended")
 
+    # SystemUI can replace an expanded focus card with expanded todo rows.
+    # Collapse that card before checking the summary title.
+    summary = wait_node(lambda n: "今日待办 · 3" in n.get("text", "") or
+                        (n.get("resource-id") == phone.PKG + ":id/live_notice_text" and n.get("text") == first))
+    if summary.get("text") == first:
+        buttons = [n for n in live_nodes() if n.get("resource-id") == "android:id/expand_button"
+                   and n.get("content-desc") == "收起" and phone.bounds(n)[1] < phone.bounds(summary)[1]]
+        if buttons:
+            click(max(buttons, key=lambda n: phone.bounds(n)[1]))
     wait_node(lambda n: "今日待办 · 3" in n.get("text", ""))
     if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in live_nodes()):
         buttons = [n for n in live_nodes() if "expand_button" in n.get("resource-id", "")]
@@ -1143,9 +1199,9 @@ def widget_checks(apk, debug_apk, tests):
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 3")
     # Select a configured tag, add from the widget, and verify the server-side association.
-    nodes = live_nodes()
-    if not any(n.get("text") == "工作" for n in nodes):
-        click(wait_node(lambda n: n.get("text") == "更多"))
+    tag = wait_node(lambda n: n.get("text") in ("工作", "更多"))
+    if tag.get("text") == "更多":
+        click(tag)
     click(wait_node(lambda n: n.get("text") == "工作"))
     wait_node(lambda n: n.get("text") == "今日待办 · 0")
     click(wait_node(lambda n: n.get("content-desc") == "新增待办"))

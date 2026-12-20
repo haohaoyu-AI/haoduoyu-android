@@ -601,6 +601,9 @@ public final class PwaShellActivity extends Activity {
             if (!lectures.owns(row)) return;
             if ("retry-captions".equals(action)) {
                 LectureService.retryCaptions(id);
+            } else if ("defer".equals(action) || "classify".equals(action)) {
+                if (row.optBoolean("ended") && LectureStore.pending(row) && row.optLong("saved") > 0)
+                    lectures.update(id, "deferred", "defer".equals(action));
             } else if ("choose".equals(action)) {
                 if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
@@ -640,11 +643,13 @@ public final class PwaShellActivity extends Activity {
             if (tip.isEmpty()) tip = row.optString("tip");
             if (tip.isEmpty() && !noticesAllowed()) tip = "通知已关闭，请直接回到好多鱼控制录音。";
             if (tip.isEmpty() && !error.isEmpty()) tip = error;
-            if (tip.isEmpty() && !online()) tip = "没网也能录，联网后自动上传。";
+            if (tip.isEmpty() && !online()) tip = LectureStore.pending(row)
+                    ? "原声先存手机，选好类别并联网后才上传。" : "没网也能录，联网后自动上传。";
             String label = active ? (paused ? "已暂停" : "正在录音") : !error.isEmpty() ? error :
                     deleting ? "等待删除" : row.optBoolean("site") ? row.optString("label") :
                     row.optLong("uploaded") < saved ? "已存手机，等待上传" : "已上传，等待整理";
             rows.put(LectureStore.obj("id", id, "mode", row.optString("mode", "long"),
+                    "deferred", row.optBoolean("deferred"),
                     "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
                     "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),

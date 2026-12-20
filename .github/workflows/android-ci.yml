@@ -668,11 +668,12 @@ jobs:
       - name: Enable synthetic microphone for the login and recording check
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q pulseaudio
+          sudo apt-get install -y -q pulseaudio espeak-ng ffmpeg
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=ci_widget
           pactl set-default-source ci_widget.monitor
-          pactl load-module module-sine sink=ci_widget frequency=440
+          espeak-ng --stdout -v cmn -s 140 '一，二，三，四，五，六，七，八，九，十。' | ffmpeg -loglevel error -i pipe:0 -af apad=pad_dur=1 -ar 48000 -ac 1 "$RUNNER_TEMP/digits.wav"
+          (while paplay --device=ci_widget "$RUNNER_TEMP/digits.wav"; do :; done) </dev/null >/dev/null 2>&1 &
       - name: Verify the launcher widget, notification and candidate website recorder
         uses: reactivecircus/android-emulator-runner@v2
         with:
