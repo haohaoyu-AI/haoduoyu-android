@@ -268,8 +268,19 @@ def legacy(path):
     # broadcasts finish. Wait for a completed installation before cold launch.
     # Android publishes versionName while the package can still be frozen.
     # Require the system to deliver this installation's completion callback.
-    wait(lambda: "AppUpdate$Result" in shell("logcat -d -b events -s am_proc_start:I | grep -F " + PKG + " || true"))
-    print("System delivered installer result to the replacement package", flush=True)
+    def replaced():
+        # Any receiver may have started the new process before the update
+        # callback. Check the broadcast itself, not just process creation.
+        events = shell("dumpsys activity broadcasts | grep -F " + PKG + " | grep -E 'AppUpdate|PACKAGE_REPLACED' || true")
+        if "AppUpdate$Result" in events or "PACKAGE_REPLACED" in events:
+            return True
+        return "AppUpdate$Result" in shell("logcat -d -b events | grep am_proc_start | grep -F " + PKG + " || true")
+    try:
+        wait(replaced, 30)
+    finally:
+        print(shell("logcat -d -b events | grep am_proc_start | grep livepwa | tail -4"))
+        print(shell("dumpsys activity broadcasts | grep livepwa | grep -E 'AppUpdate|PACKAGE_REPLACED' | head -6"))
+    print("System replacement broadcast observed", flush=True)
     # Relaunch from Home, not from the still-closing system installation task.
     shell("input keyevent KEYCODE_HOME")
     wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
