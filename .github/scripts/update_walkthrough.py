@@ -206,8 +206,12 @@ def legacy(path):
     # Only the website is an isolated empty shell with a settings anchor.
     global PKG
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+    centers = []
     class Settings(BaseHTTPRequestHandler):
         def do_GET(self):
+            match = re.fullmatch(r"/settings-ready/(\d+)/(\d+)", self.path)
+            if match:
+                centers.append(tuple(map(int,match.groups())))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=UTF-8")
             self.end_headers()
@@ -215,12 +219,15 @@ def legacy(path):
                 <meta name="viewport" content="width=device-width">
                 <body class="shell" data-user="fixture"><main id="main">
                 <section><div id="offline-settings-entry"></div></section></main>
-                <script>let timer = setInterval(() => {
-                    let button = document.querySelector('[data-update]');
-                    if (button && document.hasFocus() && document.visibilityState === 'visible') {
-                      clearInterval(timer); fetch('/settings-check-requested'); button.click();
+                <script>new MutationObserver(() => {
+                    if (document.querySelector('[data-update]') && !window.found) {
+                      window.found = true;
+                      requestAnimationFrame(() => {
+                        const b = document.querySelector('[data-update]').getBoundingClientRect();
+                        fetch('/settings-ready/'+Math.round((b.left+b.width/2)*devicePixelRatio)+'/'+Math.round((b.top+b.height/2)*devicePixelRatio));
+                      });
                     }
-                }, 250)</script>""")
+                }).observe(document.body,{childList:true,subtree:true});</script>""")
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
@@ -232,10 +239,22 @@ def legacy(path):
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
     try:
+        wait(lambda: centers, 35)
+        def web_top():
+            xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
+            if xml.startswith("<"):
+                for el in ET.fromstring(xml).iter():
+                    if el.get("class") == "android.webkit.WebView":
+                        return tuple(map(int, re.findall(r"\d+",el.get("bounds"))))[:2]
+        left, top = wait(web_top, 20)
+        x, y = centers[0]
+        shell(f"input tap {left+x} {top+y}")
+        print("Clicked the settings update button", flush=True)
         tap({"现在更新"})
     except AssertionError:
         print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
         print(shell("dumpsys activity activities | grep topResumedActivity | head -2"))
+        print(shell("uiautomator dump /sdcard/settings.xml >/dev/null && grep -o 'text=\"[^\"]*\"' /sdcard/settings.xml | head -24"))
         print("GitHub release response status", subprocess.getoutput("curl -so /dev/null -w '%{http_code}' https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"))
         raise
     shot("legacy-download")
