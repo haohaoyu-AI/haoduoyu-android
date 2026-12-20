@@ -217,7 +217,9 @@ def legacy(path):
                 <section><div id="offline-settings-entry"></div></section></main>
                 <script>let timer = setInterval(() => {
                     let button = document.querySelector('[data-update]');
-                    if (button) { clearInterval(timer); button.click(); }
+                    if (button && document.hasFocus() && document.visibilityState === 'visible') {
+                      clearInterval(timer); fetch('/settings-check-requested'); button.click();
+                    }
                 }, 250)</script>""")
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -229,7 +231,13 @@ def legacy(path):
     assert "uid:" in identity and "versionName=5.3.3" in shell(f"dumpsys package {PKG}")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
-    tap({"现在更新"})
+    try:
+        tap({"现在更新"})
+    except AssertionError:
+        print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
+        print(shell("dumpsys activity activities | grep topResumedActivity | head -2"))
+        print("GitHub release response status", subprocess.getoutput("curl -so /dev/null -w '%{http_code}' https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"))
+        raise
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.3.6" in shell(f"dumpsys package {PKG}"))
