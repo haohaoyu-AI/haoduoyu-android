@@ -598,9 +598,9 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
-      # Website PR 436, including its five-item navigation and native splash detection.
+      # Trial 141 web, including tap-to-type, hold-to-talk and native text-only recovery.
       # lecture-walkthrough keeps the previous website for upgrade compatibility.
-      WEB_COMMIT: a1c73c5d504a79c2c98da8cbcdd23468097dfcdd
+      WEB_COMMIT: d624ad09b1810a25025b4945ecfd1285ccf57477
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

@@ -21,15 +21,36 @@ OUT = Path("validation/live-widget")
 phone.OUT = OUT
 
 
+probe_runner = None
+
+
+def live_nodes(save_as=None):
+    # Chronometer invalidates the launcher every second. uiautomator dump
+    # requires a full idle interval and times out without returning any tree.
+    if not probe_runner:
+        return phone.ui_nodes(save_as=save_as)
+    nodes = shade_nodes(probe_runner)
+    if save_as and nodes:
+        ET.ElementTree(nodes[0]).write(OUT / (save_as + ".xml"), encoding="utf-8")
+    return [node for node in nodes if node.get("visible") == "true"]
+
+
+def screenshot(name):
+    # The live waveform changes faster than UIAutomator's idle interval.
+    image = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+    assert image.startswith(b"\x89PNG")
+    (OUT / (name + ".png")).write_bytes(image)
+
+
 def snap(name):
-    (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
-    return phone.ui_nodes(save_as=name)
+    screenshot(name)
+    return live_nodes(save_as=name)
 
 
 def wait_node(matches):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
-        for node in phone.ui_nodes():
+        for node in live_nodes():
             if matches(node):
                 return node
     raise AssertionError("Expected control missing on emulator")
@@ -169,6 +190,175 @@ def assert_locked_shade(name):
     launcher(locked=True)
 
 
+def trial_web(reopen):
+    # No substitutions for page controls, handlers, native replies or Android storage.
+    # Loopback speech returns fixed text. Reject only the first matching note PUT.
+    reopen()
+    def tap(selector):
+        assert phone.tap_web(selector), selector
+    def session():
+        with urlopen(phone.HOST + "/api/v1/focus/current") as response:
+            return json.load(response)["data"]["session"]
+    def local_status():
+        current = json.loads(surface_prefs().findtext("./string[@name='focus']", "{}")).get("session")
+        return (current["id"], current["status"], current["version"]) if current else None
+    tap(".mobile-bar [data-action=focus-open]")
+    tap("#focus-panel [data-action=focus-start]")
+    phone.wait_value(lambda: bool(session()), True, "page started focus")
+    active = session()
+    phone.wait_value(local_status, (active["id"], "running", active["version"]), "page to native")
+    phone.wait_value(lambda: has_notice(7914), True, "page focus in notification")
+    screenshot("trial-focus")
+    phone.sh("input keyevent KEYCODE_HOME")
+    click(wait_node(lambda n: n.get("resource-id","").endswith(":id/live_control") and n.get("text") == "暂停"))
+    phone.wait_value(lambda: (session() or {}).get("status"), "paused", "widget paused web session")
+    paused = session()
+    assert paused["id"] == active["id"] and paused["version"] > active["version"]
+    open_daily(launcher(), "return to web focus")
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('.mobile-bar .focus-chip.is-paused')"), True,
+                     "page refreshed widget pause")
+    if not phone.dom("!!document.querySelector('#focus-panel')"):
+        tap(".mobile-bar [data-action=focus-open]")
+    tap("#focus-panel [data-action=focus-resume]")
+    phone.wait_value(lambda: (session() or {}).get("status"), "running", "web resumed same session")
+    resumed = session()
+    assert resumed["id"] == active["id"] and resumed["version"] > paused["version"]
+    phone.wait_value(local_status, (active["id"], "running", resumed["version"]), "resume in native snapshot")
+    tap("#focus-panel [data-action=focus-finish]")
+    phone.wait_value(session, None, "web ended focus")
+    phone.wait_value(lambda: has_notice(7914), False, "web finish removed notification")
+    phone.report["trial_focus"] = {"versions":[active["version"],paused["version"],resumed["version"]],
+                                     "same_session":True, "web_commit":os.environ["WEB_COMMIT"]}
+    phone.save_report()
+
+    def notes():
+        reopen()
+        tap(".mobile-nav-item[data-nav=notes]")
+        phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"notes button available")
+        phone.dom("""(() => {
+          window.bridgeLog = [];
+          window.addEventListener('haoduoyu:native-record', ({detail}) =>
+            bridgeLog.push({id:detail.id,action:detail.action,textOnly:detail.textOnly === true}));
+        })()""")
+    notes()
+    assert phone.dom("window.__haoduoyuTextPending") == []
+    tap("#app-voice-button")
+    phone.wait_value(lambda: bool(phone.visible_box("#notes-active-entry textarea")), True, "tap opened editor")
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-active-entry input[data-note-label]:enabled')"),
+                     True, "editor kept tags")
+    assert phone.dom("bridgeLog") == []
+    screenshot("trial-typed-tags")
+    notes()
+    with urlopen(Request(phone.HOST + "/__fail_voice_note", method="POST")) as response:
+        assert response.status == 204
+    since = len(phone.fixture_calls())
+    x, y = phone.visible_box("#app-voice-button")
+    phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":x,"y":y}]})
+    try:
+        phone.wait_value(lambda: phone.dom("bridgeLog.filter(e=>e.action==='start' && e.textOnly).length"),
+                         1, "hold requested textOnly")
+        time.sleep(2.5)
+        screenshot("trial-holding")
+    finally:
+        phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    key = phone.dom("bridgeLog.find(e=>e.action==='start').id")
+    path = "/api/v1/note-entries/" + key
+    def writes():
+        return [c["status"] for c in phone.fixture_calls()[since:] if c["path"] == path and c["method"] == "PUT"]
+    phone.wait_value(writes,[503],"first real save failed")
+    phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")),True,"real retry offered")
+    assert phone.dom("window.__haoduoyuTextPending") == [key]
+    assert not phone.dom("bridgeLog.some(e=>e.action==='ack')")
+    screenshot("trial-save-failed")
+    folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
+    receipt = phone.sh(f"cd {folder} && ls *.m4a.json").strip()
+    assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", receipt)
+    audio = receipt[:-5]
+    digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
+    reopen()
+    phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [key], "reopened id restored")
+    phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")), True, "real retry after restart")
+    assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
+    phone.dom("""window.trialActions = []; window.addEventListener('haoduoyu:native-record', ({detail}) =>
+      trialActions.push([detail.id,detail.action]))""")
+    tap(".app-voice-retry")
+    phone.wait_value(writes,[503,200],"same id successfully saved")
+    phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [], "saved note acknowledged")
+    assert phone.dom("trialActions.filter(e=>['retry','ack'].includes(e[1]))") == [[key,"retry"],[key,"ack"]]
+    assert phone.sh(f"cd {folder} && test ! -e {audio} && test ! -e {receipt} && echo cleared").strip() == "cleared"
+    calls = phone.fixture_calls()[since:]
+    assert any(c["path"] == "/api/v1/speech/transcribe" and c["sameOwner"] and c["audioBytes"] > 128 for c in calls)
+    assert not any(c["path"].startswith("/api/v1/recordings") and c["method"] != "GET" for c in calls)
+    screenshot("trial-save-retried")
+    phone.report["trial_voice"] = {"web_commit":os.environ["WEB_COMMIT"],"tap_opened_editor_with_tags":True,
+        "text_only":True,"same_audio_after_restart":True,"save_status":writes(),"retry_then_ack":True,"audio_removed":True}
+    phone.save_report()
+
+
+def text_only_recovery(reopen):
+    # Simulate two pending clips for the selective cleanup test. The bridge, recorder,
+    # receipts, app restart and final note PUT all run against the signed APK / local Worker.
+    folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
+    def receipts():
+        return sorted(phone.sh(f"cd {folder} && ls *.m4a.json 2>/dev/null", check=False).split())
+    def bind():
+        phone.wait_value(lambda: phone.dom("HaoduoyuApp.nativeTextOnly && Array.isArray(window.__haoduoyuTextPending)"),
+                         True, "text-only native owner ready")
+        phone.dom("""(() => {
+          const previous = window.__haoduoyuNativeRecord;
+          window.probe = {started:[], finished:[], lists:[]};
+          window.addEventListener('haoduoyu:text-pending', () => probe.lists.push([...window.__haoduoyuTextPending]));
+          window.__haoduoyuNativeRecord = e => {
+            if (!e.id.startsWith('test-')) return previous?.(e);
+            if (e.event === 'started') probe.started.push(e.id);
+            if (e.event === 'finished' && e.textOnly && e.base64.length > 128) probe.finished.push(e.id);
+          };
+          window.sendTest = (id, action) => window.dispatchEvent(new CustomEvent('haoduoyu:native-record',
+            {detail:{type:'native-record', action, id, textOnly:action === 'start'}}));
+        })()""")
+    def send(key, action):
+        phone.dom(f"sendTest('test-{key}', '{action}')")
+    bind()
+    assert not receipts()
+    for number, key in enumerate(("first", "second"), 1):
+        send(key, "start")
+        phone.wait_value(lambda: phone.dom("probe.started.length"), number, "text-only mic started")
+        time.sleep(1.5)
+        send(key, "stop")
+        phone.wait_value(lambda: phone.dom("probe.finished.length"), number, "text-only audio received")
+        phone.wait_value(lambda: phone.dom("probe.lists.at(-1)?.length"), number, "pending array before event")
+    files = receipts()
+    assert len(files) == 2
+    with urlopen(phone.HOST + "/__fixture") as fixture:
+        date = json.load(fixture)["day"]
+    path = "/api/v1/note-entries/" + str(uuid4())
+    body = dict(category="life", text="合成短语音重试", date=date, version=0, save_id=str(uuid4()))
+    def save(fault):
+        headers = {"Content-Type":"application/json", "X-Public-Business":"1", "X-Fixture-Save":fault}
+        return phone.dom("fetch(" + json.dumps(path) + ", " + json.dumps(dict(method="PUT", headers=headers,
+                         body=json.dumps(body, ensure_ascii=False))) + ").then(r=>r.status)")
+    assert save("fail") == 503 and receipts() == files
+    reopen()
+    bind()
+    phone.wait_value(lambda: sorted(phone.dom("window.__haoduoyuTextPending")), ["test-first", "test-second"],
+                     "restored owner lists both pending ids")
+    assert receipts() == files
+    send("first", "retry")
+    phone.wait_value(lambda: phone.dom("probe.finished"), ["test-first"], "only requested clip replayed")
+    assert receipts() == files and 200 <= save("ok") < 300
+    send("first", "ack")
+    phone.wait_value(lambda: phone.dom("probe.lists.at(-1)"), ["test-second"], "successful save clears only its own id")
+    remaining = receipts()
+    assert len(remaining) == 1 and remaining[0] in files
+    assert phone.sh(f"cd {folder} && test -s {remaining[0][:-5]} && echo kept").strip() == "kept"
+    removed = next(f for f in files if f not in remaining)
+    assert phone.sh(f"cd {folder} && test ! -e {removed[:-5]} && echo cleared").strip() == "cleared"
+    assert [c["status"] for c in phone.fixture_calls() if c["path"] == path] == [503,200]
+    phone.report["text_only_bridge"] = {"simulated_page":True, "save_status":[503,200],
+        "survived_restart":2, "retried":1, "ack_cleared":1, "remaining":1}
+    phone.save_report()
+
+
 def candidate_recording(login):
     # Sign out mid-take and compare the sealed AAC file with the server copy.
     phone.set_network(True)
@@ -209,6 +399,26 @@ def candidate_recording(login):
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-recordings .rl-list')"), True, "library")
     assert phone.tap_web('.nav-record')
     phone.wait_value(lambda: bool(phone.visible_box('#phone-pause')), True, "native capture running")
+    timer = "document.querySelector('.nav-record .nav-label').textContent"
+    phone.wait_value(lambda: phone.dom(timer) > "00:00", True, "fresh install timer")
+    screenshot("fresh-full")
+    assert phone.tap_web("[data-phone=collapse]")
+    before = phone.dom(timer)
+    phone.wait_value(lambda: phone.dom(timer) > before, True, "fresh install collapsed timer")
+    assert not phone.visible_box("#phone-pause")
+    screenshot("fresh-collapsed")
+    assert phone.tap_web(".nav-record")
+    assert phone.visible_box("#phone-words")
+    before = phone.dom(timer)
+    phone.sh("input keyevent KEYCODE_SLEEP")
+    time.sleep(3)
+    assert has_notice(528)
+    phone.sh("input keyevent KEYCODE_WAKEUP")
+    phone.sh("wm dismiss-keyguard")
+    phone.wait_value(lambda: bool(phone.visible_box("#phone-words")) and phone.dom(timer) > before,
+                     True, "fresh install unlocked without losing timer")
+    screenshot("fresh-unlocked")
+    phone.report["fresh_lock"] = {"before":before, "after":phone.dom(timer), "foreground_notice":True}
     def locked():
         xml = surface_prefs()
         return (xml.find("./boolean[@name='site-signed-out']").get("value") == "true",
@@ -232,7 +442,7 @@ def candidate_recording(login):
     phone.wait_value(lambda: locked()[0] and locked()[1] > epoch, True, "broadcast invalidated stale actions")
     phone.sh("input keyevent KEYCODE_HOME")
     launcher(locked=True)
-    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋") for n in phone.ui_nodes())
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋") for n in live_nodes())
     snap("broadcast-offline-locked")
     assert_locked_shade("broadcast-offline-shade")
     assert not phone.fixture_calls()[cutoff:], "new network traffic before launcher lock"
@@ -291,6 +501,8 @@ def candidate_recording(login):
     phone.report["candidate_recording"].update(segment=uploaded[0], finish=finished,
                                                server_sha256=digest, segment_count=len(stored["segments"]))
     phone.save_report()
+    trial_web(reopen)
+    text_only_recovery(reopen)
 
 
 def main(apk, debug_apk, tests):
@@ -309,6 +521,14 @@ def main(apk, debug_apk, tests):
     result = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.TodayWidgetDeviceTest {runner}")
     (OUT / "instrumentation.txt").write_text(result)
     assert "OK (1 test)" in result, result
+    render = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.WidgetRenderTest {runner}")
+    (OUT / "widget-render.txt").write_text(render)
+    assert "OK (1 test)" in render, render
+    for state in ("daily", "running", "compact"):
+        name = f"widget-{state}.png"
+        image = subprocess.check_output(["adb", "exec-out", "cat", f"/data/user/0/{runner.split('/')[0].removesuffix('.test')}/files/{name}"])
+        assert image.startswith(b"\x89PNG")
+        (OUT / ("render-" + name)).write_bytes(image)
     phone.set_network(True)
     recovery = phone.sh(f"am instrument -w -e class xyz.haoduoyu.personal.live.SurfaceRecoveryTest {runner}")
     (OUT / "surface-recovery.txt").write_text(recovery)
@@ -344,6 +564,8 @@ def main(apk, debug_apk, tests):
     click(wait_node(lambda n: n.get("clickable") == "true" and (
         any(word in n.get("text", "").lower() for word in ("自动添加", "添加到", "add automatically"))
         or n.get("resource-id", "").endswith((":id/add_button", ":id/place_automatically")))))
+    global probe_runner
+    probe_runner = runner
     phone.sh("input keyevent KEYCODE_HOME")
     first = "整理本周选题清单"
     row = wait_node(lambda n: n.get("text") == first)
@@ -357,8 +579,8 @@ def main(apk, debug_apk, tests):
     phone.wait_value(finished, True, "remote focus ended")
 
     wait_node(lambda n: "今日待办 · 3" in n.get("text", ""))
-    if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in phone.ui_nodes()):
-        buttons = [n for n in phone.ui_nodes() if "expand_button" in n.get("resource-id", "")]
+    if not any(first in n.get("text", "") and "回复编辑" in n.get("text", "") for n in live_nodes()):
+        buttons = [n for n in live_nodes() if "expand_button" in n.get("resource-id", "")]
         if buttons:
             click(buttons[-1])
     wait_node(lambda n: first in n.get("text", ""))
@@ -380,7 +602,7 @@ def main(apk, debug_apk, tests):
     with urlopen(phone.HOST + "/api/v1/todos") as response:
         items = json.load(response)["data"]["items"]
     assert next(i for i in items if i["text"] == first)["completed"] is True
-    assert not any(n.get("text") == first for n in phone.ui_nodes())
+    assert not any(n.get("text") == first for n in live_nodes())
 
     # The title must also navigate away from the already-open settings page.
     click(wait_node(lambda n: n.get("text") == "今日待办 · 2"))
@@ -391,7 +613,7 @@ def main(apk, debug_apk, tests):
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 3")
     # Select a configured tag, add from the widget, and verify the server-side association.
-    nodes = phone.ui_nodes()
+    nodes = live_nodes()
     if not any(n.get("text") == "工作" for n in nodes):
         click(wait_node(lambda n: n.get("text") == "更多"))
     click(wait_node(lambda n: n.get("text") == "工作"))
@@ -422,6 +644,7 @@ def main(apk, debug_apk, tests):
     resume = widget_control("继续")
     paused = session()
     assert paused["id"] == shared["id"] and paused["status"] == "paused" and paused["version"] > shared["version"]
+    snap("widget-paused")
     click(resume)
     widget_control("暂停")
     resumed = session()
@@ -431,15 +654,21 @@ def main(apk, debug_apk, tests):
     phone.wait_value(finished, True, "widget session ended by notification")
     phone.sh("cmd statusbar collapse")
     widget_control("专注", "开始专注")
+    phone.report["online_focus"] = {"one_session":True, "versions":[shared["version"], paused["version"], resumed["version"]],
+                                     "ended_from_notification":True}
+    phone.save_report()
     # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
     phone.set_network(False)
     click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
-    assert any(n.get("text") == "今日待办 · 1" for n in phone.ui_nodes())
+    assert any(n.get("text") == "今日待办 · 1" for n in live_nodes())
     snap("desktop-offline")
     click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
     click(wait_node(lambda n: n.get("text") == "开始离线专注"))
+    wait_node(lambda n: n.get("text") == "仅本机")
+    assert finished()
+    snap("widget-local-only")
     phone.sh("cmd statusbar expand-notifications")
     notification_action(runner, "专注 · 已专注", "结束", "offline-focus")
     phone.sh("cmd statusbar collapse")
@@ -447,6 +676,24 @@ def main(apk, debug_apk, tests):
     phone.wait_value(lambda: sum(c["path"] == "/api/v1/focus/records" and c["status"] == 200
                                  for c in phone.fixture_calls()) == 2, True, "offline focus submitted")
 
+    assert finished()
+    # The compact footer has its own one-tap offline path, separate from the legacy dialog.
+    phone.set_network(False)
+    click(widget_control("专注", "开始专注"))
+    wait_node(lambda n: n.get("text") == "仅本机")
+    click(widget_control("暂停"))
+    widget_control("继续")
+    assert finished()
+    click(wait_node(lambda n: n.get("text") == "仅本机"))
+    click(wait_node(lambda n: n.get("text") == "结束"))
+    widget_control("专注", "开始专注")
+    phone.set_network(True)
+    def posted_records():
+        return [c["id"] for c in phone.fixture_calls() if c["path"] == "/api/v1/focus/records" and c["status"] == 200]
+    phone.wait_value(lambda: len(posted_records()), 3, "direct offline session reconciled once")
+    assert len(set(posted_records())) == 3 and finished()
+    phone.report["offline_focus"] = {"remote_idle":True, "new_records":2, "entry_points":["dialog","footer"]}
+    phone.save_report()
     # Switch this same isolated Worker to website 177 login. Its server-side fixture supplies
     # the synthetic session. The actual WebView fetch bridge must lock the launcher.
     open_daily(wait_node(lambda n: n.get("text") == "今日待办 · 1"), "daily before logout")
@@ -461,7 +708,7 @@ def main(apk, debug_apk, tests):
     assert phone.dom("fetch('/api/v1/auth/sign-out',{method:'POST',headers:{'X-Public-Business':'1'}}).then(r=>r.status)") == 200
     phone.sh("input keyevent KEYCODE_HOME")
     launcher(locked=True)
-    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋", first) for n in phone.ui_nodes())
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋", first) for n in live_nodes())
     snap("desktop-locked")
     assert_locked_shade("notification-locked")
     login()

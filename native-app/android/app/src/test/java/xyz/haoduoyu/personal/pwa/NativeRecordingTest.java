@@ -355,9 +355,15 @@ public class NativeRecordingTest {
         for (File f : cache.getRoot().listFiles()) assertTrue(f.setLastModified(1));
         voice = new NativeRecording(main(),cache.getRoot(),events::add,this::recorder,this::openTap);
         voice.owner("bob");
+        assertEquals(0,voice.pendingTextIds().length());
+        command("a","retry",true);
         command("a","ack",true);
         assertTrue(voice.hasPending());
         voice.owner("alice");
+        assertEquals("a",voice.pendingTextIds().getString(0));
+        voice.resumeDelivery();
+        assertFalse(voice.busyForUpdate());
+        assertEquals(1,events.size());
         command("a","retry",true);
         finished("stop");
         command("b","ack",true);

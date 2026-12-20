@@ -127,55 +127,59 @@ public final class TodayWidget extends AppWidgetProvider {
                 manager.updateAppWidget(widget,locked);
                 continue;
             }
-            RemoteViews view = new RemoteViews(c.getPackageName(), R.layout.live_today_widget);
-            view.setTextViewText(R.id.live_heading, TodaySurfaces.heading(c, WidgetTags.filtered(c).length()));
-            view.setTextViewText(R.id.live_stamp, TodayData.stamp(c));
-            view.setTextViewText(R.id.live_empty, "全部".equals(WidgetTags.selected(c)) ? TodaySurfaces.empty(c) : "当前标签没有待办");
-            view.setOnClickPendingIntent(R.id.live_heading, TodaySurfaces.open(c));
+            RemoteViews view = content(c,manager.getAppWidgetOptions(widget));
             view.setRemoteAdapter(R.id.live_list, new Intent(c, TodayList.class));
-            view.setEmptyView(R.id.live_list, R.id.live_empty);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
-            view.setPendingIntentTemplate(R.id.live_list, PendingIntent.getActivity(c, 0,
-                    WidgetEntry.intent(c,"row").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                            .setData(android.net.Uri.parse("today://list/"+TodayData.epoch(c))), flags));
-            android.os.Bundle options = manager.getAppWidgetOptions(widget);
-            footer(c,view,options);
-            boolean shortWidget = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110) < 150;
-            boolean stale = TodayData.stamp(c).startsWith("上次更新");
-            view.setViewVisibility(R.id.live_stamp,shortWidget && !stale ? android.view.View.GONE : android.view.View.VISIBLE);
-            view.setViewVisibility(R.id.live_tags,shortWidget && stale ? android.view.View.GONE : android.view.View.VISIBLE);
-            view.setOnClickPendingIntent(R.id.live_add, entry(c,"add"));
-            view.removeAllViews(R.id.live_tags);
-            java.util.List<String> tags = WidgetTags.names(c);
-            int width = manager.getAppWidgetOptions(widget).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,110) - 20;
-            android.graphics.Paint paint = new android.graphics.Paint();
-            paint.setTextSize(13 * c.getResources().getDisplayMetrics().scaledDensity);
-            float density = c.getResources().getDisplayMetrics().density;
-            for (int index=0; index<tags.size(); index++) {
-                String tag = tags.get(index);
-                String label = tag;
-                int needed = (int)Math.ceil(paint.measureText(label)/density) + 10;
-                boolean more = width < needed + (index+1 < tags.size() ? 42 : 0);
-                boolean selectedTag = !more && tag.equals(WidgetTags.selected(c));
-                RemoteViews chip = new RemoteViews(c.getPackageName(),
-                        selectedTag ? R.layout.live_tag_selected : R.layout.live_tag);
-                chip.setTextViewText(R.id.live_tag, more ? "更多" : label);
-                Intent select = new Intent(c,TodayWidget.class).setAction("select").putExtra(TodayData.EPOCH,TodayData.epoch(c))
-                        .setData(new android.net.Uri.Builder().scheme("tag").appendPath(Long.toString(TodayData.epoch(c))).appendPath(tag).build()).putExtra("tag",tag);
-                chip.setOnClickPendingIntent(R.id.live_tag, more ? entry(c,"more") :
-                        PendingIntent.getBroadcast(c,0,select,PendingIntent.FLAG_IMMUTABLE));
-                view.addView(R.id.live_tags,chip);
-                if (more) {
-                    String selected = WidgetTags.selected(c);
-                    if (tags.indexOf(selected) >= index) view.setTextViewText(R.id.live_heading,
-                            TodaySurfaces.heading(c,WidgetTags.filtered(c).length()) + " · " + selected);
-                    break;
-                }
-                width -= needed;
-            }
             manager.updateAppWidget(widget, view);
         }
         manager.notifyAppWidgetViewDataChanged(ids, R.id.live_list);
+    }
+
+    static RemoteViews content(Context c, android.os.Bundle options) {
+        RemoteViews view = new RemoteViews(c.getPackageName(), R.layout.live_today_widget);
+        view.setTextViewText(R.id.live_heading, TodaySurfaces.heading(c, WidgetTags.filtered(c).length()));
+        view.setTextViewText(R.id.live_stamp, TodayData.stamp(c));
+        view.setTextViewText(R.id.live_empty, "全部".equals(WidgetTags.selected(c)) ? TodaySurfaces.empty(c) : "当前标签没有待办");
+        view.setOnClickPendingIntent(R.id.live_heading, TodaySurfaces.open(c));
+        view.setEmptyView(R.id.live_list, R.id.live_empty);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+        view.setPendingIntentTemplate(R.id.live_list, PendingIntent.getActivity(c, 0,
+                WidgetEntry.intent(c,"row").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                        .setData(android.net.Uri.parse("today://list/"+TodayData.epoch(c))), flags));
+        footer(c,view,options);
+        boolean shortWidget = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110) < 150;
+        boolean stale = TodayData.stamp(c).startsWith("上次更新");
+        view.setViewVisibility(R.id.live_stamp,shortWidget && !stale ? android.view.View.GONE : android.view.View.VISIBLE);
+        view.setViewVisibility(R.id.live_tags,shortWidget && stale ? android.view.View.GONE : android.view.View.VISIBLE);
+        view.setOnClickPendingIntent(R.id.live_add, entry(c,"add"));
+        view.removeAllViews(R.id.live_tags);
+        java.util.List<String> tags = WidgetTags.names(c);
+        int width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,110) - 20;
+        android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setTextSize(13 * c.getResources().getDisplayMetrics().scaledDensity);
+        float density = c.getResources().getDisplayMetrics().density;
+        for (int index=0; index<tags.size(); index++) {
+            String tag = tags.get(index);
+            String label = tag;
+            int needed = (int)Math.ceil(paint.measureText(label)/density) + 10;
+            boolean more = width < needed + (index+1 < tags.size() ? 42 : 0);
+            boolean selectedTag = !more && tag.equals(WidgetTags.selected(c));
+            RemoteViews chip = new RemoteViews(c.getPackageName(),
+                    selectedTag ? R.layout.live_tag_selected : R.layout.live_tag);
+            chip.setTextViewText(R.id.live_tag, more ? "更多" : label);
+            Intent select = new Intent(c,TodayWidget.class).setAction("select").putExtra(TodayData.EPOCH,TodayData.epoch(c))
+                    .setData(new android.net.Uri.Builder().scheme("tag").appendPath(Long.toString(TodayData.epoch(c))).appendPath(tag).build()).putExtra("tag",tag);
+            chip.setOnClickPendingIntent(R.id.live_tag, more ? entry(c,"more") :
+                    PendingIntent.getBroadcast(c,0,select,PendingIntent.FLAG_IMMUTABLE));
+            view.addView(R.id.live_tags,chip);
+            if (more) {
+                String selected = WidgetTags.selected(c);
+                if (tags.indexOf(selected) >= index) view.setTextViewText(R.id.live_heading,
+                        TodaySurfaces.heading(c,WidgetTags.filtered(c).length()) + " · " + selected);
+                break;
+            }
+            width -= needed;
+        }
+        return view;
     }
 }

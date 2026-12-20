@@ -182,7 +182,14 @@ if (connected) (() => {
     };
     window.addEventListener('pagehide', () => login.close(), {once:true});
   }
-  window.addEventListener('storage', () => { if (owner && owner !== window.__recordingOwner()) reset(); });
+  window.addEventListener('storage', () => {
+    if (owner && owner !== window.__recordingOwner()) {
+      window.__haoduoyuTextPending = [];
+      window.dispatchEvent(new Event('haoduoyu:text-pending'));
+      reset();
+      command('logout');
+    }
+  });
   window.__phoneRecorder = snapshot => {
     if (!snapshot || snapshot.owner !== window.__recordingOwner() || find('#login-form')) { reset(); return; }
     if (owner && owner !== snapshot.owner) reset();

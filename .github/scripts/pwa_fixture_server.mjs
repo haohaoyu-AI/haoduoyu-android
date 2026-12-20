@@ -171,9 +171,16 @@ if (loginTest) {
   environment.RECORDING_AUDIO = app.db;
   environment.ANDROID_LONG_RECORDING = '1';
 }
+let rejectNextVoiceNote = false;
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__fail_voice_note') {
+      rejectNextVoiceNote = true;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';
@@ -205,6 +212,7 @@ const server = createServer(async (incoming, outgoing) => {
           Reflect.set(meta, 'version', 'modified');
           Reflect.set(window, 'HaoduoyuApp', {});
           window.probeResult = {atStart, version:meta.version, buildTime:meta.buildTime,
+            emptyTextQueue:Array.isArray(window.__haoduoyuTextPending) && window.__haoduoyuTextPending.length === 0,
             frozen:Object.isFrozen(meta), protected:!Object.getOwnPropertyDescriptor(window,'HaoduoyuApp').configurable &&
             window.HaoduoyuApp === meta && meta.version !== 'modified'};
         }
@@ -277,7 +285,10 @@ const server = createServer(async (incoming, outgoing) => {
       const fault = lecture && incoming.method === 'POST' && url.pathname === '/api/v1/recordings' ? createFault : '';
       if (fault) createFault = '';
       const refused = fault === 'reject' ? Response.json({error:{code:'VALIDATION_ERROR'}}, {status:422}) : null;
-      const result = refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
+      const noteFault = loginTest && incoming.method === 'PUT' && url.pathname.startsWith('/api/v1/note-entries/')
+        && (headers.get('X-Fixture-Save') === 'fail' || (rejectNextVoiceNote && payload.text === '合成语音')) ? Response.json({error:{code:'SYNTHETIC_FAILURE'}}, {status:503}) : null;
+      if (noteFault) rejectNextVoiceNote = false;
+      const result = noteFault ?? refused ?? speechReply ?? draftResponse(incoming.method, url.pathname, payload)
         ?? await periodFault(incoming.method, url.pathname, payload) ?? await worker.fetch(
         new Request(url, {method: incoming.method, headers,
           ...(['GET', 'HEAD'].includes(incoming.method) || !body.length ? {} : {body})}), environment);

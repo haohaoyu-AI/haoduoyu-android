@@ -256,10 +256,12 @@ public final class PwaShellActivity extends Activity {
                 + " || Object.prototype.hasOwnProperty.call(window,'HaoduoyuApp')) return;"
                 + "const port = window.HaoduoyuVoicePort;"
                 + "const connected = typeof port?.postMessage === 'function';"
+                + "if (connected) window.__haoduoyuTextPending = [];"
                 + "if (connected) window.addEventListener('haoduoyu:native-record', ({detail}) => {"
                 + "if (detail?.type !== 'native-record') return;"
                 + "const {type, action, id, maxMs, stream, textOnly} = detail;"
-                + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream, textOnly})); });"
+                + "const pageOwner = window.__recordingOwner?.() || '';"
+                + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream, textOnly, pageOwner})); });"
                 + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,nativeTextOnly:connected,localPreview:"
                 + (PhonePreview.available(this) ? "connected" : "false") + ",nativeRecord:connected,nativeRecordStream:"
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
@@ -504,6 +506,7 @@ public final class PwaShellActivity extends Activity {
             }
             recordingOwner = value.substring(1, 65);
             voice.owner(recordingOwner);
+            publishTextPending();
             resumeVoiceDelivery();
             lectureCommand(command);
         });
@@ -520,6 +523,7 @@ public final class PwaShellActivity extends Activity {
                 binding++;
                 recordingOwner = "";
                 voice.owner("");
+                publishTextPending();
                 clearRecorderPage();
                 hideLectureFallback();
                 lectureScope = lectureAccount = "";
@@ -686,6 +690,15 @@ public final class PwaShellActivity extends Activity {
         if (started && trustedPage() && hasMicrophone() && !LectureService.running()) voice.warm();
     }
 
+    private void publishTextPending() {
+        if (!trustedPage()) return;
+        String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
+        web.evaluateJavascript("(() => { if(location.origin!==" + JSONObject.quote(origin) + ") return;"
+                + "window.__haoduoyuTextPending = window.__recordingOwner?.()===" + JSONObject.quote(recordingOwner)
+                + " ? " + voice.pendingTextIds() + " : [];"
+                + "window.dispatchEvent(new Event('haoduoyu:text-pending')); })()",null);
+    }
+
     private void recordEvent(JSONObject event) {
         if (!trustedPage() || (event.optBoolean("textOnly") && !recordingOwner.equals(event.optString("owner")))) return;
         if (!resumed) {
@@ -693,8 +706,10 @@ public final class PwaShellActivity extends Activity {
             return;
         }
         String origin = loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN;
-        web.evaluateJavascript("location.origin === " + JSONObject.quote(origin)
+        String guard = event.optBoolean("textOnly") ? " && window.__recordingOwner?.()===" + JSONObject.quote(recordingOwner) : "";
+        web.evaluateJavascript("location.origin === " + JSONObject.quote(origin) + guard
                 + " && window.__haoduoyuNativeRecord && window.__haoduoyuNativeRecord(" + event + ")", null);
+        if (event.optBoolean("textOnly")) publishTextPending();
         String type = event.optString("event");
         if ("finished".equals(type) || "canceled".equals(type)) handler.post(this::warmVoice);
     }
@@ -728,9 +743,14 @@ public final class PwaShellActivity extends Activity {
 
     void handleNativeRecord(JSONObject data) {
         if (!trustedPage()) return;
-        if (LectureService.running() && "start".equals(data.optString("action"))) return;
+        String action = data.optString("action");
+        boolean textDraft = voice.isTextDraft(data.optString("id"));
+        if (data.has("pageOwner") && (data.optBoolean("textOnly") || textDraft)
+                && !data.optString("pageOwner").equals(recordingOwner)) return;
+        if (LectureService.running() && "start".equals(action)) return;
         if (resumed && "start".equals(data.optString("action"))) voice.resumeDelivery();
         voice.command(data, resumed, hasMicrophone(), this::requestMicrophonePermission);
+        if (textDraft && "ack".equals(action)) publishTextPending();
     }
 
     @Override protected void onStart() {
