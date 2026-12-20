@@ -600,7 +600,7 @@ jobs:
     env:
       # Trial 141 web, including tap-to-type, hold-to-talk and native text-only recovery.
       # lecture-walkthrough keeps the previous website for upgrade compatibility.
-      WEB_COMMIT: d624ad09b1810a25025b4945ecfd1285ccf57477
+      WEB_COMMIT: 4d64dd091dffd168f8b6ec364975f16751f6c065
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
