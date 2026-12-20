@@ -1193,11 +1193,19 @@ def widget_checks(apk, debug_apk, tests):
     # The title must also navigate away from the already-open settings page.
     click(wait_node(lambda n: n.get("text") == "今日待办 · 2"))
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily page")
+    # The form also exists in the identity-checking shell. Let the actual
+    # signed-in list mount before focusing the input that belongs to it.
+    phone.wait_value(lambda: phone.dom("""Array.from(document.querySelectorAll('#todo-items .daily-todo-text'))
+        .some(n => n.textContent === '回复编辑的排期邮件')"""), True, "authenticated todo list restored")
     assert phone.fill_web("#todo-text", "模拟器新增待办")
     phone.hide_keyboard()
     assert phone.tap_web("#todo-form button[type=submit]")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text") == "今日待办 · 3")
+    def added_once():
+        with urlopen(phone.HOST + "/api/v1/todos") as response:
+            return sum(item["text"] == "模拟器新增待办" for item in json.load(response)["data"]["items"])
+    phone.wait_value(added_once, 1, "one new website todo on server")
     # Select a configured tag, add from the widget, and verify the server-side association.
     tag = wait_node(lambda n: n.get("text") in ("工作", "更多"))
     if tag.get("text") == "更多":

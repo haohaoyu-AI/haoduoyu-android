@@ -174,7 +174,9 @@ public final class PwaShellActivity extends Activity {
                 bars.setSystemBarsAppearance(light, light);
             }
             root.setOnApplyWindowInsetsListener((view, insets) -> {
-                Insets system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                // Keyguard temporarily hides navigation. Reserve its normal height so
+                // the pause target stays in place through the first unlocked touch.
+                Insets system = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 setKeyboard(insets.isVisible(WindowInsets.Type.ime()));
                 placeWeb(system.left, system.top, system.right, Math.max(system.bottom, ime.bottom), system.bottom);
