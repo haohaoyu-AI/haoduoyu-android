@@ -239,10 +239,13 @@ def legacy(path):
     print("Official 5.3.6 SHA-256 and UID verified after installation", flush=True)
     # The package manager can expose the new version before replacement
     # broadcasts finish. Wait for a completed installation before cold launch.
+    # Relaunch from Home, not from the still-closing system installation task.
+    shell("input keyevent KEYCODE_HOME")
+    wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
     shell("am wait-for-broadcast-idle")
     shell(f"am force-stop {PKG}")
     adb("logcat", "-c")
-    started = shell(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+    started = shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
                     f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {ROOT}")
     print("Relaunch", started, flush=True)
     assert "Status: ok" in started
@@ -257,6 +260,8 @@ def legacy(path):
     finally:
         print(shell("dumpsys activity activities | grep -E 'Resumed|topResumed|mFocusedApp|PwaShellActivity' | head -12"))
         print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
+        print(shell("logcat -d -b events | grep -E 'am_proc|am_kill|wm_finish|wm_destroy|wm_create|wm_resume' | grep -E 'livepwa|PwaShellActivity' | tail -20"))
+        print(shell("logcat -d -s ActivityTaskManager:I ActivityManager:I | grep livepwa | tail -20"))
     print("Same UID, installed SHA-256 and relaunch verified")
     print("Official 5.3.3 to 5.3.6 via legacy in-app download and Android installer passed")
 
