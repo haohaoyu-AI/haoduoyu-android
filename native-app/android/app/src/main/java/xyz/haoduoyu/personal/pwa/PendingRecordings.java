@@ -37,6 +37,10 @@ final class PendingRecordings {
     PendingRecordings(File directory) {
         this.directory = directory;
         directory.mkdirs();
+        load(directory);
+    }
+
+    void load(File directory) {
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".m4a"));
         if (files == null) return;
         for (File file : files) {
@@ -77,7 +81,7 @@ final class PendingRecordings {
     void prune() {
         long cutoff = System.currentTimeMillis() - RETENTION_MS;
         clips.values().removeIf(clip -> {
-            if (clip.audio.lastModified() > cutoff) return false;
+            if (clip.metadata.optBoolean("textOnly") || clip.audio.lastModified() > cutoff) return false;
             clip.delete();
             return true;
         });

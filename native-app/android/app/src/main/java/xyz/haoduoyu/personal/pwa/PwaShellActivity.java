@@ -155,7 +155,8 @@ public final class PwaShellActivity extends Activity {
 
     private void openVoiceStore() {
         File clips = new File(getCacheDir(), loopbackTest() ? "voice-fixture" : "voice-site");
-        voice = new NativeRecording(handler, clips, this::recordEvent);
+        voice = new NativeRecording(handler, new File(getNoBackupFilesDir(), clips.getName()), this::recordEvent);
+        voice.loadLegacy(clips);
     }
 
     private void buildLayout() {
@@ -257,9 +258,9 @@ public final class PwaShellActivity extends Activity {
                 + "const connected = typeof port?.postMessage === 'function';"
                 + "if (connected) window.addEventListener('haoduoyu:native-record', ({detail}) => {"
                 + "if (detail?.type !== 'native-record') return;"
-                + "const {type, action, id, maxMs, stream} = detail;"
-                + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,localPreview:"
+                + "const {type, action, id, maxMs, stream, textOnly} = detail;"
+                + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream, textOnly})); });"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,nativeTextOnly:connected,localPreview:"
                 + (PhonePreview.available(this) ? "connected" : "false") + ",nativeRecord:connected,nativeRecordStream:"
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
@@ -502,6 +503,8 @@ public final class PwaShellActivity extends Activity {
                 return;
             }
             recordingOwner = value.substring(1, 65);
+            voice.owner(recordingOwner);
+            resumeVoiceDelivery();
             lectureCommand(command);
         });
     }
@@ -516,6 +519,7 @@ public final class PwaShellActivity extends Activity {
                 if (command.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(this);
                 binding++;
                 recordingOwner = "";
+                voice.owner("");
                 clearRecorderPage();
                 hideLectureFallback();
                 lectureScope = lectureAccount = "";
@@ -683,7 +687,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void recordEvent(JSONObject event) {
-        if (!trustedPage()) return;
+        if (!trustedPage() || (event.optBoolean("textOnly") && !recordingOwner.equals(event.optString("owner")))) return;
         if (!resumed) {
             pausedVoiceEvents.add(event);
             return;
@@ -718,6 +722,8 @@ public final class PwaShellActivity extends Activity {
         handler.removeCallbacks(retryVoiceDelivery);
         pausedVoiceEvents.clear();
         voice.leaveDocument();
+        recordingOwner = "";
+        voice.owner("");
     }
 
     void handleNativeRecord(JSONObject data) {

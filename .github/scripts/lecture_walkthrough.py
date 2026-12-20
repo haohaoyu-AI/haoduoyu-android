@@ -142,9 +142,9 @@ def start_take():
 
 
 def choose(mode):
-    tap('.nav-record')
+    click('finish')
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
-    assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["随手记","日记","长录音"]
+    assert P.dom("Array.from(document.querySelectorAll('#phone-choice b'),n=>n.textContent)") == ["日记","长录音"]
     tap('[data-phone=kind][data-mode="' + mode + '"]')
     click("done")
     V.wait_for(lambda: P.dom("!document.querySelector('#phone-choice')"), bool, "classification persisted")
@@ -589,7 +589,7 @@ def exercise(args):
       window.__phoneRecorder({owner, rows:[]});
       return result;
     })()""")
-    assert limits == [{"parts":n, "disabled":["note"] + (["diary"] if n > 24 else []), "selected":"long"}
+    assert limits == [{"parts":n, "disabled":(["diary"] if n > 24 else []), "selected":"long"}
                       for n in [2, 24, 25]], limits
     info["choice_limits"] = limits
     info["preview"] = P.dom("!!HaoduoyuApp.localPreview")
@@ -625,16 +625,24 @@ def exercise(args):
         receive(snapshot);
         if (!snapshot?.rows?.some(r => r.active)) return;
         window.__phoneRecorder = receive;
-        document.querySelector('.nav-record').click();
+        document.querySelector('[data-phone=finish]').click();
         window.secondTap = true;
       };
     })()""")
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
     assert P.dom("window.secondTap") is True
     assert P.visible_box("#phone-words")
+    collect_latency("first")
+    screen("record-full")
+    click("collapse")
+    assert not P.visible_box("#phone-pause")
+    before = P.dom(clock)
+    V.wait_for(lambda: P.dom(clock), lambda c: c and c > before, "collapsed timer advances")
+    screen("record-collapsed")
+    tap(".nav-record")
+    assert P.visible_box("#phone-words") and P.dom(status) == "录音中"
     if not info["preview"]:
         see("document.querySelector('#phone-words')?.innerText", "原声继续录制")
-    collect_latency("first")
     click("captions")
     assert P.dom("document.querySelector('#phone-words').hidden")
     screen("05-collapsed")
@@ -694,9 +702,13 @@ def exercise(args):
     start_take()
     collect_latency("repeat")
     discard, = set(P.sh("ls " + lessons).split()) - known - {key}
-    tap(".nav-record")
+    click("finish")
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     verify_first_segment(discard, "repeat")
+    click("later")
+    assert read_row(discard)["mode"] == "pick" and not any(c.get("id") == discard for c in P.fixture_calls())
+    tap('#phone-uploads [data-id="' + discard + '"] [data-phone=classify]')
+    see("document.querySelector('#phone-choice')?.innerText", "长录音")
     click("drop")
     click("cancel")
     click("drop")
@@ -704,9 +716,10 @@ def exercise(args):
     V.wait_for(lambda: P.sh("ls " + lessons), lambda ids: discard not in ids, "confirmed local discard")
     assert not any(c.get("id") == discard for c in P.fixture_calls())
     info["discard"] = True
-    for mode in ("note", "diary"):
+    for fault in ("reject", "lose"):
+        mode = "diary"
         known = set(P.sh("ls " + lessons).split())
-        if mode == "note":
+        if fault == "reject":
             # Let the 1.5 s command retry window expire before delivering
             # the first active snapshot. A tap 30 ms later must not finish it.
             P.dom("""(() => {
@@ -720,14 +733,14 @@ def exercise(args):
                   window.__phoneRecorder = receive;
                   receive(snapshot);
                   setTimeout(() => {
-                    document.querySelector('.nav-record').click();
+                    document.querySelector('[data-phone=finish]').click();
                     window.slowSecondTap = true;
                   }, 30);
                 }, 1800);
               };
             })()""")
         start_take()
-        if mode == "note":
+        if fault == "reject":
             V.wait_for(lambda: P.dom("window.slowSecondTap"), bool, "delayed double tap")
             time.sleep(1)
             assert P.dom(status) == "录音中"
@@ -735,7 +748,7 @@ def exercise(args):
         short = next(k for k in P.sh("ls " + lessons).split() if k not in known)
         time.sleep(3)
         # Force one permanent refusal before creation and one lost successful reply.
-        fault = "reject" if mode == "note" else "lose"
+
         assert V.fixture("/__create-fault?once=" + fault, "POST") == fault
         P.set_network(False)
         choose(mode)
@@ -747,7 +760,7 @@ def exercise(args):
         seen = see("document.querySelector('" + card + "')?.innerText", "重试")
         assert "已上传" not in seen and read_row(short)["files"] == original
         screen("11-" + fault)
-        if mode == "note":
+        if fault == "reject":
             assert read_row(short)["blocked"] and read_row(short)["next"] == 0
             P.sh("am force-stop " + P.PKG)
             P.launch("refused-create-restart", extra=P.EMULATOR_HOST)
@@ -758,7 +771,7 @@ def exercise(args):
         verify_upload(short, rejected=int(fault == "reject"))
         V.wait_for(lambda: P.dom("!document.querySelector('" + card + "')"), bool, "pending card retired")
         assert read_row(short)["files"] == original
-        info.setdefault("creation_faults", {})[mode] = fault
+        info.setdefault("creation_faults", {})[fault] = fault
         result = V.fixture("/api/v1/recordings/" + short)["data"]
         assert result["mode"] == mode and result["segment_count"] == 1
 

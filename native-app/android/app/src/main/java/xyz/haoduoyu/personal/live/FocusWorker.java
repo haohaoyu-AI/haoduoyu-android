@@ -22,6 +22,29 @@ public final class FocusWorker extends Worker {
                 .setInitialDelay(delay,TimeUnit.SECONDS).build();
     }
 
+    static void start(Context c) {
+        Data data = new Data.Builder().putString("kind","start").putLong(TodayData.EPOCH,TodayData.epoch(c))
+                .putLong("requested",System.currentTimeMillis()).build();
+        WorkManager.getInstance(c).enqueueUniqueWork("focus-start",ExistingWorkPolicy.KEEP,
+                new OneTimeWorkRequest.Builder(FocusWorker.class).setInputData(data).build());
+    }
+
+    private void startSession(Context c) {
+        TodayData.Session login = new TodayData.Session(c,false);
+        long age = System.currentTimeMillis()-getInputData().getLong("requested",0);
+        if (age < 0 || age > 30000 || !TodayData.allowed(c,getInputData().getLong(TodayData.EPOCH,-1))
+                || Focus.read(c,"focus-command").has("path") || Focus.read(c,"local-focus").has("id")
+                || Focus.read(c,"focus").optJSONObject("session") != null) return;
+        try {
+            login.send("/focus/sessions","POST",new JSONObject().put("id",getId().toString()).put("device","安卓"));
+        } catch (TodayData.ApiError e) {
+            if (e.status != 409) TodaySurfaces.message(c,"未能开始专注，请回应用检查登录和网络");
+        } catch (IOException | JSONException e) {
+            // A lost POST reply can mean success. Read back before offering any new session.
+            TodaySurfaces.message(c,"暂时无法确认专注状态，请检查网络");
+        }
+    }
+
     public static void refresh(Context c) {
         if (TodaySurfaces.visible(c))
             WorkManager.getInstance(c).enqueueUniqueWork("focus-current",ExistingWorkPolicy.KEEP,request("read",0));
@@ -51,6 +74,7 @@ public final class FocusWorker extends Worker {
         synchronized (NETWORK) {
             if (isStopped()) return Result.success();
             boolean retry = false;
+            if ("start".equals(kind) && getRunAttemptCount() == 0) startSession(c);
             if (SYNC.equals(kind)) {
                 try { retry = Focus.sync(c); }
                 catch (IOException | JSONException e) { retry = true; }
@@ -60,13 +84,17 @@ public final class FocusWorker extends Worker {
                 Focus.notify(c);
                 return retry ? Result.retry() : Result.success();
             }
+            boolean hadSession = Focus.read(c,"focus").optJSONObject("session") != null;
             try {
                 Focus.refresh(c);
                 JSONObject s = Focus.read(c,"focus").optJSONObject("session");
-                if (s == null || Focus.read(c,"focus-command").has("path") || !TodaySurfaces.visible(c)) stopObserver(c);
+                boolean interactive = c.getSystemService(android.os.PowerManager.class).isInteractive();
+                if (TodayData.signedOut(c) || Focus.read(c,"focus-command").has("path") || !TodaySurfaces.visible(c)
+                        || (s == null && (!interactive || TodayWidget.ids(c).length == 0))) stopObserver(c);
                 else {
-                    long delay = "paused".equals(s.optString("status")) ? 900 : 60;
-                    if ("running".equals(s.optString("status")) && !s.isNull("remaining_seconds"))
+                    // Chronometer ticks locally. Only discover other devices while the display is on.
+                    long delay = !interactive ? 300 : s == null ? 120 : "paused".equals(s.optString("status")) ? 60 : 30;
+                    if (s != null && "running".equals(s.optString("status")) && !s.isNull("remaining_seconds"))
                         delay = Math.max(1,Math.min(delay,s.getLong("remaining_seconds")));
                     // A fresh snapshot can change the deadline (e.g. pause -> resume).
                     WorkManager.getInstance(c).enqueueUniqueWork(OBSERVER, OBSERVER.equals(kind)
@@ -74,10 +102,12 @@ public final class FocusWorker extends Worker {
                 }
             } catch (IOException | JSONException e) {
                 // An ordinary foreground read can wait for the next discovery.
-                retry |= OBSERVER.equals(kind);
+                retry |= OBSERVER.equals(kind) || "start".equals(kind);
             }
             Focus.notify(c);
             TodayWidget.updateFocus(c);
+            if (SYNC.equals(kind) || hadSession != (Focus.read(c,"focus").optJSONObject("session") != null))
+                TodaySurfaces.notifyToday(c);
             return retry ? Result.retry() : Result.success();
         }
     }

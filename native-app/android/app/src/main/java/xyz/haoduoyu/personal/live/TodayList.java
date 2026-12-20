@@ -26,8 +26,12 @@ public final class TodayList extends RemoteViewsService {
                 if (!TodayData.allowed(TodayList.this,epoch) || row == null) return null;
                 RemoteViews view = new RemoteViews(getPackageName(), R.layout.live_today_row);
                 view.setTextViewText(R.id.live_text, row.optString("text"));
-                view.setOnClickFillInIntent(R.id.live_row, new Intent().putExtra(TodayData.EPOCH,epoch).putExtra("date", date)
-                        .putExtra("id", row.optString("id")).putExtra("version", row.optLong("version")));
+                view.setTextViewText(R.id.live_row_tag, row.optString("tag"));
+                Intent item = new Intent().putExtra(TodayData.EPOCH,epoch).putExtra("date", date)
+                        .putExtra("id", row.optString("id")).putExtra("version", row.optLong("version"));
+                view.setOnClickFillInIntent(R.id.live_text, item);
+                view.setOnClickFillInIntent(R.id.live_row_tag, item);
+                view.setOnClickFillInIntent(R.id.live_check, new Intent(item).putExtra("complete",true));
                 return view;
             }
             @Override public RemoteViews getLoadingView() { return null; }

@@ -81,7 +81,8 @@ public class LectureStoreTest {
         store.bind("public-business/first", grant, false);
         store.create(id, "");
         store.update(id, "ended", true, "saved", 1500, "files", new JSONArray().put(1));
-        assertTrue(store.choose(id, "note"));
+        assertFalse(store.choose(id, "note"));
+        store.update(id, "mode", "note"); // Existing pre-upgrade upload.
         store.update(id, "blocked", true, "error", "网站未接收", "attempted", true);
         store.session.edit().remove("owner").commit();
         LectureStore restart = new LectureStore(RuntimeEnvironment.getApplication());

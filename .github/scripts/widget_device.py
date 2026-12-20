@@ -163,7 +163,7 @@ def assert_locked_shade(name):
     nodes = snap(name)
     assert any(locked(n) for n in nodes), "lost locked SystemUI notification"
     visible = " ".join(phone.node_labels(nodes))
-    for stale in ("widget-tag-test", "合成过期专注", "模拟器新增待办", "回复编辑", "＋待办", "开始专注"):
+    for stale in ("widget-tag-test", "合成过期专注", "模拟器新增待办", "回复编辑", "＋待办", "＋", "开始专注"):
         assert stale not in visible, (name, stale)
     phone.sh("cmd statusbar collapse")
     launcher(locked=True)
@@ -232,7 +232,7 @@ def candidate_recording(login):
     phone.wait_value(lambda: locked()[0] and locked()[1] > epoch, True, "broadcast invalidated stale actions")
     phone.sh("input keyevent KEYCODE_HOME")
     launcher(locked=True)
-    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办") for n in phone.ui_nodes())
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋") for n in phone.ui_nodes())
     snap("broadcast-offline-locked")
     assert_locked_shade("broadcast-offline-shade")
     assert not phone.fixture_calls()[cutoff:], "new network traffic before launcher lock"
@@ -259,7 +259,7 @@ def candidate_recording(login):
     phone.wait_value(lambda: phone.dom("document.querySelector('.nav-record-status')?.textContent"), "已暂停", "owner recovery")
     # Finish on the very first tap. Do not sleep through the double-tap guard:
     # there was no start gesture when restoring this paused, sealed recording.
-    assert phone.tap_web('.nav-record')
+    assert phone.tap_web('[data-phone=finish]')
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#phone-choice [data-phone=kind][data-mode=long]:enabled')"),
                      True, "one tap finishes recovered draft")
     sealed = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
@@ -366,6 +366,15 @@ def main(apk, debug_apk, tests):
     phone.sh("cmd statusbar collapse")
     row = wait_node(lambda n: n.get("text") == first)
     click(row)
+    wait_node(lambda n: n.get("text") == "查看待办")
+    wait_node(lambda n: n.get("text") == first)
+    with urlopen(phone.HOST + "/api/v1/todos") as response:
+        assert next(i for i in json.load(response)["data"]["items"] if i["text"] == first)["completed"] is False
+    phone.sh("input keyevent KEYCODE_BACK")
+    row = wait_node(lambda n: n.get("text") == first and n.get("resource-id", "").endswith(":id/live_text"))
+    _, top, _, bottom = phone.bounds(row)
+    click(wait_node(lambda n: n.get("resource-id", "").endswith(":id/live_check")
+                    and top <= sum(phone.bounds(n)[1::2]) / 2 <= bottom))
     wait_node(lambda n: n.get("text") == "今日待办 · 2")
     snap("desktop-after")
     with urlopen(phone.HOST + "/api/v1/todos") as response:
@@ -387,7 +396,7 @@ def main(apk, debug_apk, tests):
         click(wait_node(lambda n: n.get("text") == "更多"))
     click(wait_node(lambda n: n.get("text") == "工作"))
     wait_node(lambda n: n.get("text") == "今日待办 · 0")
-    click(wait_node(lambda n: n.get("text") == "＋待办"))
+    click(wait_node(lambda n: n.get("content-desc") == "新增待办"))
     field = wait_node(lambda n: n.get("class") == "android.widget.EditText")
     click(field)
     phone.sh("input text widget-tag-test")
@@ -399,6 +408,29 @@ def main(apk, debug_apk, tests):
         added = next(i for i in json.load(response)["data"]["items"] if i["text"] == "widget-tag-test")
     with urlopen(phone.HOST + "/api/v1/todo-tags?ids=" + added["id"]) as response:
         assert json.load(response)["data"]["tags"][added["id"]] == "工作"
+    def widget_control(*labels):
+        return wait_node(lambda n: n.get("resource-id", "").endswith(":id/live_control") and n.get("text") in labels)
+    def session():
+        with urlopen(phone.HOST + "/api/v1/focus/current") as response:
+            return json.load(response)["data"]["session"]
+    click(widget_control("专注", "开始专注"))
+    pause = widget_control("暂停")
+    shared = session()
+    assert shared["status"] == "running" and shared["id"] != focus_id
+    snap("widget-running")
+    click(pause)
+    resume = widget_control("继续")
+    paused = session()
+    assert paused["id"] == shared["id"] and paused["status"] == "paused" and paused["version"] > shared["version"]
+    click(resume)
+    widget_control("暂停")
+    resumed = session()
+    assert resumed["id"] == shared["id"] and resumed["status"] == "running" and resumed["version"] > paused["version"]
+    phone.sh("cmd statusbar expand-notifications")
+    notification_action(runner, "专注 · 已专注", "结束", "widget-focus-finish")
+    phone.wait_value(finished, True, "widget session ended by notification")
+    phone.sh("cmd statusbar collapse")
+    widget_control("专注", "开始专注")
     # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
     phone.set_network(False)
     click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
@@ -429,7 +461,7 @@ def main(apk, debug_apk, tests):
     assert phone.dom("fetch('/api/v1/auth/sign-out',{method:'POST',headers:{'X-Public-Business':'1'}}).then(r=>r.status)") == 200
     phone.sh("input keyevent KEYCODE_HOME")
     launcher(locked=True)
-    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", first) for n in phone.ui_nodes())
+    assert not any(n.get("text") in ("widget-tag-test", "工作", "＋待办", "＋", first) for n in phone.ui_nodes())
     snap("desktop-locked")
     assert_locked_shade("notification-locked")
     login()

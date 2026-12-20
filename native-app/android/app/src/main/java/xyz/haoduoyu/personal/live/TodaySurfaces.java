@@ -174,7 +174,9 @@ public final class TodaySurfaces {
                 .setShowWhen(false).setOnlyAlertOnce(true).setOngoing(true);
         if (!TodayData.signedOut(c)) {
             b.addAction(0, "＋待办", TodayWidget.entry(c, "add"));
-            b.addAction(0, "开始专注", TodayWidget.entry(c, "focus"));
+            boolean active = Focus.read(c,"local-focus").has("id") || Focus.read(c,"focus").optJSONObject("session") != null;
+            b.addAction(0, active ? "查看专注" : "开始专注", active ? TodayWidget.entry(c,"focus")
+                    : Focus.action(c,new org.json.JSONObject(),"start"));
         }
         nm.notify(NOTICE, b.build());
     }
