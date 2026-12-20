@@ -204,10 +204,6 @@ const server = createServer(async (incoming, outgoing) => {
       syntheticSession = undefined;
       delete environment.LOGIN_REQUIRED;
       delete environment.DIARY_PAGE;
-      // The synthetic owner-only recording grant cannot be issued for the
-      // public widget scenario. Restore both flags with the actual test login.
-      delete environment.ANDROID_LONG_RECORDING;
-      delete environment.RECORDING_LIBRARY;
       outgoing.writeHead(204);
       outgoing.end();
       return;
@@ -215,8 +211,6 @@ const server = createServer(async (incoming, outgoing) => {
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';
-      environment.ANDROID_LONG_RECORDING = '1';
-      environment.RECORDING_LIBRARY = '1';
       environment.DIARY_PAGE = '1';
       outgoing.writeHead(204);
       outgoing.end();
@@ -328,6 +322,11 @@ const server = createServer(async (incoming, outgoing) => {
       calls.push({method: incoming.method, path: url.pathname + url.search, status: result.status,
         agent: incoming.headers['x-haoduoyu-shell'] === 'apk' || /; wv\)/.test(incoming.headers['user-agent'] || '') ? 'apk' : 'browser',
         publicWrite: headers.get('X-Public-Business') === '1', origin: headers.get('Origin'),
+        ...(loginTest && url.pathname === '/api/v1/recordings/enabled' ? {
+          androidGrant: headers.get('X-Recording-Client') === 'android-v1',
+          publicWorkspace: !syntheticSession && environment.LOGIN_REQUIRED !== '1',
+          unauthorized: result.status === 401 && (await result.clone().json()).error?.code === 'UNAUTHORIZED'
+        } : {}),
         ...(fault ? {fault} : {}),
         text: payload.text, id:payload.id, date:payload.date, period:payload.period,
         ...(speech ? {sameOwner, audioBytes:body.length, mime:headers.get('content-type')} : {}),

@@ -204,17 +204,17 @@ def disconnect_device():
         assert response.status == 204
 
 
-WEB_213 = "45dcc08eac3e868fe3362a3e1cbec8967f447d684ee12bf98786c25759f3c96d"
-APP_213 = "42353be5cb7bc464bfcb57e00eca27b6b9cd2d9c92cb53a8fcf9cfcabc8044f4"
+WEB_214 = "5097f6e0048367427e436710b76766309cfed5f597f50d4564ff34388d2789c5"
+APP_214 = "3b441c0dac274ba070e68541960ba9d638ad30ee05b2ac6731fc40411545d3d2"
 
 
-def verify_213_assets(stage):
-    assert phone.dom("document.querySelector('meta[name=haoduoyu-web-build]').content") == "213"
-    assert phone.dom("document.querySelector('meta[name=haoduoyu-shell-version]').content") == WEB_213
+def verify_214_assets(stage):
+    assert phone.dom("document.querySelector('meta[name=haoduoyu-web-build]').content") == "214"
+    assert phone.dom("document.querySelector('meta[name=haoduoyu-shell-version]').content") == WEB_214
     with urlopen(phone.HOST + "/sw.js") as response:
         config = json.loads(response.read().decode().split("HAODUOYU_SHELL_START */")[1].split("/* HAODUOYU_SHELL_END")[0])
     expected = {item["url"]:item["sha256"] for item in config["assets"]}
-    assert config["version"] == WEB_213 and expected["/app.js"] == APP_213 and len(expected) == 15
+    assert config["version"] == WEB_214 and expected["/app.js"] == APP_214 and len(expected) == 15
     actual = phone.dom("""(async config => {
         const cache = await caches.open('haoduoyu-shell-v1-' + config.version);
         return Object.fromEntries(await Promise.all(config.assets.map(async ({url}) => {
@@ -224,7 +224,7 @@ def verify_213_assets(stage):
         })));
     })(""" + json.dumps(config) + ")")
     assert actual == expected
-    phone.report.setdefault("verified_213_assets", {})[stage] = actual
+    phone.report.setdefault("verified_214_assets", {})[stage] = actual
     phone.save_report()
 
 
@@ -308,15 +308,15 @@ def upgrade_shell(previous_apk, apk):
     disconnect_device()
     phone.launch("candidate shell offline restart")
     assert not phone.report["failures"]
-    assert active() == new and phone.dom(build) == "213" and phone.dom("window.__recordingOwner()") == owner
+    assert active() == new and phone.dom(build) == "214" and phone.dom("window.__recordingOwner()") == owner
     phone.wait_value(lambda: phone.dom("!!navigator.serviceWorker.controller && !navigator.onLine && !!document.querySelector('.nav-record')"),
                      True, "upgraded cached page opened offline")
     with urlopen(phone.HOST + "/app.js") as response:
         digest = hashlib.sha256(response.read()).hexdigest()
     assert phone.dom("""fetch('/app.js').then(r=>r.arrayBuffer()).then(b=>crypto.subtle.digest('SHA-256',b))
         .then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''))""") == digest
-    phone.wait_value(lambda: phone.dom(todo), True, "211 todo retained immediately after 213 activation")
-    verify_213_assets("immediate_offline")
+    phone.wait_value(lambda: phone.dom(todo), True, "211 todo retained immediately after 214 activation")
+    verify_214_assets("immediate_offline")
     screenshot("upgraded-offline")
     phone.report["upgrade_immediate"] = {"from":old, "to":new, "installed_sha256":[source_hash,target_hash],
         "same_uid":True, "offline_app_sha256":digest, "offline_todo":True}
@@ -324,29 +324,29 @@ def upgrade_shell(previous_apk, apk):
     cutoff = len(phone.fixture_calls())
     phone.set_network(True)
     phone.wait_value(lambda: phone.dom("navigator.onLine && !!document.querySelector('.mobile-nav-item[data-nav=diary]')"),
-                     True, "213 session verified after reconnect")
+                     True, "214 session verified after reconnect")
     assert phone.dom("window.__recordingOwner()") == owner
-    screenshot("213-reconnected")
+    screenshot("214-reconnected")
     def synced():
         calls = phone.fixture_calls()[cutoff:]
         return all(any(c["method"] == "GET" and c["status"] == 200 and c["path"].split("?")[0] == path
                        for c in calls) for path in ("/api/v1/auth/me","/api/v1/todos"))
-    phone.wait_value(synced, True, "213 authenticated and synchronized after reconnect")
-    phone.wait_value(lambda: phone.dom(todo), True, "213 online todo")
+    phone.wait_value(synced, True, "214 authenticated and synchronized after reconnect")
+    phone.wait_value(lambda: phone.dom(todo), True, "214 online todo")
     phone.sh(f"am force-stop {phone.PKG}")
     disconnect_device()
-    phone.launch("213 cached restart after full synchronization", extra=phone.HOST)
+    phone.launch("214 cached restart after full synchronization", extra=phone.HOST)
     assert not phone.report["failures"]
-    assert active() == new and phone.dom(build) == "213" and phone.dom("window.__recordingOwner()") == owner
+    assert active() == new and phone.dom(build) == "214" and phone.dom("window.__recordingOwner()") == owner
     assert phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
-    phone.wait_value(lambda: phone.dom(todo), True, "213 synchronized todo available offline")
-    verify_213_assets("synced_offline")
-    screenshot("213-synced-offline")
-    phone.wait_value(lambda: bool(phone.visible_box("[data-phone=listen]")), True, "211 recording restored on 213")
+    phone.wait_value(lambda: phone.dom(todo), True, "214 synchronized todo available offline")
+    verify_214_assets("synced_offline")
+    screenshot("214-synced-offline")
+    phone.wait_value(lambda: bool(phone.visible_box("[data-phone=listen]")), True, "211 recording restored on 214")
     assert phone.tap_web("[data-phone=listen]")
     phone.wait_value(lambda: "audio pending playback 1" in phone.adb("logcat","-d","-s","HaoduoyuPwa:I"),
                      True, "released original played offline")
-    screenshot("213-upgraded-original")
+    screenshot("214-upgraded-original")
     phone.sh("input keyevent KEYCODE_BACK")
     assert phone.tap_web("[data-phone=later]")
     after = json.loads(phone.sh(f"cat {folder}/{original_id}/state.json"))
@@ -398,16 +398,16 @@ def upgrade_shell(previous_apk, apk):
       return box.height > 0 && box.bottom < collapse.getBoundingClientRect().top &&
         notice.contains(document.elementFromPoint(box.left+box.width/2, box.top+box.height/2));
     })()"""), True, "warning visible above full-screen recorder")
-    screenshot("213-legacy-warning")
+    screenshot("214-legacy-warning")
     assert phone.tap_web("[data-phone=collapse]")
     phone.dom("restoreGuards(); window.dispatchEvent(new Event('online'))")
     phone.wait_value(lambda: phone.dom("!document.querySelector('#rl-held-notice')"),True,"guard saved after space returned")
     assert phone.tap_web(".mobile-nav-item.library-link")
     phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('.rl-item[data-id="{legacy}"]')"""),
-                     True, "213 library shows old web queue")
+                     True, "214 library shows old web queue")
     phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('#phone-uploads [data-id="{original_id}"]')"""),
-                     True, "213 library also shows the native unclassified recording")
-    screenshot("213-both-queues")
+                     True, "214 library also shows the native unclassified recording")
+    screenshot("214-both-queues")
     assert phone.dom("""(id => Promise.all(['haoduoyu-recording-outbox','haoduoyu-recording-outbox-212'].map(
       name=>new Promise((resolve,reject)=>{
         const open=indexedDB.open(name);
@@ -429,7 +429,7 @@ def upgrade_shell(previous_apk, apk):
     phone.report["released_pending"] = {"unchanged":True,"played_offline":True,"uploaded":False}
     phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
         "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.6 candidate"],
-        "same_uid":True, "same_owner":True, "offline_versions":[211,213]}
+        "same_uid":True, "same_owner":True, "offline_versions":[211,214]}
     phone.save_report()
 
 
@@ -1126,9 +1126,10 @@ def widget_checks(apk, debug_apk, tests):
                          data=json.dumps({"id":focus_id, "todo_id":todo_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),
                          headers={"Origin":phone.HOST, "X-Public-Business":"1", "Content-Type":"application/json"})):
         pass
+    public_start = len(phone.fixture_calls())
     phone.launch("widget", extra=phone.HOST)
     phone.wait_for_worker()
-    verify_213_assets("fresh_install")
+    verify_214_assets("fresh_install")
     assert not phone.report["failures"]
     timestamp = (Path(apk).parent / "build-time.txt").read_text().strip()
     local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
@@ -1150,6 +1151,15 @@ def widget_checks(apk, debug_apk, tests):
     finally:
         phone.save_report()
     snap("app-version-time")
+    # A failed owner-only recording grant must not invalidate public todos.
+    def public_denial():
+        return any(c["agent"] == "apk" and c["method"] == "GET" and c["path"] == "/api/v1/recordings/enabled"
+                   and c["status"] == 401 and c["androidGrant"] and c["publicWorkspace"] and c["unauthorized"]
+                   for c in phone.fixture_calls()[public_start:])
+    phone.wait_value(public_denial, True, "real android-v1 UNAUTHORIZED in public workspace")
+    assert phone.dom("!window.__recordingOwner()")
+    phone.report["public_grant"] = {"android_v1":True, "status":401, "code":"UNAUTHORIZED", "owner":False}
+    phone.save_report()
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
     phone.dom("document.querySelector('#android-today-settings button').click()")
@@ -1221,6 +1231,10 @@ def widget_checks(apk, debug_apk, tests):
         with urlopen(phone.HOST + "/api/v1/todos") as response:
             return sum(item["text"] == "模拟器新增待办" for item in json.load(response)["data"]["items"])
     phone.wait_value(added_once, 1, "one new website todo on server")
+    assert sum(c["method"] == "POST" and c["path"] == "/api/v1/todos" and c.get("text") == "模拟器新增待办"
+               and 200 <= c["status"] < 300 for c in phone.fixture_calls()[public_start:]) == 1
+    phone.report["public_grant"]["todo_created_once"] = True
+    phone.save_report()
     # Select a configured tag, add from the widget, and verify the server-side association.
     tag = wait_node(lambda n: n.get("text") in ("工作", "更多"))
     if tag.get("text") == "更多":
@@ -1274,9 +1288,11 @@ def widget_checks(apk, debug_apk, tests):
                      "refresh marked cached data offline")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
+    offline_rows = snap("desktop-offline")
+    assert any(n.get("text") == "今日待办 · 1" for n in offline_rows)
+    assert any(n.get("text", "").startswith("上次更新 ") for n in offline_rows)
+    assert any(n.get("text") == "widget-tag-test" for n in offline_rows)
     assert not phone.fixture_calls()[cutoff:], "device reached fixture while offline"
-    assert any(n.get("text") == "今日待办 · 1" for n in live_nodes())
-    snap("desktop-offline")
     click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
     click(wait_node(lambda n: n.get("text") == "开始离线专注"))
     wait_node(lambda n: n.get("text") == "仅本机")
