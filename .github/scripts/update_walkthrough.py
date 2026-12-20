@@ -223,12 +223,23 @@ def legacy(path):
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", path)
+    shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+    shell("svc power stayon true; wm dismiss-keyguard")
+    identity = shell(f"pm list packages -U {PKG}")
+    assert "uid:" in identity and "versionName=5.3.3" in shell(f"dumpsys package {PKG}")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
     tap({"现在更新"})
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.3.6" in shell(f"dumpsys package {PKG}"))
+    assert identity == shell(f"pm list packages -U {PKG}")
+    installed = shell(f"pm path {PKG}").removeprefix("package:")
+    assert shell("sha256sum " + installed).split()[0] == "601261d269610d70de2e6d1aaf3ec91cde7cdf357eee15e23caf6db30705d956"
+    shell(f"am force-stop {PKG}")
+    launch()
+    wait(lambda: PKG in shell("dumpsys activity activities | grep mResumedActivity || true"))
+    print("Same UID, installed SHA-256 and relaunch verified")
     print("Official 5.3.3 to 5.3.6 via legacy in-app download and Android installer passed")
 
 
