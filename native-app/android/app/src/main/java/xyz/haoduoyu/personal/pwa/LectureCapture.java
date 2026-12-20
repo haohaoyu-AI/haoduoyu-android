@@ -26,6 +26,7 @@ final class LectureCapture {
         void offer(String id, byte[] pcm, int count);
     }
     volatile Preview preview;
+    volatile int level;
     volatile boolean stop;
     volatile long elapsed;
     volatile boolean last;
@@ -132,6 +133,7 @@ final class LectureCapture {
                 if (samples >= 10L * RATE) measuring = false;
             }
             feed(buffer, size);
+            level = Math.max(CaptionSignal.level(buffer, size), level * 7 / 8);
             Preview sink = preview;
             if (sink != null) {
                 try { sink.offer(id, buffer, size); }

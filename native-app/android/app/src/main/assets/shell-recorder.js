@@ -40,12 +40,18 @@ if (connected) (() => {
         '<div id="phone-words" style="flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font-size:16px;line-height:1.6;margin:6px 0"></div>' +
         '<button type="button" class="btn" data-phone="retry-captions">重试转写</button></div>' +
         '<div style="display:flex;align-items:flex-end;gap:8px">' +
+        '<div id="phone-level" aria-hidden="true" style="display:flex;align-items:center;gap:2px;height:20px;align-self:center;color:currentColor">' +
+        '<i style="width:3px;height:2px;background:currentColor;border-radius:2px;transition:height .18s"></i>'.repeat(5) + '</div>' +
         '<span style="flex:1;min-width:0;align-self:center;overflow-wrap:anywhere"></span>' +
         '<button type="button" class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button>' +
         '<button type="button" class="btn" data-phone="pause"></button></div>';
       document.body.append(bar);
     }
     put(bar.querySelector('span'), take.tip || (take.paused ? '已存手机' : '可锁屏录音'));
+    const bars = bar.querySelector('#phone-level').children;
+    const height = take.paused || take.finishing ? 2 : Math.min(20, 2 + Math.sqrt(take.level || 0) / 2);
+    for (let j = 0; j < bars.length - 1; j++) bars[j].style.height = bars[j + 1].style.height;
+    bars[bars.length - 1].style.height = height + 'px';
     const pause = bar.querySelector('[data-phone=pause]');
     put(pause, take.paused ? '继续' : '暂停');
     pause.disabled = take.finishing;
@@ -57,7 +63,8 @@ if (connected) (() => {
       words.hidden || take.paused || take.finishing || !take.captions?.unavailable ? 'none' : '';
     const text = take.captions?.text || '';
     const message = take.paused ? '已暂停' : take.captions?.unavailable
-      ? '本机暂无法实时转写，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
+      ? '本机暂无法实时转写，原声继续录制' : take.captions?.recovering
+      ? '正在恢复转写，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
     const follow = words.scrollHeight - words.scrollTop - words.clientHeight < 24;
     put(words, [text, message].filter(Boolean).join('\n'));
     if (follow) words.scrollTop = words.scrollHeight;

@@ -632,6 +632,7 @@ public final class PwaShellActivity extends Activity {
                     "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
                     "captions", active ? LectureService.captions(id) : null,
+                    "level", active ? LectureService.level(id) : 0,
                     "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
                     "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,
                     "site", row.optBoolean("site"), "status", active ? "recording" : !error.isEmpty() ? "failed" :

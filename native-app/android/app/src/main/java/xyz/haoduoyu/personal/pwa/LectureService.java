@@ -48,6 +48,7 @@ public final class LectureService extends Service {
     static boolean owns(String id) { return live != null && id.equals(live.id); }
     static boolean recording(String id) { return owns(id) && live.capture != null; }
     static long elapsed(String id, long saved) { return recording(id) ? Math.max(saved, live.capture.elapsed) : saved; }
+    static int level(String id) { return recording(id) ? live.capture.level : 0; }
     static String warning(String id) {
         if (!recording(id)) return owns(id) && interrupted() ? live.interruption.message() : "";
         if (live.capture.last) return "暂停次数较多，下一次暂停或几分钟后将自动结束。";
