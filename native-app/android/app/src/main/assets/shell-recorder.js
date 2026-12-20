@@ -361,7 +361,27 @@ if (connected) (() => {
   document.addEventListener('DOMContentLoaded', () => {
     const css = [...document.styleSheets].find(s => s.href && new URL(s.href).origin === location.origin);
     css?.insertRule('.rl-lecture-entry{display:none!important}');
+    // The old outbox can be unsafe to leave when even its guard cannot be
+    // written. Keep the site's alert visible without covering recorder controls.
+    css?.insertRule('#rl-held-notice{z-index:10000!important}');
+    let notice;
+    function reserveNotice() {
+      const bar = find('#phone-pause');
+      if (!bar) return;
+      const bottom = notice?.getBoundingClientRect().bottom || 0;
+      bar.style.paddingTop = Math.max(18, Math.ceil(bottom) + 8) + 'px';
+    }
+    const size = window.ResizeObserver && new ResizeObserver(reserveNotice);
+    let previousBar;
     new MutationObserver(() => {
+      const next = find('#rl-held-notice'), bar = find('#phone-pause');
+      if (next !== notice || previousBar !== bar) {
+        size?.disconnect();
+        notice = next;
+        previousBar = bar;
+        if (notice) size?.observe(notice);
+        reserveNotice();
+      }
       if (take && find('.nav-record') && !find('.nav-record-status')) paint();
       if (pendingUploads.length && !find('#phone-uploads')) showUploads();
     })

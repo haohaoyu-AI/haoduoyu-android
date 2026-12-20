@@ -332,10 +332,42 @@ def upgrade_shell(previous_apk, apk):
         tx.objectStore('pending').put({id:id+':1', recordingId:id, seq:1, mode:'pick', pick:'ask',
           owner:JSON.stringify(['login',window.__recordingOwner()]), localOnly:true,
           title:'合成旧网页待归类',startMs:0,durationMs:3000,startedAt:Date.now(),blob:new Blob(['synthetic'])});
-        tx.oncomplete = () => {db.close(); resolve(true)};
+        tx.objectStore('pending').put({id:id+':finish',recordingId:id,finish:true,localOnly:false,
+          owner:JSON.stringify(['login',window.__recordingOwner()])});
+        tx.oncomplete = () => {
+          db.close();
+          window.refusedGuards = [];
+          const original = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function(row,...args) {
+            if (this.name === 'pending' && row.recordingId === id) {
+              refusedGuards.push(!!row.guard212);
+              this.transaction.abort();
+              return;
+            }
+            return original.call(this,row,...args);
+          };
+          window.restoreGuards = () => { IDBObjectStore.prototype.put = original; };
+          resolve(true);
+        };
         tx.onabort = () => reject(tx.error);
       };
     }))(""" + json.dumps(legacy) + ")")
+    phone.dom("window.dispatchEvent(new Event('online'))")
+    phone.wait_value(lambda: phone.dom("document.querySelector('#rl-held-notice')?.innerText.includes('自动上传')"),
+                     True, "211 unsafe close alert")
+    assert phone.dom("refusedGuards.includes(true) && refusedGuards.includes(false)")
+    assert phone.tap_web(".nav-record")
+    phone.wait_value(lambda: phone.dom("""(() => {
+      const notice = document.querySelector('#rl-held-notice'), collapse = document.querySelector('[data-phone=collapse]');
+      if (!notice || !collapse) return false;
+      const box = notice.getBoundingClientRect();
+      return box.height > 0 && box.bottom < collapse.getBoundingClientRect().top &&
+        notice.contains(document.elementFromPoint(box.left+box.width/2, box.top+box.height/2));
+    })()"""), True, "warning visible above full-screen recorder")
+    screenshot("212-legacy-warning")
+    assert phone.tap_web("[data-phone=collapse]")
+    phone.dom("restoreGuards(); window.dispatchEvent(new Event('online'))")
+    phone.wait_value(lambda: phone.dom("!document.querySelector('#rl-held-notice')"),True,"guard saved after space returned")
     assert phone.tap_web(".mobile-nav-item.library-link")
     phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('.rl-item[data-id="{legacy}"]')"""),
                      True, "212 library shows old web queue")
@@ -353,7 +385,13 @@ def upgrade_shell(previous_apk, apk):
         open.onerror=()=>reject(open.error);
       }))))(""" + json.dumps(legacy) + ")") == [9,0]
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls())
-    phone.report["legacy_browser_queue"] = {"synthetic_211_row":True, "visible":True,"copied":False}
+    assert phone.tap_web(".nav-record")
+    assert phone.tap_web("[data-phone=finish]")
+    assert phone.tap_web("[data-phone=later]")
+    phone.wait_value(lambda: has_notice(528), False, "new recording stopped without upload")
+    assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls())
+    phone.report["legacy_browser_queue"] = {"synthetic_211_row":True, "visible":True,"copied":False,
+        "full_and_compact_guard_refused":True, "alert_above_recorder":True, "recovered_after_space":True}
     phone.report["released_pending"] = {"unchanged":True,"played_offline":True,"uploaded":False}
     phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
         "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.5 candidate"],
@@ -378,9 +416,8 @@ def fresh_install(apk, debug_apk, tests):
     widget_checks(apk, debug_apk, tests)
 
 
-def trial_web(reopen):
+def trial_focus(reopen, expired_id):
     # No substitutions for page controls, handlers, native replies or Android storage.
-    # Loopback speech returns fixed text. Reject only the first matching note PUT.
     reopen()
     def tap(selector):
         assert phone.tap_web(selector), selector
@@ -390,10 +427,24 @@ def trial_web(reopen):
     def local_status():
         current = json.loads(surface_prefs().findtext("./string[@name='focus']", "{}")).get("session")
         return (current["id"], current["status"], current["version"]) if current else None
+    # Expiry deliberately left a queued pause. The same account must have
+    # applied it once to that exact session. Finish it before testing a new one.
+    restored = session()
+    assert restored["id"] == expired_id and restored["status"] == "paused"
+    assert sum(c["path"] == f"/api/v1/focus/sessions/{expired_id}/pause" and c["status"] == 200
+               for c in phone.fixture_calls()) == 1
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('.mobile-bar .focus-chip.is-paused')"),
+                     True, "same owner recovered queued pause")
     tap(".mobile-bar [data-action=focus-open]")
+    tap("#focus-panel [data-action=focus-finish]")
+    phone.wait_value(session, None, "finished previous expiry scenario")
+    phone.wait_value(lambda: has_notice(7914), False, "previous session cleared")
+    phone.report["recovered_pause"] = {"same_id":True,"applied_once":True}
+    phone.save_report()
     tap("#focus-panel [data-action=focus-start]")
     phone.wait_value(lambda: bool(session()), True, "page started focus")
     active = session()
+    assert active["id"] != expired_id and active["status"] == "running"
     phone.wait_value(local_status, (active["id"], "running", active["version"]), "page to native")
     phone.wait_value(lambda: has_notice(7914), True, "page focus in notification")
     screenshot("trial-focus")
@@ -440,6 +491,11 @@ def trial_web(reopen):
     phone.report["trial_local_focus"] = {"reconnected":True, "shared_writes":0}
     phone.save_report()
 
+
+
+def trial_voice(reopen):
+    def tap(selector):
+        assert phone.tap_web(selector), selector
     def notes():
         reopen()
         tap(".mobile-nav-item[data-nav=notes]")
@@ -651,7 +707,7 @@ def text_only_recovery(reopen):
     phone.save_report()
 
 
-def candidate_recording(login):
+def candidate_recording(login, expired_id):
     # Sign out mid-take and compare the sealed AAC file with the server copy.
     phone.set_network(True)
     phone.sh(f"pm grant {phone.PKG} android.permission.RECORD_AUDIO")
@@ -842,7 +898,16 @@ def candidate_recording(login):
     phone.report["candidate_recording"].update(segment=uploaded[0], finish=finished,
                                                server_sha256=digest, segment_count=len(stored["segments"]))
     phone.save_report()
-    trial_web(reopen)
+    failures = []
+    for check in (lambda: trial_focus(reopen, expired_id), lambda: trial_voice(reopen)):
+        try:
+            check()
+        except Exception as error:
+            failures.append(error)
+            screenshot(f"trial-failure-{len(failures)}")
+            phone.set_network(True)
+    if failures:
+        raise ExceptionGroup("Shared focus and short voice checks", failures)
     text_only_recovery(reopen)
 
 
@@ -1057,7 +1122,7 @@ def widget_checks(apk, debug_apk, tests):
     assert len(set(posted_records())) == 3 and finished()
     phone.report["offline_focus"] = {"remote_idle":True, "new_records":2, "entry_points":["dialog","footer"]}
     phone.save_report()
-    # Switch this same isolated Worker to website 177 login. Its server-side fixture supplies
+    # Switch this same isolated Worker to authenticated mode. Its server-side fixture supplies
     # the synthetic session. The actual WebView fetch bridge must lock the launcher.
     open_daily(wait_node(lambda n: n.get("text") == "今日待办 · 1"), "daily before logout")
     def login():
@@ -1109,7 +1174,7 @@ def widget_checks(apk, debug_apk, tests):
     phone.report["widget_login"] = {"web_commit": os.environ["WEB_COMMIT"], "synthetic_session": "loopback",
                                     "logout_hidden": True, "same_owner_restored": True, "expired_focus_hidden": True}
     phone.save_report()
-    candidate_recording(login)
+    candidate_recording(login, focus["id"])
 
 
 if __name__ == "__main__":
