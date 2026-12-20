@@ -490,9 +490,49 @@ def trial_focus(reopen, expired_id):
     phone.wait_value(returned, True, "return to refreshed web focus")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('.mobile-bar .focus-chip.is-paused')"), True,
                      "page refreshed widget pause")
-    if not phone.dom("!!document.querySelector('#focus-panel')"):
+    def gate(action):
+        with urlopen(Request(phone.HOST + "/__focus_summary?" + action, method="POST")) as response:
+            return json.load(response)["count"]
+    # Hold only the response from the real Worker. Read current as normal.
+    # Force the stats redraw between touch down and up on the same control.
+    gate("hold")
+    touching = False
+    try:
         tap(".mobile-bar [data-action=focus-open]")
-    tap("#focus-panel [data-action=focus-resume]")
+        phone.wait_value(lambda: gate("count") > 0, True, "real focus summary pending")
+        selector = "#focus-panel [data-action=focus-resume]"
+        # Keep the stats request blocked while the independent current-session
+        # response settles. The statistics must still be missing at pointerdown.
+        phone.wait_value(lambda: bool(phone.visible_box(selector)), True, "resume available")
+        phone.wait_value(lambda: phone.dom("""(async () => {
+          const selector = '#focus-panel [data-action=focus-resume]';
+          const node = document.querySelector(selector);
+          await new Promise(done=>setTimeout(done,300));
+          return !!node && node === document.querySelector(selector);
+        })()"""), True, "current session applied while stats still pending")
+        phone.dom("""(() => {
+          window.focusEvents = [];
+          window.resumeButton = document.querySelector('#focus-panel [data-action=focus-resume]');
+          for (const type of ['pointerdown','pointerup','click']) document.addEventListener(type, e => {
+            if (e.target.closest?.('[data-action=focus-resume]')) focusEvents.push([type,e.isTrusted]);
+          },true);
+        })()""")
+        x,y = phone.visible_box(selector)
+        phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
+        touching = True
+        phone.wait_value(lambda: phone.dom("focusEvents"), [["pointerdown", True]], "one finger down")
+        assert phone.dom("!document.querySelector('#focus-panel .focus-stats-sum b')")
+        assert gate("release") >= 1
+        phone.wait_value(lambda: phone.dom("!!document.querySelector('#focus-panel .focus-stats-sum b')"),
+                         True, "statistics updated during single touch")
+        assert phone.dom(f"resumeButton.isConnected && resumeButton.contains(document.elementFromPoint({x},{y}))")
+        assert phone.visible_box(selector) == [x,y], "resume button moved while pressed"
+    finally:
+        if touching:
+            phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd","touchPoints":[]})
+        gate("release")
+    phone.wait_value(lambda: phone.dom("focusEvents"), [["pointerdown",True],["pointerup",True],["click",True]],
+                     "one trusted click through stats refresh")
     phone.wait_value(lambda: (session() or {}).get("status"), "running", "web resumed same session")
     resumed = session()
     assert resumed["id"] == active["id"] and resumed["version"] > paused["version"]
@@ -500,7 +540,9 @@ def trial_focus(reopen, expired_id):
     tap("#focus-panel [data-action=focus-finish]")
     phone.wait_value(session, None, "web ended focus")
     phone.wait_value(lambda: has_notice(7914), False, "web finish removed notification")
-    phone.report["trial_focus"] = {"versions":[active["version"],paused["version"],resumed["version"]],
+    resume_path = "/api/v1/focus/sessions/" + active["id"] + "/resume"
+    assert [c["status"] for c in phone.fixture_calls() if c["path"] == resume_path and c["method"] == "POST"] == [200]
+    phone.report["trial_focus"] = {"stats_during_single_touch":True,"resume_posts":1,"versions":[active["version"],paused["version"],resumed["version"]],
                                      "same_session":True, "web_commit":os.environ["WEB_COMMIT"]}
     phone.save_report()
 

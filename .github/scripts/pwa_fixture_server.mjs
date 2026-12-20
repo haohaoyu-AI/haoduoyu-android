@@ -172,10 +172,22 @@ if (loginTest) {
   environment.ANDROID_LONG_RECORDING = '1';
 }
 let rejectNextVoiceNote = false;
+let focusSummaryGate;
 let staticRoot = loginTest && process.env.PREVIOUS_ASSETS || assetDir;
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__focus_summary') {
+      const count = focusSummaryGate?.count || 0;
+      if (url.searchParams.has('hold')) {
+        focusSummaryGate = {...Promise.withResolvers(), count:0};
+      } else if (url.searchParams.has('release')) {
+        focusSummaryGate?.resolve();
+        focusSummaryGate = undefined;
+      }
+      outgoing.end(JSON.stringify({count}));
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__upgrade_shell') {
       staticRoot = assetDir;
       outgoing.writeHead(204);
@@ -323,6 +335,10 @@ const server = createServer(async (incoming, outgoing) => {
         holdSuccessfulPath = null;
         interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};
         await new Promise(resolve => { release = resolve; });
+      }
+      if (focusSummaryGate && url.pathname === '/api/v1/focus/summary' && result.ok) {
+        focusSummaryGate.count++;
+        await focusSummaryGate.promise;
       }
       const out = {};
       for (const [name, value] of result.headers) if (!['content-encoding', 'content-length'].includes(name)) out[name] = value;
