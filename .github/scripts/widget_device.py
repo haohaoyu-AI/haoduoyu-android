@@ -204,17 +204,17 @@ def disconnect_device():
         assert response.status == 204
 
 
-WEB_214 = "5097f6e0048367427e436710b76766309cfed5f597f50d4564ff34388d2789c5"
-APP_214 = "3b441c0dac274ba070e68541960ba9d638ad30ee05b2ac6731fc40411545d3d2"
+WEB_215 = "1c56bd469fc9cb5c9d23e379ca1773ea492e1de8b47e00988d82e72b32181f6d"
+APP_215 = "0c65ac39fdd35396b8aca769cd0c89a95fe21df6bf6d88ca3490616ccadfefa8"
 
 
-def verify_214_assets(stage):
-    assert phone.dom("document.querySelector('meta[name=haoduoyu-web-build]').content") == "214"
-    assert phone.dom("document.querySelector('meta[name=haoduoyu-shell-version]').content") == WEB_214
+def verify_215_assets(stage):
+    assert phone.dom("document.querySelector('meta[name=haoduoyu-web-build]').content") == "215"
+    assert phone.dom("document.querySelector('meta[name=haoduoyu-shell-version]').content") == WEB_215
     with urlopen(phone.HOST + "/sw.js") as response:
         config = json.loads(response.read().decode().split("HAODUOYU_SHELL_START */")[1].split("/* HAODUOYU_SHELL_END")[0])
     expected = {item["url"]:item["sha256"] for item in config["assets"]}
-    assert config["version"] == WEB_214 and expected["/app.js"] == APP_214 and len(expected) == 15
+    assert config["version"] == WEB_215 and expected["/app.js"] == APP_215 and len(expected) == 15
     actual = phone.dom("""(async config => {
         const cache = await caches.open('haoduoyu-shell-v1-' + config.version);
         return Object.fromEntries(await Promise.all(config.assets.map(async ({url}) => {
@@ -224,7 +224,7 @@ def verify_214_assets(stage):
         })));
     })(""" + json.dumps(config) + ")")
     assert actual == expected
-    phone.report.setdefault("verified_214_assets", {})[stage] = actual
+    phone.report.setdefault("verified_215_assets", {})[stage] = actual
     phone.save_report()
 
 
@@ -308,15 +308,15 @@ def upgrade_shell(previous_apk, apk):
     disconnect_device()
     phone.launch("candidate shell offline restart")
     assert not phone.report["failures"]
-    assert active() == new and phone.dom(build) == "214" and phone.dom("window.__recordingOwner()") == owner
+    assert active() == new and phone.dom(build) == "215" and phone.dom("window.__recordingOwner()") == owner
     phone.wait_value(lambda: phone.dom("!!navigator.serviceWorker.controller && !navigator.onLine && !!document.querySelector('.nav-record')"),
                      True, "upgraded cached page opened offline")
     with urlopen(phone.HOST + "/app.js") as response:
         digest = hashlib.sha256(response.read()).hexdigest()
     assert phone.dom("""fetch('/app.js').then(r=>r.arrayBuffer()).then(b=>crypto.subtle.digest('SHA-256',b))
         .then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''))""") == digest
-    phone.wait_value(lambda: phone.dom(todo), True, "211 todo retained immediately after 214 activation")
-    verify_214_assets("immediate_offline")
+    phone.wait_value(lambda: phone.dom(todo), True, "211 todo retained immediately after 215 activation")
+    verify_215_assets("immediate_offline")
     screenshot("upgraded-offline")
     phone.report["upgrade_immediate"] = {"from":old, "to":new, "installed_sha256":[source_hash,target_hash],
         "same_uid":True, "offline_app_sha256":digest, "offline_todo":True}
@@ -324,29 +324,29 @@ def upgrade_shell(previous_apk, apk):
     cutoff = len(phone.fixture_calls())
     phone.set_network(True)
     phone.wait_value(lambda: phone.dom("navigator.onLine && !!document.querySelector('.mobile-nav-item[data-nav=diary]')"),
-                     True, "214 session verified after reconnect")
+                     True, "215 session verified after reconnect")
     assert phone.dom("window.__recordingOwner()") == owner
-    screenshot("214-reconnected")
+    screenshot("215-reconnected")
     def synced():
         calls = phone.fixture_calls()[cutoff:]
         return all(any(c["method"] == "GET" and c["status"] == 200 and c["path"].split("?")[0] == path
                        for c in calls) for path in ("/api/v1/auth/me","/api/v1/todos"))
-    phone.wait_value(synced, True, "214 authenticated and synchronized after reconnect")
-    phone.wait_value(lambda: phone.dom(todo), True, "214 online todo")
+    phone.wait_value(synced, True, "215 authenticated and synchronized after reconnect")
+    phone.wait_value(lambda: phone.dom(todo), True, "215 online todo")
     phone.sh(f"am force-stop {phone.PKG}")
     disconnect_device()
-    phone.launch("214 cached restart after full synchronization", extra=phone.HOST)
+    phone.launch("215 cached restart after full synchronization", extra=phone.HOST)
     assert not phone.report["failures"]
-    assert active() == new and phone.dom(build) == "214" and phone.dom("window.__recordingOwner()") == owner
+    assert active() == new and phone.dom(build) == "215" and phone.dom("window.__recordingOwner()") == owner
     assert phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
-    phone.wait_value(lambda: phone.dom(todo), True, "214 synchronized todo available offline")
-    verify_214_assets("synced_offline")
-    screenshot("214-synced-offline")
-    phone.wait_value(lambda: bool(phone.visible_box("[data-phone=listen]")), True, "211 recording restored on 214")
+    phone.wait_value(lambda: phone.dom(todo), True, "215 synchronized todo available offline")
+    verify_215_assets("synced_offline")
+    screenshot("215-synced-offline")
+    phone.wait_value(lambda: bool(phone.visible_box("[data-phone=listen]")), True, "211 recording restored on 215")
     assert phone.tap_web("[data-phone=listen]")
     phone.wait_value(lambda: "audio pending playback 1" in phone.adb("logcat","-d","-s","HaoduoyuPwa:I"),
                      True, "released original played offline")
-    screenshot("214-upgraded-original")
+    screenshot("215-upgraded-original")
     phone.sh("input keyevent KEYCODE_BACK")
     assert phone.tap_web("[data-phone=later]")
     after = json.loads(phone.sh(f"cat {folder}/{original_id}/state.json"))
@@ -398,16 +398,16 @@ def upgrade_shell(previous_apk, apk):
       return box.height > 0 && box.bottom < collapse.getBoundingClientRect().top &&
         notice.contains(document.elementFromPoint(box.left+box.width/2, box.top+box.height/2));
     })()"""), True, "warning visible above full-screen recorder")
-    screenshot("214-legacy-warning")
+    screenshot("215-legacy-warning")
     assert phone.tap_web("[data-phone=collapse]")
     phone.dom("restoreGuards(); window.dispatchEvent(new Event('online'))")
     phone.wait_value(lambda: phone.dom("!document.querySelector('#rl-held-notice')"),True,"guard saved after space returned")
     assert phone.tap_web(".mobile-nav-item.library-link")
     phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('.rl-item[data-id="{legacy}"]')"""),
-                     True, "214 library shows old web queue")
+                     True, "215 library shows old web queue")
     phone.wait_value(lambda: phone.dom(f"""!!document.querySelector('#phone-uploads [data-id="{original_id}"]')"""),
-                     True, "214 library also shows the native unclassified recording")
-    screenshot("214-both-queues")
+                     True, "215 library also shows the native unclassified recording")
+    screenshot("215-both-queues")
     assert phone.dom("""(id => Promise.all(['haoduoyu-recording-outbox','haoduoyu-recording-outbox-212'].map(
       name=>new Promise((resolve,reject)=>{
         const open=indexedDB.open(name);
@@ -429,7 +429,7 @@ def upgrade_shell(previous_apk, apk):
     phone.report["released_pending"] = {"unchanged":True,"played_offline":True,"uploaded":False}
     phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
         "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.6 candidate"],
-        "same_uid":True, "same_owner":True, "offline_versions":[211,214]}
+        "same_uid":True, "same_owner":True, "offline_versions":[211,215]}
     phone.save_report()
 
 
@@ -598,8 +598,35 @@ def trial_focus(reopen, expired_id):
 def trial_voice(reopen):
     def tap(selector):
         assert phone.tap_web(selector), selector
-    def notes():
-        reopen()
+    def scope_gate(action):
+        with urlopen(Request(phone.HOST + "/__notes_scope?" + action, method="POST")) as response:
+            return json.load(response)["count"]
+    def notes(during_scope=False):
+        folder = f"/data/user/0/{phone.PKG}/no_backup/lectures"
+        def recordings():
+            return set(phone.sh(f"ls {folder}").split())
+        before = recordings()
+        phone.adb("logcat", "-b", "events", "-c")
+        if during_scope:
+            scope_gate("hold")
+        try:
+            reopen()
+            if during_scope:
+                phone.wait_value(lambda: scope_gate("count") > 0, True, "real scope response blocked")
+            first_touch(during_scope)
+        finally:
+            if during_scope:
+                scope_gate("release")
+        assert phone.dom("new URL(location.href).searchParams.get('page')") == "notes"
+        assert phone.dom("!document.querySelector('#phone-pause, .nav-record.is-recording')")
+        assert not has_notice(528) and recordings() == before
+        assert "LectureService" not in phone.sh("dumpsys activity services " + phone.PKG)
+        assert "LectureService" not in phone.adb("logcat","-b","events","-d","-s","am_create_service:I")
+        assert "pcm " not in phone.adb("logcat","-d","-s","RecordingProbe:I")
+        phone.report.setdefault("notes_no_recording", []).append({"scope_during_press":during_scope,
+            "route":"notes","new_files":0,"service_started":False})
+        phone.save_report()
+    def first_touch(during_scope):
         # Observe the very first touch, including a possible navigation
         # replacement during login restoration. Never replay that gesture.
         phone.dom("""(() => {
@@ -617,7 +644,9 @@ def trial_voice(reopen):
             const target = document.querySelector(selector);
             const voice = document.querySelector('#app-voice-button');
             const p = center(target), button = center(voice);
-            return {type, at:Date.now(), original:link===target, p, hit:hit(p),
+            return {type, at:Date.now(), original:link===target, connected:link?.isConnected, p, hit:hit(p),
+              page:new URL(location.href).searchParams.get('page'),
+              touch:e && [e.clientX,e.clientY], under:e && describe(document.elementFromPoint(e.clientX,e.clientY)),
               active:document.querySelector('.mobile-nav-item.active')?.dataset.nav,
               target:describe(e?.target), trusted:e?.isTrusted, focus:document.activeElement?.tagName,
               notes:!!document.querySelector('#daily-notes'), voice:!!voice, disabled:voice?.disabled,
@@ -641,12 +670,40 @@ def trial_voice(reopen):
           events.push(read('start'));
         })()""")
         try:
-            tap(".mobile-nav-item[data-nav=notes]")
+            selector = ".mobile-nav-item[data-nav=notes]"
+            if during_scope:
+                x,y = phone.visible_box(selector)
+                phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
+                try:
+                    assert phone.dom("notesTouch.some(e=>e.type==='pointerdown' && e.trusted && e.target==='notes')")
+                    assert scope_gate("release") > 0
+                    # Use the WebView resource clock to prove the real HTTP
+                    # response arrived while the finger was down.
+                    response_at = phone.dom("""(async () => {
+                      const down = notesTouch.find(e => e.type==='pointerdown').at;
+                      const until = performance.now()+3000;
+                      while (performance.now()<until) {
+                        const r = performance.getEntriesByType('resource').find(e =>
+                          new URL(e.name).pathname==='/api/v1/workbench-snapshot/scope' &&
+                          performance.timeOrigin+e.responseEnd >= down);
+                        if (r) return performance.timeOrigin+r.responseEnd;
+                        await new Promise(requestAnimationFrame);
+                      }
+                    })()""")
+                    assert response_at
+                finally:
+                    phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd","touchPoints":[]})
+            else:
+                tap(selector)
             phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"notes button available")
         finally:
             trace = phone.dom("window.finishNotesTouch?.() || []")
             phone.report.setdefault("notes_first_touches", []).append(trace)
             phone.save_report()
+        if during_scope:
+            times = {e["type"]:e["at"] for e in trace}
+            assert times["pointerdown"] <= response_at <= times["pointerup"] + 1
+            phone.report["scope_response_at"] = response_at
         assert [e["target"] for e in trace if e["type"] in ("pointerdown","pointerup","click") and e["trusted"]] == ["notes"] * 3, trace
         phone.dom("""(() => {
           window.bridgeLog = [];
@@ -663,7 +720,7 @@ def trial_voice(reopen):
     screenshot("trial-typed-tags")
     for cross_day in (False, True):
         prefix = "prior-date-" if cross_day else ""
-        notes()
+        notes(during_scope=not cross_day)
         if cross_day:
             # Fail only the dated request receipt. Let the web bundle and Android
             # write their normal audio copies and perform their real retry logic.
@@ -701,7 +758,13 @@ def trial_voice(reopen):
             assert writes() == [] and not phone.dom("bridgeLog.some(e=>e.action==='ack')")
             assert phone.dom("window.__haoduoyuTextPending") == [key]
             folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
-            clip_hash = phone.sh(f"cd {folder} && sha256sum *.m4a").split()[0]
+            # A pre-warmed recorder can already own an unrelated temporary
+            # .m4a. Only a durable receipt identifies the failed note.
+            failed_receipt = phone.sh(f"cd {folder} && ls *.m4a.json").strip()
+            assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", failed_receipt)
+            meta = json.loads(phone.sh(f"cat {folder}/{failed_receipt}"))
+            assert meta["id"] == key and meta["textOnly"] is True
+            clip_hash = phone.sh(f"cd {folder} && sha256sum {failed_receipt[:-5]}").split()[0]
             screenshot("trial-receipt-storage-failed")
             phone.dom("restoreReceipt()")
             tap(".app-voice-retry")
@@ -716,7 +779,7 @@ def trial_voice(reopen):
         audio = receipt[:-5]
         digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
         if cross_day:
-            assert digest == clip_hash
+            assert receipt == failed_receipt and digest == clip_hash
             phone.report["receipt_storage_failure"] = {"puts":0,"ack":False,"same_audio":True}
             phone.save_report()
             # Only move the failed synthetic draft back one Beijing date. Neither
@@ -1175,7 +1238,7 @@ def widget_checks(apk, debug_apk, tests):
     public_start = len(phone.fixture_calls())
     phone.launch("widget", extra=phone.HOST)
     phone.wait_for_worker()
-    verify_214_assets("fresh_install")
+    verify_215_assets("fresh_install")
     assert not phone.report["failures"]
     timestamp = (Path(apk).parent / "build-time.txt").read_text().strip()
     local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))

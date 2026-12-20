@@ -172,11 +172,22 @@ if (loginTest) {
   environment.ANDROID_LONG_RECORDING = '1';
 }
 let rejectNextVoiceNote = false;
-let focusSummaryGate;
+let focusSummaryGate, scopeGate;
 let staticRoot = loginTest && process.env.PREVIOUS_ASSETS || assetDir;
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__notes_scope') {
+      const count = scopeGate?.count || 0;
+      if (url.searchParams.has('hold')) {
+        scopeGate = {...Promise.withResolvers(), count:0};
+      } else if (url.searchParams.has('release')) {
+        scopeGate?.resolve();
+        scopeGate = undefined;
+      }
+      outgoing.end(JSON.stringify({count}));
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__focus_summary') {
       const count = focusSummaryGate?.count || 0;
       if (url.searchParams.has('hold')) {
@@ -340,6 +351,10 @@ const server = createServer(async (incoming, outgoing) => {
         holdSuccessfulPath = null;
         interrupted['修雨伞'] = {path:url.pathname, period:payload.period, state:'committed'};
         await new Promise(resolve => { release = resolve; });
+      }
+      if (scopeGate && url.pathname === '/api/v1/workbench-snapshot/scope' && result.ok) {
+        scopeGate.count++;
+        await scopeGate.promise;
       }
       if (focusSummaryGate && url.pathname === '/api/v1/focus/summary' && result.ok) {
         focusSummaryGate.count++;
