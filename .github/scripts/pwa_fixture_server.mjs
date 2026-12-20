@@ -206,7 +206,7 @@ const server = createServer(async (incoming, outgoing) => {
     }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__disconnect') {
       outgoing.writeHead(204, {Connection: 'close'});
-      outgoing.end(() => server.closeIdleConnections());
+      outgoing.end(() => server.closeAllConnections());
       return;
     }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_expire') {

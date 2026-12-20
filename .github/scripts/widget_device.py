@@ -196,6 +196,14 @@ def assert_locked_shade(name):
     launcher(locked=True)
 
 
+def disconnect_device():
+    # adb reverse --remove prevents new connections but a pooled HTTP socket
+    # can still complete fresh requests on the runner after airplane mode.
+    phone.set_network(False)
+    with urlopen(Request(phone.HOST + "/__disconnect", method="POST")) as response:
+        assert response.status == 204
+
+
 def upgrade_shell(previous_apk, apk):
     def version():
         with urlopen(phone.HOST + "/sw.js") as response:
@@ -249,7 +257,7 @@ def upgrade_shell(previous_apk, apk):
     assert phone.sh("sha256sum " + audio).split()[0] == original["files"][0]["sha"]
     screenshot("211-before-upgrade")
     phone.sh(f"am force-stop {phone.PKG}")
-    phone.set_network(False)
+    disconnect_device()
     assert "Success" in phone.adb("install", "-r", apk, timeout=240)
     target_hash = installed_digest(apk)
     assert source_hash != target_hash
@@ -273,7 +281,7 @@ def upgrade_shell(previous_apk, apk):
     phone.dom("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
     phone.wait_value(active, new, "candidate shell activated")
     phone.sh(f"am force-stop {phone.PKG}")
-    phone.set_network(False)
+    disconnect_device()
     phone.launch("candidate shell offline restart")
     assert not phone.report["failures"]
     assert active() == new and phone.dom(build) == "212" and phone.dom("window.__recordingOwner()") == owner
@@ -301,7 +309,7 @@ def upgrade_shell(previous_apk, apk):
     phone.wait_value(synced, True, "212 authenticated and synchronized after reconnect")
     phone.wait_value(lambda: phone.dom(todo), True, "212 online todo")
     phone.sh(f"am force-stop {phone.PKG}")
-    phone.set_network(False)
+    disconnect_device()
     phone.launch("212 cached restart after full synchronization", extra=phone.HOST)
     assert not phone.report["failures"]
     assert active() == new and phone.dom(build) == "212" and phone.dom("window.__recordingOwner()") == owner
@@ -472,7 +480,7 @@ def trial_focus(reopen, expired_id):
 
     phone.wait_value(lambda: bool(phone.visible_box("#focus-panel [data-action=focus-start]")), True, "idle panel")
     cutoff = len(phone.fixture_calls())
-    phone.set_network(False)
+    disconnect_device()
     phone.wait_value(lambda: phone.dom("!navigator.onLine"), True, "page is offline")
     tap("#focus-panel [data-action=focus-start]")
     local = "document.querySelector('#focus-panel')?.textContent.includes('仅本机')"
@@ -603,7 +611,7 @@ def trial_voice(reopen):
         owner = phone.dom("window.__recordingOwner()")
         assert re.fullmatch("[0-9a-f]{64}", owner)
         phone.sh(f"am force-stop {phone.PKG}")
-        phone.set_network(False)
+        disconnect_device()
         phone.launch("signed-in cold start offline")
         assert not phone.report["failures"]
         phone.wait_value(lambda: phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller"), True, "cached signed-in shell")
@@ -802,9 +810,7 @@ def candidate_recording(login, expired_id):
     (OUT / "candidate-recording.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
     # Only the other tab knows about the logout. Cut every path to this fixture
     # before issuing the broadcast, including existing reverse-tunnel connections.
-    phone.set_network(False)
-    with urlopen(Request(phone.HOST + "/__disconnect", method="POST")) as response:
-        assert response.status == 204
+    disconnect_device()
     with urlopen(Request(phone.HOST + "/api/v1/auth/sign-out", method="POST",
                          headers={"Origin":phone.HOST, "X-Public-Business":"1"})) as response:
         assert response.status == 200
@@ -1086,10 +1092,14 @@ def widget_checks(apk, debug_apk, tests):
                                      "ended_from_notification":True}
     phone.save_report()
     # Keep the fixture on loopback; cutting the tunnel emulates loss of connectivity.
-    phone.set_network(False)
-    click(wait_node(lambda n: n.get("text") == "今日待办 · 1"))
+    disconnect_device()
+    cutoff = len(phone.fixture_calls())
+    open_daily(wait_node(lambda n: n.get("text") == "今日待办 · 1"), "offline workspace opened")
+    phone.wait_value(lambda: surface_prefs().find("./boolean[@name='stale']").get("value"), "true",
+                     "refresh marked cached data offline")
     phone.sh("input keyevent KEYCODE_HOME")
     wait_node(lambda n: n.get("text", "").startswith("上次更新 "))
+    assert not phone.fixture_calls()[cutoff:], "device reached fixture while offline"
     assert any(n.get("text") == "今日待办 · 1" for n in live_nodes())
     snap("desktop-offline")
     click(wait_node(lambda n: n.get("text", "").startswith("今日专注")))
@@ -1106,7 +1116,7 @@ def widget_checks(apk, debug_apk, tests):
 
     assert finished()
     # The compact footer has its own one-tap offline path, separate from the legacy dialog.
-    phone.set_network(False)
+    disconnect_device()
     click(widget_control("专注", "开始专注"))
     wait_node(lambda n: n.get("text") == "仅本机")
     click(widget_control("暂停"))
