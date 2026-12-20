@@ -600,8 +600,54 @@ def trial_voice(reopen):
         assert phone.tap_web(selector), selector
     def notes():
         reopen()
-        tap(".mobile-nav-item[data-nav=notes]")
-        phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"notes button available")
+        # Observe the very first touch, including a possible navigation
+        # replacement during login restoration. Never replay that gesture.
+        phone.dom("""(() => {
+          const selector = '.mobile-nav-item[data-nav=notes]';
+          const link = document.querySelector(selector);
+          const events = window.notesTouch = [];
+          const center = el => {
+            if (!el) return null;
+            const box = el.getBoundingClientRect();
+            return {x:box.left+box.width/2, y:box.top+box.height/2};
+          };
+          const describe = el => el?.closest('[data-nav]')?.dataset.nav || el?.id || el?.tagName;
+          const hit = p => p && describe(document.elementFromPoint(p.x,p.y));
+          const read = (type,e) => {
+            const target = document.querySelector(selector);
+            const voice = document.querySelector('#app-voice-button');
+            const p = center(target), button = center(voice);
+            return {type, at:Date.now(), original:link===target, p, hit:hit(p),
+              active:document.querySelector('.mobile-nav-item.active')?.dataset.nav,
+              target:describe(e?.target), trusted:e?.isTrusted, focus:document.activeElement?.tagName,
+              notes:!!document.querySelector('#daily-notes'), voice:!!voice, disabled:voice?.disabled,
+              button, buttonHit:hit(button), viewport:[innerHeight,visualViewport.height],
+              nav:[...document.querySelectorAll('.mobile-nav-item')].map(describe)};
+          };
+          const observe = e => events.push(read(e.type,e));
+          for (const type of ['pointerdown','pointerup','pointercancel','click'])
+            window.addEventListener(type,observe,{capture:true,once:true});
+          const observer = new MutationObserver(() => {
+            const next = read('render'), prev = events.at(-1);
+            if (events.length < 24 && ['original','active','notes','voice'].some(k=>prev[k]!==next[k]))
+              events.push(next);
+          });
+          observer.observe(document.body,{subtree:true,childList:true});
+          window.finishNotesTouch = () => {
+            observer.disconnect();
+            events.push(read('end'));
+            return events;
+          };
+          events.push(read('start'));
+        })()""")
+        try:
+            tap(".mobile-nav-item[data-nav=notes]")
+            phone.wait_value(lambda: bool(phone.visible_box("#app-voice-button")),True,"notes button available")
+        finally:
+            trace = phone.dom("window.finishNotesTouch?.() || []")
+            phone.report.setdefault("notes_first_touches", []).append(trace)
+            phone.save_report()
+        assert [e["target"] for e in trace if e["type"] in ("pointerdown","pointerup","click") and e["trusted"]] == ["notes"] * 3, trace
         phone.dom("""(() => {
           window.bridgeLog = [];
           window.addEventListener('haoduoyu:native-record', ({detail}) =>
