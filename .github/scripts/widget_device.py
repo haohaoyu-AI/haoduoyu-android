@@ -196,17 +196,61 @@ def assert_locked_shade(name):
     launcher(locked=True)
 
 
-def upgrade_shell():
+def upgrade_shell(previous_apk, apk):
     def version():
         with urlopen(phone.HOST + "/sw.js") as response:
             return re.search(r'"version":"([a-f0-9]{64})"', response.read().decode()).group(1)
     def active():
         return phone.dom("""caches.match('/__haoduoyu_sw_internal__/active')
             .then(r=>r?.json()).then(data=>data?.version)""")
+    phone.set_network(True)
+    def installed_digest(apk_path):
+        remote = phone.sh(f"pm path {phone.PKG}").strip().removeprefix("package:")
+        assert re.fullmatch(r"/data/app/[a-zA-Z0-9_.~=/+-]+/base.apk",remote)
+        with open(apk_path,"rb") as apk:
+            digest = hashlib.file_digest(apk, "sha256").hexdigest()
+        assert phone.sh("sha256sum " + remote).split()[0] == digest
+        return digest
+    phone.adb("install", previous_apk, timeout=240)
+    source_hash = installed_digest(previous_apk)
+    with urlopen(Request(phone.HOST + "/__widget_login", method="POST")) as response:
+        assert response.status == 204
+    build = "document.querySelector('meta[name=haoduoyu-web-build]')?.content"
     old = version()
     phone.launch("prior web shell", extra=phone.HOST)
     phone.wait_for_worker()
     phone.wait_value(active, old, "previous web shell ready")
+    assert phone.dom(build) == "211" and phone.dom("HaoduoyuApp.version") == "5.3.5"
+    assert phone.dom("!HaoduoyuApp.nativeTextOnly")
+    phone.wait_value(lambda: phone.dom("!!document.querySelector('.mobile-nav-item[data-nav=diary]')"), True, "211 signed in")
+    phone.wait_value(lambda: phone.dom("""(() => {
+      const saved = JSON.parse(localStorage.getItem('haoduoyu.session.v1'));
+      return !!(saved?.me?.login && saved.diaryPage && Array.isArray(saved.accounts) &&
+        document.querySelector('#todo-items')?.innerText.includes('整理本周选题清单'));
+    })()"""), True, "211 account and todo data synchronized")
+    owner = phone.dom("window.__recordingOwner()")
+    assert re.fullmatch("[0-9a-f]{64}", owner)
+    uid = phone.sh("cmd package list packages -U " + phone.PKG).strip()
+    assert "uid:" in uid
+    screenshot("211-before-upgrade")
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(False)
+    assert "Success" in phone.adb("install", "-r", apk, timeout=240)
+    target_hash = installed_digest(apk)
+    assert source_hash != target_hash
+    assert phone.sh("cmd package list packages -U " + phone.PKG).strip() == uid
+    phone.launch("upgraded APK offline with website 211", extra=phone.HOST)
+    assert not phone.report["failures"]
+    assert phone.dom(build) == "211" and phone.dom("HaoduoyuApp.version") == "5.3.5"
+    assert phone.dom("HaoduoyuApp.nativeTextOnly && Array.isArray(window.__haoduoyuTextPending)")
+    todo = "Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent).includes('整理本周选题清单')"
+    phone.wait_value(lambda: phone.dom(todo), True, "211 persisted todo offline after replacement")
+    assert active() == old and phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
+    assert phone.dom("window.__recordingOwner()") == owner
+    screenshot("211-after-apk-offline")
+    phone.set_network(True)
+    phone.wait_value(lambda: phone.dom("navigator.onLine && !!document.querySelector('.mobile-nav-item[data-nav=diary]')"),
+                     True, "211 session verified after reconnect")
     with urlopen(Request(phone.HOST + "/__upgrade_shell", method="POST")) as response:
         assert response.status == 204
     new = version()
@@ -217,18 +261,59 @@ def upgrade_shell():
     phone.set_network(False)
     phone.launch("candidate shell offline restart")
     assert not phone.report["failures"]
-    assert active() == new
+    assert active() == new and phone.dom(build) == "212" and phone.dom("window.__recordingOwner()") == owner
     phone.wait_value(lambda: phone.dom("!!navigator.serviceWorker.controller && !navigator.onLine && !!document.querySelector('.nav-record')"),
                      True, "upgraded cached page opened offline")
     with urlopen(phone.HOST + "/app.js") as response:
         digest = hashlib.sha256(response.read()).hexdigest()
     assert phone.dom("""fetch('/app.js').then(r=>r.arrayBuffer()).then(b=>crypto.subtle.digest('SHA-256',b))
         .then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''))""") == digest
+    phone.wait_value(lambda: phone.dom(todo), True, "211 todo retained immediately after 212 activation")
     screenshot("upgraded-offline")
-    phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest}
+    phone.report["upgrade_immediate"] = {"from":old, "to":new, "installed_sha256":[source_hash,target_hash],
+        "same_uid":True, "offline_app_sha256":digest, "offline_todo":True}
     phone.save_report()
-    phone.sh(f"am force-stop {phone.PKG}")
+    cutoff = len(phone.fixture_calls())
     phone.set_network(True)
+    phone.wait_value(lambda: phone.dom("navigator.onLine && !!document.querySelector('.mobile-nav-item[data-nav=diary]')"),
+                     True, "212 session verified after reconnect")
+    assert phone.dom("window.__recordingOwner()") == owner
+    screenshot("212-reconnected")
+    def synced():
+        calls = phone.fixture_calls()[cutoff:]
+        return all(any(c["method"] == "GET" and c["status"] == 200 and c["path"].split("?")[0] == path
+                       for c in calls) for path in ("/api/v1/auth/me","/api/v1/todos"))
+    phone.wait_value(synced, True, "212 authenticated and synchronized after reconnect")
+    phone.wait_value(lambda: phone.dom(todo), True, "212 online todo")
+    phone.sh(f"am force-stop {phone.PKG}")
+    phone.set_network(False)
+    phone.launch("212 cached restart after full synchronization", extra=phone.HOST)
+    assert not phone.report["failures"]
+    assert active() == new and phone.dom(build) == "212" and phone.dom("window.__recordingOwner()") == owner
+    assert phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
+    phone.wait_value(lambda: phone.dom(todo), True, "212 synchronized todo available offline")
+    screenshot("212-synced-offline")
+    phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
+        "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.5 candidate"],
+        "same_uid":True, "same_owner":True, "offline_versions":[211,212]}
+    phone.save_report()
+
+
+
+def fresh_install(apk, debug_apk, tests):
+    phone.set_network(True)
+    # Restore the candidate fixture even if the upgrade assertions failed
+    # before switching versions. The upgrade failure is still fatal.
+    with urlopen(Request(phone.HOST + "/__upgrade_shell", method="POST")) as response:
+        assert response.status == 204
+    phone.sh(f"am force-stop {phone.PKG}")
+    # Only this throwaway emulator's synthetic upgrade sequence is complete.
+    # Run the original fresh-install assertions with no previous APK data.
+    if phone.sh(f"pm path {phone.PKG}", check=False).strip().startswith("package:"):
+        assert "Success" in phone.adb("uninstall", phone.PKG)
+    with urlopen(Request(phone.HOST + "/__widget_public", method="POST")) as response:
+        assert response.status == 204
+    widget_checks(apk, debug_apk, tests)
 
 
 def trial_web(reopen):
@@ -310,63 +395,106 @@ def trial_web(reopen):
                      True, "editor kept tags")
     assert phone.dom("bridgeLog") == []
     screenshot("trial-typed-tags")
-    notes()
-    with urlopen(Request(phone.HOST + "/__fail_voice_note", method="POST")) as response:
-        assert response.status == 204
-    since = len(phone.fixture_calls())
-    x, y = phone.visible_box("#app-voice-button")
-    phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":x,"y":y}]})
-    try:
-        phone.wait_value(lambda: phone.dom("bridgeLog.filter(e=>e.action==='start' && e.textOnly).length"),
-                         1, "hold requested textOnly")
-        time.sleep(2.5)
-        screenshot("trial-holding")
-    finally:
-        phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
-    key = phone.dom("bridgeLog.find(e=>e.action==='start').id")
-    path = "/api/v1/note-entries/" + key
-    def writes():
-        return [c["status"] for c in phone.fixture_calls()[since:] if c["path"] == path and c["method"] == "PUT"]
-    phone.wait_value(writes,[503],"first real save failed")
-    phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")),True,"real retry offered")
-    assert phone.dom("window.__haoduoyuTextPending") == [key]
-    assert not phone.dom("bridgeLog.some(e=>e.action==='ack')")
-    screenshot("trial-save-failed")
-    folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
-    receipt = phone.sh(f"cd {folder} && ls *.m4a.json").strip()
-    assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", receipt)
-    audio = receipt[:-5]
-    digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
-    # Preserve the same server session. No test login or new grant between failure and retry.
-    owner = phone.dom("window.__recordingOwner()")
-    assert re.fullmatch("[0-9a-f]{64}", owner)
-    phone.sh(f"am force-stop {phone.PKG}")
-    phone.set_network(False)
-    phone.launch("signed-in cold start offline")
-    assert not phone.report["failures"]
-    phone.wait_value(lambda: phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller"), True, "cached signed-in shell")
-    phone.wait_value(lambda: phone.dom("window.__recordingOwner()"), owner, "offline identity preserved")
-    assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
-    screenshot("trial-offline-restart")
-    phone.set_network(True)
-    phone.wait_value(lambda: phone.dom("navigator.onLine && window.__recordingOwner()"), owner, "same owner after reconnect")
-    phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [key], "reopened id restored")
-    phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")), True, "real retry after restart")
-    assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
-    phone.dom("""window.trialActions = []; window.addEventListener('haoduoyu:native-record', ({detail}) =>
-      trialActions.push([detail.id,detail.action]))""")
-    tap(".app-voice-retry")
-    phone.wait_value(writes,[503,200],"same id successfully saved")
-    phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [], "saved note acknowledged")
-    assert phone.dom("trialActions.filter(e=>['retry','ack'].includes(e[1]))") == [[key,"retry"],[key,"ack"]]
-    assert phone.sh(f"cd {folder} && test ! -e {audio} && test ! -e {receipt} && echo cleared").strip() == "cleared"
-    calls = phone.fixture_calls()[since:]
-    assert any(c["path"] == "/api/v1/speech/transcribe" and c["sameOwner"] and c["audioBytes"] > 128 for c in calls)
-    assert not any(c["path"].startswith("/api/v1/recordings") and c["method"] != "GET" for c in calls)
-    screenshot("trial-save-retried")
-    phone.report["trial_voice"] = {"web_commit":os.environ["WEB_COMMIT"],"tap_opened_editor_with_tags":True,
-        "text_only":True,"cold_offline_owner_restored":True,"same_audio_after_restart":True,"save_status":writes(),"retry_then_ack":True,"audio_removed":True}
-    phone.save_report()
+    for cross_day in (False, True):
+        prefix = "prior-date-" if cross_day else ""
+        notes()
+        with urlopen(Request(phone.HOST + "/__fail_voice_note", method="POST")) as response:
+            assert response.status == 204
+        since = len(phone.fixture_calls())
+        x, y = phone.visible_box("#app-voice-button")
+        phone.web_command("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":x,"y":y}]})
+        try:
+            phone.wait_value(lambda: phone.dom("bridgeLog.filter(e=>e.action==='start' && e.textOnly).length"),
+                             1, "hold requested textOnly")
+            time.sleep(2.5)
+            screenshot(prefix + "trial-holding")
+        finally:
+            phone.web_command("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+        key = phone.dom("bridgeLog.find(e=>e.action==='start').id")
+        path = "/api/v1/note-entries/" + key
+        def writes():
+            return [c["status"] for c in phone.fixture_calls()[since:] if c["path"] == path and c["method"] == "PUT"]
+        phone.wait_value(writes,[503],"first real save failed")
+        phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")),True,"real retry offered")
+        assert phone.dom("window.__haoduoyuTextPending") == [key]
+        assert not phone.dom("bridgeLog.some(e=>e.action==='ack')")
+        screenshot(prefix + "trial-save-failed")
+        folder = f"/data/user/0/{phone.PKG}/no_backup/voice-fixture"
+        receipt = phone.sh(f"cd {folder} && ls *.m4a.json").strip()
+        assert re.fullmatch(r"voice-[a-zA-Z0-9_-]+[.]m4a[.]json", receipt)
+        audio = receipt[:-5]
+        digest = phone.sh(f"cd {folder} && sha256sum {audio}").split()[0]
+        if cross_day:
+            # Only move the failed synthetic draft back one Beijing date. Neither
+            # the device clock nor the Worker's validation rules are changed.
+            assert phone.dom("""(async id => {
+                const names = (await indexedDB.databases()).map(x=>x.name);
+                const name = names.includes('haoduoyu-native-recordings-212') ?
+                  'haoduoyu-native-recordings-212' : 'haoduoyu-native-recordings';
+                const db = await new Promise((resolve,reject) => {
+                  const open = indexedDB.open(name);
+                  open.onsuccess = () => resolve(open.result);
+                  open.onerror = () => reject(open.error);
+                });
+                try {
+                  return await new Promise((resolve,reject) => {
+                    const tx = db.transaction('recordings','readwrite');
+                    const store = tx.objectStore('recordings'), get = store.get(id);
+                    let changed = false;
+                    get.onsuccess = () => {
+                      const row = get.result;
+                      if (!row?.blob?.size || !row.date || row.saved || !row.text) return;
+                      row.date = new Date(Date.parse(row.date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+                      store.put(row);
+                      changed = true;
+                    };
+                    tx.oncomplete = () => resolve(changed);
+                    tx.onabort = () => reject(tx.error);
+                  });
+                } finally { db.close(); }
+            })(""" + json.dumps(key) + ")")
+        # Preserve the same server session. No test login or new grant between failure and retry.
+        owner = phone.dom("window.__recordingOwner()")
+        assert re.fullmatch("[0-9a-f]{64}", owner)
+        phone.sh(f"am force-stop {phone.PKG}")
+        phone.set_network(False)
+        phone.launch("signed-in cold start offline")
+        assert not phone.report["failures"]
+        phone.wait_value(lambda: phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller"), True, "cached signed-in shell")
+        phone.wait_value(lambda: phone.dom("window.__recordingOwner()"), owner, "offline identity preserved")
+        assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
+        screenshot(prefix + "trial-offline-restart")
+        phone.set_network(True)
+        phone.wait_value(lambda: phone.dom("navigator.onLine && window.__recordingOwner()"), owner, "same owner after reconnect")
+        phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [key], "reopened id restored")
+        phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")), True, "real retry after restart")
+        assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest and writes() == [503]
+        phone.dom("""window.trialActions = []; window.addEventListener('haoduoyu:native-record', ({detail}) =>
+          trialActions.push([detail.id,detail.action]))""")
+        tap(".app-voice-retry")
+        if cross_day:
+            phone.wait_value(writes,[503,400],"prior day rejected by real Worker")
+            phone.wait_value(lambda: bool(phone.visible_box(".app-voice-retry")), True, "prior date can be retried")
+            assert phone.dom("window.__haoduoyuTextPending") == [key]
+            assert phone.sh(f"cd {folder} && sha256sum {audio}").split()[0] == digest
+            assert not phone.dom("trialActions.some(e=>e[1]==='ack')")
+            tap(".app-voice-retry")
+        phone.wait_value(writes,[503,400,200] if cross_day else [503,200],"same id successfully saved")
+        phone.wait_value(lambda: phone.dom("window.__haoduoyuTextPending"), [], "saved note acknowledged")
+        assert phone.dom("trialActions.filter(e=>['retry','ack'].includes(e[1]))") == [[key,"retry"]] * (2 if cross_day else 1) + [[key,"ack"]]
+        assert phone.sh(f"cd {folder} && test ! -e {audio} && test ! -e {receipt} && echo cleared").strip() == "cleared"
+        calls = phone.fixture_calls()[since:]
+        assert any(c["path"] == "/api/v1/speech/transcribe" and c["sameOwner"] and c["audioBytes"] > 128 for c in calls)
+        assert not any(c["path"].startswith("/api/v1/recordings") and c["method"] != "GET" for c in calls)
+        assert [c["path"] for c in calls if c["path"].startswith("/api/v1/note-entries/") and
+                c["method"] == "PUT" and 200 <= c["status"] < 300] == [path]
+        if cross_day:
+            dates = [c["date"] for c in calls if c["path"] == path and c["method"] == "PUT"]
+            assert dates[1] < dates[0] <= dates[2]
+        screenshot(prefix + "trial-save-retried")
+        phone.report["trial_voice_prior_date" if cross_day else "trial_voice"] = {"web_commit":os.environ["WEB_COMMIT"],"tap_opened_editor_with_tags":True,
+            "text_only":True,"cold_offline_owner_restored":True,"same_audio_after_restart":True,"save_status":writes(),"retry_then_ack":True,"audio_removed":True}
+        phone.save_report()
 
 
 def text_only_recovery(reopen):
@@ -623,7 +751,7 @@ def candidate_recording(login):
     text_only_recovery(reopen)
 
 
-def main(apk, debug_apk, tests):
+def main(previous_apk, apk, debug_apk, tests):
     OUT.mkdir(parents=True, exist_ok=True)
     badging = (OUT / "apk-badging.txt").read_text()
     phone.PKG = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
@@ -631,6 +759,28 @@ def main(apk, debug_apk, tests):
     phone.root_adb()
     phone.sh("wm size 1080x1920")
     phone.sh("wm density 360")
+    errors = []
+    try:
+        upgrade_shell(previous_apk, apk)
+    except Exception as error:
+        errors.append(error)
+        screenshot("upgrade-failure")
+        phone.report["upgrade_failure"] = {"type":type(error).__name__, "launches":phone.report["failures"]}
+        phone.report["failures"] = []
+        phone.save_report()
+    try:
+        fresh_install(apk, debug_apk, tests)
+    except Exception as error:
+        errors.append(error)
+    if "upgrade_failure" in phone.report:
+        phone.report["failures"][:0] = phone.report["upgrade_failure"]["launches"]
+    if errors:
+        phone.report["failed_checks"] = [type(error).__name__ for error in errors]
+        phone.save_report()
+        raise ExceptionGroup("Upgrade and fresh install checks", errors)
+
+
+def widget_checks(apk, debug_apk, tests):
     phone.adb("install", "-r", apk)
     phone.adb("install", "-r", debug_apk)
     phone.adb("install", "-r", "-t", tests)
@@ -661,7 +811,6 @@ def main(apk, debug_apk, tests):
     assert len(created) == 1, created
     with urlopen(phone.HOST + "/__fixture") as fixture:
         todo_id = json.load(fixture)["todos"][0]["id"]
-    upgrade_shell()
     focus_id = str(uuid4())
     with urlopen(Request(phone.HOST + "/api/v1/focus/sessions",
                          data=json.dumps({"id":focus_id, "todo_id":todo_id, "todo_text":"跨设备合成专注", "planned_minutes":25}).encode(),

@@ -188,6 +188,14 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.end();
       return;
     }
+    if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_public') {
+      syntheticSession = undefined;
+      delete environment.LOGIN_REQUIRED;
+      delete environment.DIARY_PAGE;
+      outgoing.writeHead(204);
+      outgoing.end();
+      return;
+    }
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';

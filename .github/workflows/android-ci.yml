@@ -600,8 +600,8 @@ jobs:
     env:
       # Trial 141 web, including tap-to-type, hold-to-talk and native text-only recovery.
       # lecture-walkthrough keeps the previous website for upgrade compatibility.
-      WEB_COMMIT: 8df9c3230539ba67761c9690ac724e24127afdbb
-      OLD_WEB_COMMIT: 1067fef07e3fdbfcce485dba9c413e74889bfcc4
+      WEB_COMMIT: 020e08bbdbec107cb067f30f8a6f81533e763771
+      OLD_WEB_COMMIT: 0cba31e1b2ea282c4e0f3aa16eca27962091b43b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -621,6 +621,13 @@ jobs:
         with:
           name: cloud-preview
           path: ${{ runner.temp }}/candidate
+      - name: Verify signed Android 5.3.5 for the website 211 upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download v5.3.5 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.3.5.apk
+          echo "59318c888c904184e8030f265bedbe2eda692871628db7a8691ca725c698b803  haoduoyu-android-5.3.5.apk" | sha256sum -c -
       - name: Record the identity of the delivered APK
         run: |
           cd "$RUNNER_TEMP/candidate"
@@ -675,7 +682,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -allow-host-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/widget_device.py ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
+          script: python .github/scripts/widget_device.py ${{ runner.temp }}/haoduoyu-android-5.3.5.apk ${{ runner.temp }}/candidate/app-cloudPreview.apk ${{ runner.temp }}/tests/debug/app-debug.apk ${{ runner.temp }}/tests/androidTest/debug/app-debug-androidTest.apk
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
       - uses: actions/upload-artifact@v4
