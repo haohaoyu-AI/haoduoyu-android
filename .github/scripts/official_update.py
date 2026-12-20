@@ -133,7 +133,14 @@ if phase == "v5.3.6":
     wait(lambda: "versionName=5.3.6" in shell("dumpsys package " + PKG))
     installed("5.3.6")
     assert package_id() == uid
+    assert pref("first-offline-draft") == draft
+    print("Installed APK has same UID and original offline draft on disk", flush=True)
+    # Recreate the same offline launch as the baseline. A connected network
+    # with a refused proxy request is not Android's offline state.
     shell(f"am force-stop {PKG}")
+    shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable")
+    wait(lambda: "Active default network: none" in shell("dumpsys connectivity") or
+         "Active default network: null" in shell("dumpsys connectivity"), 30)
     launch()
     assert wait(draft_field,45)["text"] == "synthetic535"
     assert pref("first-offline-draft") == draft
