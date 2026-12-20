@@ -824,6 +824,9 @@ def candidate_recording(login, expired_id):
     reopen()
     owner = phone.dom("fetch('/api/v1/auth/me').then(r=>r.json()).then(x=>x.data.recordingScope)")
     assert re.fullmatch("[0-9a-f]{64}", owner)
+    phone.wait_value(lambda: phone.dom("""Array.from(document.querySelectorAll('#todo-items .daily-todo-text'))
+        .filter(n => n.textContent === '模拟器新增待办').length"""), 1, "website todo restored after login")
+    phone.report["public_todo_restored_after_login"] = True
     phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item[data-nav=diary]')), True, "diary available")
     phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item.library-link')), True, "library available")
     nav = phone.dom("""(() => {
@@ -1131,9 +1134,21 @@ def widget_checks(apk, debug_apk, tests):
     local = datetime.fromisoformat(timestamp.replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
     # Since 5.2.4: the App no longer appends "发布于 …（北京时间）"; the website alone writes the label.
     assert local.year >= 2026
-    phone.wait_value(lambda: phone.dom("(t => t.includes('5.3.6') && !t.includes('发布于') && !t.includes('构建于'))"
-                                      "(document.querySelector('.mobile-build-info')?.textContent || '')"),
-                     True, "version label without release time")
+    def version_label():
+        status = phone.dom("""(() => {
+          const label = document.querySelector('.mobile-build-info');
+          const text = label?.textContent || '';
+          return {text, app:window.HaoduoyuApp?.version, ready:document.readyState,
+            visible:!!label?.getClientRects().length, today:!!document.querySelector('#todo-form'),
+            loginForm:!!document.querySelector('#login-form'), bodyHeight:document.body.offsetHeight,
+            valid:text.includes('5.3.6') && !text.includes('发布于') && !text.includes('构建于')};
+        })()""")
+        phone.report["fresh_version"] = status
+        return status["valid"] and status["visible"]
+    try:
+        phone.wait_value(version_label, True, "visible version label without release time")
+    finally:
+        phone.save_report()
     snap("app-version-time")
     phone.dom("document.querySelector('[data-nav=settings]').click()")
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#android-today-settings')"), True, "settings")
@@ -1194,9 +1209,9 @@ def widget_checks(apk, debug_apk, tests):
     click(wait_node(lambda n: n.get("text") == "今日待办 · 2"))
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#todo-form')"), True, "daily page")
     # The form also exists in the identity-checking shell. Let the actual
-    # signed-in list mount before focusing the input that belongs to it.
+    # public workspace list mount before focusing the input that belongs to it.
     phone.wait_value(lambda: phone.dom("""Array.from(document.querySelectorAll('#todo-items .daily-todo-text'))
-        .some(n => n.textContent === '回复编辑的排期邮件')"""), True, "authenticated todo list restored")
+        .some(n => n.textContent === '回复编辑的排期邮件')"""), True, "public todo list restored")
     assert phone.fill_web("#todo-text", "模拟器新增待办")
     phone.hide_keyboard()
     assert phone.tap_web("#todo-form button[type=submit]")

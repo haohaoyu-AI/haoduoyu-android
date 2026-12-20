@@ -204,6 +204,10 @@ const server = createServer(async (incoming, outgoing) => {
       syntheticSession = undefined;
       delete environment.LOGIN_REQUIRED;
       delete environment.DIARY_PAGE;
+      // The synthetic owner-only recording grant cannot be issued for the
+      // public widget scenario. Restore both flags with the actual test login.
+      delete environment.ANDROID_LONG_RECORDING;
+      delete environment.RECORDING_LIBRARY;
       outgoing.writeHead(204);
       outgoing.end();
       return;
@@ -211,6 +215,8 @@ const server = createServer(async (incoming, outgoing) => {
     if (loginTest && incoming.method === 'POST' && url.pathname === '/__widget_login') {
       syntheticSession = await app.login();
       environment.LOGIN_REQUIRED = '1';
+      environment.ANDROID_LONG_RECORDING = '1';
+      environment.RECORDING_LIBRARY = '1';
       environment.DIARY_PAGE = '1';
       outgoing.writeHead(204);
       outgoing.end();
