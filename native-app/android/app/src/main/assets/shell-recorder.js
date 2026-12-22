@@ -14,6 +14,17 @@ if (connected) (() => {
       return me?.login === true ? me.recordingScope : '';
     } catch { return ''; }
   };
+  // Cloud captions only run while the owner can see the words. A website without them has no
+  // receiver and gets no message.
+  window.__phoneShowing = id => Boolean(take && take.id === id && !collapsed && find('#phone-pause') && !find('#phone-words')?.hidden);
+  let shownFor;
+  function tellShowing() {
+    if (typeof window.__phoneCloudCaptions !== 'function') return;
+    const now = window.__phoneShowing(take.id) ? take.id : '';
+    if (now === shownFor) return;
+    shownFor = now;
+    port.postMessage(JSON.stringify({type:'cloud-captions', v:1, action:'showing', pageOwner:window.__recordingOwner()}));
+  }
   const clock = ms => new Date(ms).toISOString().slice(ms >= 3600000 ? 11 : 14, 19);
   const put = (element, text) => { if (element && element.textContent !== text) element.textContent = text; };
   function paint() {
@@ -67,6 +78,7 @@ if (connected) (() => {
     put(pause, take.paused ? '继续' : '暂停');
     pause.disabled = take.finishing;
     paintWords(bar);
+    tellShowing();
   }
   function paintLevel(bar) {
     const bars = bar.querySelector('#phone-level').children;

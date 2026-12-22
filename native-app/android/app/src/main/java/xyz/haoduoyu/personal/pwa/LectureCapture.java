@@ -23,9 +23,11 @@ final class LectureCapture {
     private final FileSaver saver;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     interface Preview {
-        void offer(String id, byte[] pcm, int count);
+        /** On the capture thread. "at" is the position of the first sample in this capture. */
+        void offer(String id, byte[] pcm, int count, long at);
     }
-    volatile Preview preview;
+    // The phone's own recognizer, and the website while it listens. Neither can stop the other.
+    volatile Preview preview, cloud;
     volatile int level;
     volatile boolean stop;
     volatile long elapsed;
@@ -134,9 +136,14 @@ final class LectureCapture {
             }
             feed(buffer, size);
             level = Math.max(CaptionSignal.level(buffer, size), level * 7 / 8);
+            Preview online = cloud;
+            if (online != null) {
+                try { online.offer(id, buffer, size, samples); }
+                catch (RuntimeException unavailable) { if (cloud == online) cloud = null; }
+            }
             Preview sink = preview;
             if (sink != null) {
-                try { sink.offer(id, buffer, size); }
+                try { sink.offer(id, buffer, size, samples); }
                 catch (RuntimeException unavailable) { if (preview == sink) preview = null; }
             }
             samples += size / 2;

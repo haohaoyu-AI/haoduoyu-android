@@ -41,8 +41,21 @@ public class LectureCaptionsTest {
 
     static final class FakeService extends ContextWrapper {
         int starts, resets, frames;
-        boolean hang;
+        boolean hang, complete;
         String words = "";
+        // A busy decoder: keep one answer back until release().
+        boolean hold;
+        private Messenger waiting;
+        void release() throws android.os.RemoteException {
+            hold = false;
+            answer(waiting);
+        }
+        private void answer(Messenger client) throws android.os.RemoteException {
+            Message ack = Message.obtain();
+            ack.getData().putString("text", words);
+            ack.getData().putBoolean("complete", complete);
+            client.send(ack);
+        }
         FakeService() { super(RuntimeEnvironment.getApplication()); }
         @Override public Context getApplicationContext() { return this; }
         @Override public boolean bindService(Intent intent, ServiceConnection conn, int flags) {
@@ -51,10 +64,9 @@ public class LectureCaptionsTest {
                 if (msg.getData().getBoolean("restart")) resets++;
                 assertEquals(2048, msg.getData().getByteArray("pcm").length);
                 frames++;
-                if (!hang) {
-                    Message ack = Message.obtain();
-                    ack.getData().putString("text", words);
-                    try { msg.replyTo.send(ack); }
+                waiting = msg.replyTo;
+                if (!hang && !hold) {
+                    try { answer(msg.replyTo); }
                     catch (android.os.RemoteException e) { throw new AssertionError(e); }
                 }
                 return true;
@@ -77,9 +89,10 @@ public class LectureCaptionsTest {
     /** Deliver in uneven pieces, as the microphone does. Stops where the preview was let go. */
     private void feed(LectureCapture capture, CaptionSignalTest.Sound sound, int frames) {
         for (int i = 0; i < frames && capture.preview != null; i++) {
+            long at = (long) next * CaptionSignalTest.BLOCK;
             byte[] pcm = sound.block(next++);
-            capture.preview.offer(capture.id, pcm, 512);
-            capture.preview.offer(capture.id, java.util.Arrays.copyOfRange(pcm, 512, pcm.length), pcm.length - 512);
+            capture.preview.offer(capture.id, pcm, 512, at);
+            capture.preview.offer(capture.id, java.util.Arrays.copyOfRange(pcm, 512, pcm.length), pcm.length - 512, at + 256);
             // The real queue holds 16 s. Let the decoder answer as it goes.
             if (i % 16 == 15) shadowOf(Looper.getMainLooper()).idle();
         }

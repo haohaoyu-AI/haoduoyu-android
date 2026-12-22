@@ -33,6 +33,41 @@ public final class LectureService extends Service {
         return recording(id) ? live.captions.snapshot() : null;
     }
 
+    // The page in front, for cloud captions only. Its trouble must never reach the recording.
+    private static CloudCaptions page;
+    static void connect(CloudCaptions next) { page = next; }
+    static void disconnect(CloudCaptions old) { if (page == old) page = null; }
+
+    private static void endCloud(String reason) {
+        try { if (page != null) page.end(reason); }
+        catch (RuntimeException ignored) { /* Letting go of the captions ends it as well. */ }
+    }
+
+    private static void tellCloud() {
+        try { if (page != null) page.changed(); }
+        catch (RuntimeException ignored) { /* The page asks again when it returns. */ }
+    }
+
+    static final CloudCaptions.Recorder CLOUD = new CloudCaptions.Recorder() {
+        @Override public JSONObject take() {
+            if (live == null || !live.store.owns(live.store.read(live.id))) return LectureStore.obj("id", JSONObject.NULL);
+            return LectureStore.obj("id", live.id, "state", live.finishing ? "finishing" :
+                    live.capture != null && !live.capture.stop ? "recording" : "paused");
+        }
+        @Override public boolean open(CloudTap tap) {
+            if (!recording(tap.id) || live.capture.stop || live.finishing || !live.store.owns(live.store.read(live.id)))
+                return false;
+            live.captions.startCloud(live.capture, tap);
+            return true;
+        }
+        @Override public void words(CloudTap tap, int first, java.util.List<String> lines, String tail, long covered) {
+            if (live != null) live.captions.cloudWords(tap, first, lines, tail, covered);
+        }
+        @Override public void close(CloudTap tap, long covered) {
+            if (live != null) live.captions.endCloud(tap, covered);
+        }
+    };
+
     static void retryCaptions(String id) {
         if (recording(id)) live.captions.retry();
     }
@@ -74,8 +109,11 @@ public final class LectureService extends Service {
         if (finish) store.update(id, "finishing", true);
         if (owns(id)) {
             live.finishing |= finish;
-            if (live.capture != null) live.capture.stop = true;
-            else if (finish) live.complete();
+            if (live.capture != null) {
+                live.capture.stop = true;
+                endCloud(live.finishing ? "finished" : "paused");
+                tellCloud();
+            } else if (finish) live.complete();
         } else if (finish) {
             store.recover(id);
             if (!running()) store.app.getSystemService(NotificationManager.class).cancel(LectureInterruption.NOTICE);
@@ -125,6 +163,7 @@ public final class LectureService extends Service {
             finally { main.post(() -> stopped(active)); }
         }, "lecture-aac").start();
         tick.run();
+        tellCloud();
     }
 
     private final Runnable tick = new Runnable() {
@@ -159,9 +198,12 @@ public final class LectureService extends Service {
 
     private void stopped(LectureCapture active) {
         main.removeCallbacks(tick);
+        // Before the draft is read below.
+        if (live == this) endCloud(finishing || active.elapsed >= LectureStore.LIMIT ? "finished" : "paused");
         captions.detach();
         capture = null;
         if (live != this) return;
+        tellCloud();
         try {
             JSONObject row = store.read(id);
             if (!store.owns(row)) { shutdown(); return; }
@@ -207,6 +249,7 @@ public final class LectureService extends Service {
         live = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        tellCloud();
     }
 
     @Override public void onDestroy() {
@@ -216,6 +259,7 @@ public final class LectureService extends Service {
         if (live == this) {
             interruption.cancel();
             live = null;
+            tellCloud();
         }
         super.onDestroy();
     }

@@ -51,7 +51,11 @@ public class LectureEncodingTest {
             ByteArrayOutputStream device = new ByteArrayOutputStream(speech.length);
             int[] offset = {0};
             int[] previewCalls = {0};
-            encoder.preview = (key, pcm, count) -> {
+            // A page that never takes a single piece, for three hours. The files below must not notice.
+            CloudTap ignored = new CloudTap(id, UUID.randomUUID().toString());
+            encoder.cloud = ignored;
+            encoder.preview = (key, pcm, count, at) -> {
+                assertEquals(0, at);
                 assertEquals(id, key);
                 assertTrue(count > 0);
                 for (int i = 0; i < count; i++) assertEquals(speech[i], pcm[i]);
@@ -75,6 +79,14 @@ public class LectureEncodingTest {
                 return count;
             });
             assertEquals(1, previewCalls[0]);
+            assertSame("One listener failing must not remove the other", ignored, encoder.cloud);
+            assertEquals(0, ignored.base());
+            assertTrue(ignored.taken() > 10000L * LectureCapture.RATE);
+            int kept = 0;
+            long last = -1;
+            for (CloudTap.Chunk chunk; (chunk = ignored.poll()) != null; kept++) last = chunk.seq;
+            assertEquals(CloudTap.RING, kept);
+            assertEquals(ignored.taken() / CloudTap.SAMPLES - 1, last);
             assertEquals("", encoder.reason);
             assertTrue(firstSave[0] >= 3800);
             try (FileOutputStream stream = app.openFileOutput("slow-save.txt", Context.MODE_PRIVATE)) {

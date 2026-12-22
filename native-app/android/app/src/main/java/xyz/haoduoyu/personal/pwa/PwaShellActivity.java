@@ -116,6 +116,7 @@ public final class PwaShellActivity extends Activity {
             throw new IllegalStateException("Missing packaged readiness check", missing);
         }
         openVoiceStore();
+        LectureService.connect(cloud);
         buildLayout();
         drafts = new FirstOfflinePage.DraftStore(this);
         fallback = new FirstOfflinePage(this, drafts, FirstOfflinePage.Palette.fallback(), retry::run);
@@ -270,6 +271,7 @@ public final class PwaShellActivity extends Activity {
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
                 + ",releaseTime:" + JSONObject.quote(BuildConfig.RELEASE_TIME)
+                + ",...(connected ? {cloudCaptions:" + CloudCaptions.VERSION + "} : {})"
                 + "}),writable:false,configurable:false});"
                 + recorderScript + "\n"
                 + "window.dispatchEvent(new Event('haoduoyu-app-ready')); })()";
@@ -291,6 +293,7 @@ public final class PwaShellActivity extends Activity {
                                     if ("bind".equals(data.optString("action"))) bindRecorder(data);
                                     else lectureCommand(data);
                                 }
+                                else if ("cloud-captions".equals(data.optString("type"))) cloud.command(data);
                                 else if ("preview".equals(data.optString("type"))
                                         && resumed && hasMicrophone() && !LectureService.running()) {
                                     if ("start".equals(data.optString("action"))) {
@@ -555,6 +558,23 @@ public final class PwaShellActivity extends Activity {
         lectureFallback = null;
     }
 
+    // The website's own switch, off by default. A page that never asks costs nothing here.
+    private final CloudCaptions cloud = new CloudCaptions(handler, new CloudCaptions.Page() {
+        @Override public String owner() {
+            return resumed && trustedPage() && !lectureScope.isEmpty() ? recordingOwner : "";
+        }
+        @Override public void send(JSONObject event, java.util.function.Consumer<String> answer) {
+            if (!trustedPage()) return;
+            String value = event.toString();
+            // Only the page knows whether its recorder is open with the words showing.
+            if ("take".equals(event.optString("event"))) value = "Object.assign(" + value
+                    + ",{showing:window.__phoneShowing?.(" + JSONObject.quote(event.optString("id")) + ")===true})";
+            web.evaluateJavascript("location.origin===" + JSONObject.quote(loopbackTest() ? SyntheticBackend.LOOPBACK : LiveSite.ORIGIN)
+                    + " && window.__recordingOwner?.()===" + JSONObject.quote(recordingOwner)
+                    + " && window.__phoneCloudCaptions?.(" + value + ")", answer == null ? null : answer::accept);
+        }
+    }, LectureService.CLOUD);
+
     // Website 177 exposes the same public-business account ID across logins.
     // Pair the lecture grant with the current signed-in recording owner.
     private int binding;
@@ -573,7 +593,9 @@ public final class PwaShellActivity extends Activity {
                 lectureCommand(LectureStore.obj("action", "logout"));
                 return;
             }
-            recordingOwner = value.substring(1, 65);
+            String next = value.substring(1, 65);
+            if (!next.equals(recordingOwner)) cloud.end("owner");
+            recordingOwner = next;
             voice.owner(recordingOwner);
             publishTextPending();
             resumeVoiceDelivery();
@@ -590,6 +612,7 @@ public final class PwaShellActivity extends Activity {
                 // redraw the launcher even when the next request cannot reach the site.
                 if (command.optBoolean("siteLoginLost")) TodaySurfaces.signedOut(this);
                 binding++;
+                cloud.end("owner");
                 recordingOwner = "";
                 voice.owner("");
                 publishTextPending();
@@ -607,6 +630,7 @@ public final class PwaShellActivity extends Activity {
                 lectureScope = command.optString("scope");
                 String identity = lectureAccount + "/" + recordingOwner;
                 if (!lectures.bind(identity, lectureScope, command.optBoolean("offline"))) {
+                    cloud.end("owner");
                     lectureScope = "";
                     clearRecorderPage();
                     if (!command.optBoolean("offline") || !old.startsWith(lectures.origin() + "/" + identity + "/")) {
@@ -616,6 +640,7 @@ public final class PwaShellActivity extends Activity {
                     return;
                 }
                 if (!old.equals(lectures.owner())) {
+                    cloud.end("owner");
                     playback.stop();
                     waitingLecture = null;
                     LectureService.freeze();
@@ -629,6 +654,7 @@ public final class PwaShellActivity extends Activity {
             }
             if (lectureScope.isEmpty() || !lectures.owner().equals(lectures.origin() + "/" + lectureAccount
                     + "/" + recordingOwner + "/" + lectureScope)) return;
+            if ("bind".equals(action)) cloud.changed();
             if ("snapshot".equals(action)) levelWanted = command.optBoolean("level");
             if ("snapshot".equals(action) || "bind".equals(action)) { sendLectures(); return; }
             if (!resumed || !LectureStore.valid(id)) return;
@@ -869,6 +895,7 @@ public final class PwaShellActivity extends Activity {
 
     private void leaveVoiceDocument() {
         playback.stop();
+        cloud.forget();
         LectureService.hideCaptions();
         if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
@@ -975,6 +1002,7 @@ public final class PwaShellActivity extends Activity {
         if (web != null) web.onResume();
         resumed = true;
         resumeLecture();
+        cloud.returned();
         while (!pausedVoiceEvents.isEmpty()) recordEvent(pausedVoiceEvents.removeFirst());
         resumeVoiceDelivery();
     }
@@ -985,6 +1013,7 @@ public final class PwaShellActivity extends Activity {
         handler.removeCallbacks(refreshSurfaces);
         if (slowProbe != null) handler.removeCallbacks(slowProbe);
         TodaySurfaces.leaving(this);
+        cloud.end("background"); // While the page can still hear it. The recording goes on.
         resumed = false;
         if (pendingText != null) handler.removeCallbacks(pendingText);
         pendingText = null;
@@ -1015,6 +1044,7 @@ public final class PwaShellActivity extends Activity {
         playback.stop();
         hideLectureFallback();
         leaveVoiceDocument();
+        LectureService.disconnect(cloud);
         handler.removeCallbacksAndMessages(null);
         if (connectivity != null && networkCallback != null) {
             try { connectivity.unregisterNetworkCallback(networkCallback); } catch (RuntimeException ignored) { }
