@@ -148,8 +148,9 @@ final class FocusAlert {
             if (known != null) {
                 long planned = end.optLong("planned"), focused = known.optLong("focused_seconds");
                 String status = known.optString("status");
-                if ("running".equals(status) && planned - focused > 2) {
-                    // Paused and resumed on another device in the meantime.
+                if ("running".equals(status) && focused < planned) {
+                    // Paused and resumed on another device in the meantime. Even a last second is
+                    // waited for: the next read would otherwise see time left and ring once more.
                     expect(c,end.optString("id"),end.optString("title"),planned,(planned-focused)*1000);
                     return;
                 }

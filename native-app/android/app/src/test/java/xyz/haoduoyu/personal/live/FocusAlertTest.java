@@ -180,6 +180,24 @@ public class FocusAlertTest {
         assertNotNull(rung());
     }
 
+    @Test public void aLastSecondOnTheWebsiteDoesNotRingTwice() throws Exception {
+        cache(session("running", 1490));
+        pass(10000);
+        record = session("running", 1499);
+        due();
+        assertNull("One second is left on the website", rung());
+        assertTrue(waiting());
+        pass(1000);
+        record = session("running", 1500);
+        due();
+        assertNotNull(rung());
+        nm.cancel(FocusAlert.NOTICE);
+        cache(session("running", 1500)); // The read that follows the announcement.
+        due();
+        assertNull(rung());
+        assertFalse(waiting());
+    }
+
     @Test public void withoutNetworkThePhoneStillRings() throws Exception {
         cache(session("running", 1490));
         pass(11000);
