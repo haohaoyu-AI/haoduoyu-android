@@ -31,21 +31,49 @@
         }
         return response;
     };
+    const wire = section => {
+        const toggle = section.querySelector("input");
+        if (toggle) {
+            toggle.checked = enabled;
+            toggle.onchange = () => { enabled = toggle.checked; send({todayEnabled: enabled}); };
+        }
+        for (const [name, message] of [["pin", {todayPin: true}], ["focus", {offlineFocus: true}], ["update", {checkUpdate: true}]]) {
+            const button = section.querySelector(`[data-${name}]`);
+            if (button) button.onclick = () => send(message);
+        }
+        return section;
+    };
+    const card = (id, html) => {
+        const section = document.createElement("section");
+        section.id = id;
+        section.className = "card panel";
+        section.innerHTML = html;
+        return wire(section);
+    };
+    const TOGGLE = '<label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label>';
+    const TOOLS = '<button type="button" class="btn text" data-pin>添加桌面挂件</button> <button type="button" class="btn text" data-focus>离线专注</button>';
+    // 网站给 App 留了位置时各归各位。页面重画会清空这些位置，所以每次都看一眼，缺了才补，放错地方的先拿掉。
+    const place = (name, id, html) => {
+        const slot = document.querySelector(`[data-client-slot="${name}"]`);
+        const old = document.getElementById(id);
+        if (old && old.parentNode === slot) return;
+        old?.remove();
+        slot?.append(card(id, html()));
+    };
     const settings = () => {
+        if (document.querySelector("[data-client-slot]")) {
+            place("todo", "android-today-settings", () => `<h2>通知栏和挂件</h2>${TOGGLE}<div>${TOOLS}</div>`);
+            place("about", "android-update-settings", () => '<h2>应用更新</h2><p>当前版本 <b data-version></b></p><button type="button" class="btn" data-update>检查更新</button>');
+            const version = document.querySelector("#android-update-settings [data-version]");
+            const current = window.HaoduoyuApp?.version || "";
+            if (version && version.textContent !== current) version.textContent = current;
+            return;
+        }
         // 5.2.4: the website alone writes the top-left label (just "5.2.3 · 12-07 09:36"); the App no longer appends its release time.
         const entry = document.querySelector("#offline-settings-entry");
         if (!entry || document.querySelector("#android-today-settings")) return;
-        const section = document.createElement("section");
-        section.id = "android-today-settings";
-        section.className = "card panel";
-        section.innerHTML = '<h2>今日待办</h2><label><input type="checkbox"> 通知栏显示今日待办和跨设备专注</label> <button type="button" class="btn text">添加桌面挂件</button> <button type="button" class="btn text" data-focus>离线专注</button> <button type="button" class="btn text" data-update>检查 App 更新</button>';
-        const toggle = section.querySelector("input");
-        toggle.checked = enabled;
-        toggle.onchange = () => { enabled = toggle.checked; send({todayEnabled: enabled}); };
-        section.querySelector("button").onclick = () => send({todayPin: true});
-        section.querySelector("[data-focus]").onclick = () => send({offlineFocus: true});
-        section.querySelector("[data-update]").onclick = () => send({checkUpdate: true});
-        entry.closest("section").after(section);
+        entry.closest("section").after(card("android-today-settings",
+            `<h2>今日待办</h2>${TOGGLE} ${TOOLS} <button type="button" class="btn text" data-update>检查 App 更新</button>`));
     };
     settings();
     new MutationObserver(settings).observe(document.body, {childList: true, subtree: true});

@@ -28,6 +28,13 @@ public final class TodaySurfaces {
                 android.widget.Toast.makeText(c,text,android.widget.Toast.LENGTH_LONG).show());
     }
 
+    private static volatile boolean onScreen;
+    private static volatile long leftAt;
+    /** The website is on screen, or was at that moment, and announced the end of a session itself. */
+    static boolean shownAt(long elapsed) { return onScreen || leftAt > elapsed + 1000; }
+
+    public static void entered() { onScreen = true; }
+
     public static void foreground(Activity activity) {
         TodayWorker.schedule(activity);
         if (enabled(activity) && Build.VERSION.SDK_INT >= 33 &&
@@ -149,6 +156,8 @@ public final class TodaySurfaces {
 
     /** 离开 App 时（PwaShellActivity.onPause）：挂件还停在「未登录」就马上重读一次，刚在 App 里登录好的，回到桌面就能看到。 */
     public static void leaving(Context c) {
+        onScreen = false;
+        leftAt = android.os.SystemClock.elapsedRealtime();
         if (TodayData.signedOut(c)) TodayWorker.refresh(c);
     }
 

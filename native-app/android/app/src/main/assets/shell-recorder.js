@@ -5,7 +5,9 @@ if (connected) (() => {
   const command = (action, fields = {}) => port.postMessage(JSON.stringify({type:'lecture', action, ...fields}));
   let owner, take, timer, selected, choosing, opening, confirmed = new Set();
   let stopAllowedAt = 0;
-  let lastToggle, cancelId, collapsed = false;
+  let lastToggle, cancelId, collapsed = false, levelAt = -Infinity;
+  const closedSilent = new Set(); // Takes without sound that Back put aside until the next page load.
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   window.__recordingOwner = () => {
     try {
       const me = JSON.parse(localStorage.getItem('haoduoyu.session.v1'))?.me;
@@ -43,26 +45,37 @@ if (connected) (() => {
         '<div id="phone-words" style="height:100%;max-height:40vh;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;text-align:left;font-size:19px;line-height:1.85"></div></div>' +
         '<button class="btn" data-phone="retry-captions">重试转写</button>' +
         '<div id="phone-level" aria-hidden="true" style="display:flex;justify-content:center;align-items:center;gap:3px;height:20px;color:#db673b">' +
-        '<i style="width:3px;height:2px;background:currentColor;border-radius:2px;transition:height .18s"></i>'.repeat(21) + '</div>' +
+        '<i></i>'.repeat(21) + '</div>' +
         '<strong style="font:500 42px/1.1 monospace"></strong><span style="font-size:13px"></span>' +
         '<div style="display:flex;justify-content:space-between;align-items:center">' +
         '<button class="btn" data-phone="cancel-take">取消</button>' +
         '<button class="btn" style="border-radius:50%;width:68px;height:68px;background:#c64e2a;color:white" data-phone="pause"></button>' +
         '<button class="btn" data-phone="finish">完成</button></div>';
+      bar.querySelector('#phone-level').style.contain = 'content';
+      for (const line of bar.querySelectorAll('#phone-level i'))
+        line.style.cssText = 'width:3px;height:2px;background:currentColor;border-radius:2px;transition:' +
+          (calm?.matches ? 'none' : 'height .12s linear');
       document.body.append(bar);
     }
     bar.style.display = collapsed ? 'none' : 'flex';
     put(bar.querySelector('strong'), clock(take.duration_ms));
     put(bar.querySelector('span'), take.tip || (take.mode === 'pick' && navigator.onLine === false
       ? '原声先存手机，选好类别并联网后才上传。' : take.paused ? '已存手机' : '可锁屏录音'));
-    const bars = bar.querySelector('#phone-level').children;
-    const height = take.paused || take.finishing ? 2 : Math.min(20, 2 + Math.sqrt(take.level || 0) / 2);
-    for (let j = 0; j < bars.length - 1; j++) bars[j].style.height = bars[j + 1].style.height;
-    bars[bars.length - 1].style.height = height + 'px';
+    // Between pushes from the phone, or when it cannot push, one step per snapshot as before.
+    if (take.paused || take.finishing || performance.now() - levelAt > 300) paintLevel(bar);
     const pause = bar.querySelector('[data-phone=pause]');
     put(pause, take.paused ? '继续' : '暂停');
     pause.disabled = take.finishing;
     paintWords(bar);
+  }
+  function paintLevel(bar) {
+    const bars = bar.querySelector('#phone-level').children;
+    if (take.paused || take.finishing) {
+      for (const line of bars) line.style.height = '2px';
+      return;
+    }
+    for (let j = 0; j < bars.length - 1; j++) bars[j].style.height = bars[j + 1].style.height;
+    bars[bars.length - 1].style.height = Math.min(20, 2 + Math.sqrt(take.level || 0) / 2) + 'px';
   }
   function paintWords(bar) {
     const toggle = bar.querySelector('[data-phone=captions]');
@@ -70,11 +83,12 @@ if (connected) (() => {
     put(toggle, words.hidden ? '展开文字' : '收起文字');
     toggle.setAttribute('aria-expanded', String(!words.hidden));
     bar.querySelector('[data-phone=retry-captions]').style.display =
-      words.hidden || take.paused || take.finishing || !take.captions?.unavailable ? 'none' : '';
+      words.hidden || take.paused || take.finishing || !(take.captions?.unavailable || take.captions?.unheard) ? 'none' : '';
     const text = take.captions?.text || '';
     const message = take.paused ? '已暂停' : take.captions?.unavailable
       ? '本机暂无法实时转写，原声继续录制' : take.captions?.recovering
-      ? '正在恢复转写，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
+      ? '正在恢复转写，原声继续录制' : take.captions?.unheard
+      ? '还没听出新的文字，原声继续录制' : !text ? '正在听，等待本机转写…' : '';
     const follow = words.scrollHeight - words.scrollTop - words.clientHeight < 24;
     put(words, [text, message].filter(Boolean).join('\n'));
     if (follow) words.scrollTop = words.scrollHeight;
@@ -199,8 +213,36 @@ if (connected) (() => {
     take.captions = captions;
     if (!collapsed) paintWords(bar);
   };
+  // The level and the clock alone, pushed about ten times a second. False stops the pushes
+  // until a snapshot asks for them again.
+  window.__phoneLevel = (id, level, ms) => {
+    const bar = find('#phone-pause');
+    if (!take || take.id !== id || take.paused || take.finishing || collapsed || !bar || document.hidden ||
+        calm?.matches || owner !== window.__recordingOwner() || find('#login-form')) return false;
+    levelAt = performance.now();
+    take.level = level;
+    take.duration_ms = Math.max(take.duration_ms, ms);
+    put(bar.querySelector('strong'), clock(take.duration_ms));
+    put(find('.nav-record .nav-label'), clock(take.duration_ms));
+    paintLevel(bar);
+    return true;
+  };
+  // Back never discards. Saved audio waits in the library, as 稍后归类 does.
+  function choiceBack() {
+    const sheet = find('#phone-choice');
+    if (!choosing) sheet.remove();
+    else if (sheet.querySelector('.rl-drop')) ask(choosing);
+    else if (choosing.saved) command('defer', {id:choosing.id});
+    else {
+      // Nothing to classify. Leave the files alone and ask again on the next start.
+      closedSilent.add(choosing.id);
+      choosing = null;
+      sheet.remove();
+      hint('这次没录到声音，下次打开时再处理');
+    }
+  }
   window.__phoneRecorderBack = () => {
-    if (find('#phone-choice')) return true;
+    if (find('#phone-choice')) { choiceBack(); return true; }
     if (!take || collapsed || !find('#phone-pause')) return false;
     collapsed = true;
     paint();
@@ -232,7 +274,7 @@ if (connected) (() => {
       if (snapshot.open) collapsed = false;
       paint();
     }
-    const pending = !take && rows.find(row => !row.active && row.mode === 'pick' && !row.deferred);
+    const pending = !take && rows.find(row => !row.active && row.mode === 'pick' && !row.deferred && !closedSilent.has(row.id));
     if (!pending) { choosing = null; find('#phone-choice')?.remove(); }
     else if (choosing?.id !== pending.id) ask(pending, pending.id === cancelId);
     // Website 177 assumes every phone row is a long recording. Only send those
@@ -249,7 +291,8 @@ if (connected) (() => {
     confirmed = new Set(rows.filter(row => row.site).map(row => row.id));
     clearTimeout(timer);
     if (!document.hidden && (take || rows.some(row => !row.site && !row.blocked && row.mode !== 'pick')))
-      timer = setTimeout(() => command('snapshot'), take ? 500 : 2500);
+      timer = setTimeout(() => command('snapshot', {level:Boolean(take && !take.paused && !collapsed && !calm?.matches)}),
+        take ? 500 : 2500);
   };
   // Android may synthesize a click after a short drag, even back on the key.
   // Record the entire gesture. Keyboard and accessibility clicks have no pointer.

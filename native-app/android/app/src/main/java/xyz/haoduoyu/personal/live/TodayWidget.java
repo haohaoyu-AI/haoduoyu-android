@@ -39,7 +39,11 @@ public final class TodayWidget extends AppWidgetProvider {
         String action = intent.getAction();
         if ((Focus.ACTION.equals(action) || CHECK.equals(action) || "select".equals(action))
                 && !TodayData.allowed(c, intent.getLongExtra(TodayData.EPOCH, -1))) return;
-        if (Focus.ACTION.equals(intent.getAction())) {
+        if (FocusAlert.DUE.equals(action)) {
+            // Reading the website may take a few seconds. Null only when called without a broadcast.
+            BroadcastReceiver.PendingResult result = goAsync();
+            FocusAlert.due(c.getApplicationContext(),() -> { if (result != null) result.finish(); });
+        } else if (Focus.ACTION.equals(intent.getAction())) {
             try { Focus.command(c, intent); } catch (org.json.JSONException ignored) { }
         } else if ("select".equals(intent.getAction())) {
             WidgetTags.select(c,intent.getStringExtra("tag"));

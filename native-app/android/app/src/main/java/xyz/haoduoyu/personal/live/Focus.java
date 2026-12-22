@@ -124,7 +124,14 @@ final class Focus {
         return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    static String title(JSONObject s) {
+        String title = s.isNull("todo_text") ? "" : s.optString("todo_text").trim();
+        if (title.isEmpty() && !s.isNull("label")) title = s.optString("label").trim();
+        return title.isEmpty() ? "专注" : title;
+    }
+
     static synchronized void notify(Context c) {
+        FocusAlert.follow(c);
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         JSONObject current = read(c,"focus"), local = read(c,"local-focus");
         JSONObject s = local.has("id") ? local : current.optJSONObject("session");
@@ -142,9 +149,7 @@ final class Focus {
         long elapsed = waiting ? cmd.optLong("seconds",s.optLong("focused_seconds")) :
                 seconds(c,s,local.has("id") ? local : current);
         long remaining = Math.max(0,limit-elapsed);
-        String title = s.isNull("todo_text") ? "" : s.optString("todo_text").trim();
-        if (title.isEmpty() && !s.isNull("label")) title = s.optString("label").trim();
-        if (title.isEmpty()) title = "专注";
+        String title = title(s);
         nm.createNotificationChannel(new NotificationChannel("focus","专注计时",NotificationManager.IMPORTANCE_LOW));
         boolean ticking = running && remaining > 0;
         String state = running ? (timed ? "剩余时间" : "已专注") : "已暂停";
