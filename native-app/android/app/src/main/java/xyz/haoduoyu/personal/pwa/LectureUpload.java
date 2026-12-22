@@ -133,7 +133,7 @@ public final class LectureUpload extends Worker {
                 cap.optBoolean("public") != me.optBoolean("publicBusiness") ||
                 !(origin + "/" + me.optString("id") + "/" + recordingScope + "/" + cap.optString("scope")).equals(current().optString("owner")))
             throw new Rejected("ACCOUNT", 403);
-        acceptsDraft = !me.optBoolean("publicBusiness") && cap.optBoolean("caption_draft");
+        acceptsDraft = cap.optBoolean("caption_draft");
         csrf = me.optBoolean("publicBusiness") ? "" : me.getString("csrfToken");
     }
 
