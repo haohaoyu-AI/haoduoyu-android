@@ -589,7 +589,7 @@ def exercise(args):
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
-    assert info["uid"] == version("5.3.8", "02-upgraded")
+    assert info["uid"] == version("5.3.9", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
     assert "fixture=lecture" in P.dom("document.cookie")
     cache = "/data/user/0/" + P.PKG + "/cache/voice-fixture"
@@ -726,7 +726,15 @@ def exercise(args):
     click("finish")
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
     verify_first_segment(discard, "repeat")
-    click("later")
+    # Real system back: out of the discard question, then keep the take for later. Never delete.
+    click("drop")
+    see("document.querySelector('#phone-choice')?.innerText", "不要这段")
+    P.sh("input keyevent KEYCODE_BACK")
+    see("document.querySelector('#phone-choice')?.innerText", "稍后归类")
+    P.sh("input keyevent KEYCODE_BACK")
+    V.wait_for(lambda: P.dom("!document.querySelector('#phone-choice')"), bool, "back put the take aside")
+    assert read_row(discard)["deferred"] is True and len(read_row(discard)["files"]) >= 1
+    info["back_keeps_take"] = True
     assert read_row(discard)["mode"] == "pick" and not any(c.get("id") == discard for c in P.fixture_calls())
     tap('#phone-uploads [data-id="' + discard + '"] [data-phone=classify]')
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
