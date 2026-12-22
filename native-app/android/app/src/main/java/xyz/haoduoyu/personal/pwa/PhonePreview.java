@@ -179,7 +179,8 @@ final class PhonePreview implements ServiceConnection {
                 restart = true;
                 emit.accept(LectureStore.obj("id", id, "stalled", true));
             } else if (!words.isEmpty() && !muted) {
-                emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete, "start", start));
+                emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete, "start", start,
+                        "until", decoding.at + decoding.pcm.length / 2));
             }
         }
         decoding = null;

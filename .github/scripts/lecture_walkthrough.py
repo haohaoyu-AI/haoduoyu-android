@@ -514,6 +514,76 @@ def signed_pcm_fallback(pcm):
         P.dom("window.endBridgeProbe()")
 
 
+# What the website opens for cloud captions: a 16 kHz AudioContext and a WebRTC connection that sends its
+# track. Both ends are in this page, so there is no provider, no key and no request.
+RTC_PROBE = """(() => {
+  const probe = window.rtcProbe = {state:'opening', sent:0};
+  probe.run = async () => {
+    const context = new AudioContext({sampleRate:16000}), tone = context.createOscillator(), out = context.createMediaStreamDestination();
+    const here = new RTCPeerConnection(), there = new RTCPeerConnection();
+    probe.close = async () => { here.close(); there.close(); tone.stop(); await context.close(); probe.state = 'closed'; };
+    // Either end may name its address before the other one knows about it.
+    let known;
+    const both = new Promise(done => { known = done; });
+    for (const [from, to] of [[here, there], [there, here]])
+      from.addEventListener('icecandidate', ({candidate}) => { if (candidate) both.then(() => to.addIceCandidate(candidate)).catch(() => {}); });
+    tone.connect(out);
+    tone.start();
+    await context.resume();
+    here.addTrack(out.stream.getAudioTracks()[0], out.stream);
+    here.createDataChannel('oai-events');
+    await here.setLocalDescription(await here.createOffer());
+    await there.setRemoteDescription(here.localDescription);
+    await there.setLocalDescription(await there.createAnswer());
+    await here.setRemoteDescription(there.localDescription);
+    known();
+    probe.look = async () => {
+      let sent = 0;
+      for (const one of (await here.getStats()).values()) if (one.type === 'outbound-rtp') sent += one.bytesSent;
+      Object.assign(probe, {state:here.connectionState, audio:context.state, rate:context.sampleRate, sent});
+      return {state:probe.state, audio:probe.audio, rate:probe.rate, sent};
+    };
+  };
+  probe.run().catch(error => { probe.state = 'failed: ' + error; });
+})()"""
+
+
+def webrtc_beside_the_recording():
+    """The recorder pauses itself in communication mode, as for a call. The website's connection must not cause that."""
+    def recording(stage):
+        mode = audio_state()
+        assert "NORMAL" in mode and "IN_COMMUNICATION" not in mode and "IN_CALL" not in mode, (stage, mode)
+        assert P.dom(status) == "录音中", stage
+        assert "|" + P.PKG + "|529|" not in P.sh("cmd notification list"), stage
+        return P.dom(clock)
+
+    began = recording("before")
+    P.dom(RTC_PROBE)
+    look = "rtcProbe.look ? rtcProbe.look() : {state:rtcProbe.state}"
+    def connected(seen):
+        assert not seen["state"].startswith("failed"), seen
+        recording("while connecting")
+        return seen["state"] == "connected" and seen["audio"] == "running"
+    first = V.wait_for(lambda: P.dom(look), connected, "in-page WebRTC connection", 40, .3)
+    opened, start = recording("connected"), time.monotonic()
+    while time.monotonic() - start < 8:
+        recording("while sending")
+        time.sleep(.3)
+    last = P.dom(look)
+    assert last["state"] == "connected" and last["rate"] == 16000 and last["sent"] > first["sent"], (first, last)
+    held = recording("still sending")
+    assert held > opened, (opened, held)
+    P.dom("rtcProbe.close()")
+    for _ in range(6):
+        recording("after closing")
+        time.sleep(.5)
+    ended = recording("afterwards")
+    assert ended > held, (held, ended)
+    assert not any(t["state"] == "paused" for t in P.dom("fakeCloud.takes"))
+    info["webrtc_beside_recording"] = {"clock":[began, opened, held, ended], "bytes":last["sent"], "mode":audio_state()}
+    P.save_report()
+
+
 def cloud_captions(key):
     """The app's half of cloud captions, with a synthetic page. No provider, no key and no request."""
     words = "document.querySelector('#phone-words').textContent"
@@ -563,6 +633,7 @@ def cloud_captions(key):
     assert seen["owner"] == P.dom("window.__recordingOwner()") and seen["v"] == 1
     time.sleep(1)
     assert P.dom("fakeCloud.chunks.length") == 0, "no sound before the page asks"
+    webrtc_beside_the_recording()
     pieces = [lend()]
     P.dom("fakeCloud.text(0, ['云端第一句。'], '云端还没说完')")
     see(words, "云端第一句。\n云端还没说完")

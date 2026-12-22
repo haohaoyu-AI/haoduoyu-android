@@ -253,6 +253,55 @@ public class CloudCaptionsTest {
         }
     }
 
+    @Test public void aLongSentenceKeepsOnlyWhatTheWebsiteMissed() {
+        for (boolean finished : new boolean[]{false, true}) {
+            tell("watch");
+            String stream = start();
+            hear("", false);
+            String before = captions.draftText();
+            for (int i = 1; i <= 6; i++) { // One more character every 16 blocks, about a second.
+                hear("一二三四五六".substring(0, i), false);
+                speak(15);
+            }
+            if (finished) hear("一二三四五六", true);
+            words(stream, 0, "云端听到一二", 32000); // Two seconds. Then the network dies.
+            assertEquals((before.isEmpty() ? "" : before + "\n") + "云端听到一二", captions.text());
+            tell("stop", "stream", stream, "covered", 32000, "reason", "P1");
+            String common = (before.isEmpty() ? "" : before + "\n") + "云端听到一二\n四五六";
+            assertEquals(common, captions.text());
+            assertEquals(common, captions.draftText());
+            hear("以后的话", true);
+            assertEquals(common + "\n以后的话", captions.text());
+            assertEquals(captions.text(), captions.draftText());
+        }
+    }
+
+    @Test public void aWebsiteThatWentSilentGivesTheScreenBack() {
+        tell("watch");
+        String stream = start();
+        hear("", false);
+        for (int i = 0; i < 45; i++) { // It keeps up, so nothing happens.
+            speak(15);
+            hear("本机听的" + i, true);
+            words(stream, i, "", (i + 1) * 16L * BLOCK, "云端" + i);
+        }
+        assertTrue(stops.isEmpty());
+        assertEquals("云端0", captions.draftText().split("\n")[0]);
+        assertFalse(captions.text().contains("本机"));
+        int after = 0; // It still takes the sound, but there are no more words.
+        while (stops.isEmpty() && after < 60) {
+            speak(15);
+            hear("后来说的" + ++after, true);
+        }
+        assertEquals("stalled", stops.get(0).optString("reason"));
+        assertTrue("After about 30 s: " + after, after >= 28 && after <= 34);
+        assertNull(capture.cloud);
+        assertNotNull(capture.preview);
+        assertTrue(captions.draftText(), captions.draftText().contains("云端44\n"));
+        for (int i = 1; i <= after; i++) assertEquals(1, captions.draftText().split("后来说的" + i + "(?!\\d)", -1).length - 1);
+        assertTrue(captions.text().endsWith("后来说的" + after));
+    }
+
     @Test public void aSlowPhoneStillPutsItsEarlierWordsFirst() throws Exception {
         tell("watch");
         phone.hold = true;

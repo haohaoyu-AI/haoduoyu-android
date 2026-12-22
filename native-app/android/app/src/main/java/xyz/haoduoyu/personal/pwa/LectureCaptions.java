@@ -50,7 +50,36 @@ final class LectureCaptions {
     private static final class Spare {
         final String text;
         final long start;
-        Spare(String text, long start) { this.text = text; this.start = start; }
+        final List<long[]> marks;
+        Spare(String text, long start, List<long[]> marks) { this.text = text; this.start = start; this.marks = marks; }
+        String after(long limit) { return LectureCaptions.after(limit, text, start, marks); }
+    }
+    // {position in the sound, characters written by then}, for the sentence in "partial".
+    private List<long[]> marks = new ArrayList<>();
+    // The website reports what it heard about a second late, and pauses give this phone a last word or two.
+    private static final int OVERLAP = 2 * LectureCapture.RATE, DELAY = LectureCapture.RATE / 2;
+
+    /** The part of a sentence of this phone that the website missed. Empty when that is next to nothing. */
+    private static String after(long limit, String words, long start, List<long[]> marks) {
+        if (start >= limit) return words;
+        if (marks.isEmpty() || marks.get(marks.size() - 1)[0] - limit <= OVERLAP) return "";
+        int known = 0;
+        for (long[] mark : marks) if (mark[0] <= limit + DELAY) known = (int) mark[1];
+        return words.substring(Math.min(known, words.length())).trim();
+    }
+
+    // The website shows words, then falls silent while this phone keeps hearing sentences.
+    static final int FROZEN_SAMPLES = 30 * LectureCapture.RATE, FROZEN_SENTENCES = 3;
+    private long news;
+    private boolean frozen() {
+        int count = 0;
+        long first = 0, latest = 0;
+        for (Spare one : spare) {
+            if (one.start < news) continue;
+            if (count++ == 0) first = one.start;
+            latest = one.start;
+        }
+        return count >= FROZEN_SENTENCES && latest - first >= FROZEN_SAMPLES;
     }
     private final List<Spare> spare = new ArrayList<>();
     // Finished website lines, held back while this phone still works on sound from before the stream.
@@ -92,8 +121,9 @@ final class LectureCaptions {
         }
         cloudPartial = tail.trim();
         covered = Math.max(covered, heard);
+        if (words) news = Math.max(0, cloud.base()) + cloud.taken();
         long limit = heardUpTo();
-        spare.removeIf(one -> one.start < limit);
+        spare.removeIf(one -> one.after(limit).isEmpty());
         if (onText != null) onText.run();
     }
 
@@ -117,9 +147,14 @@ final class LectureCaptions {
         } else {
             settle();
             if (!cloudPartial.isEmpty()) commit(cloudPartial);
-            for (Spare one : spare) if (one.start >= limit) commit(one.text);
+            for (Spare one : spare) {
+                String missed = one.after(limit);
+                if (!missed.isEmpty()) commit(missed);
+            }
             boolean known = partial.isEmpty() ? preview != null && preview.behind(limit) : partialStart < limit;
             if (early || known) {
+                String missed = partial.isEmpty() ? "" : after(limit, partial, partialStart, marks);
+                if (!missed.isEmpty()) commit(missed);
                 partial = "";
                 if (preview != null) preview.cut(() -> limit, true);
             }
@@ -144,7 +179,11 @@ final class LectureCaptions {
     private void finish(String words, long start) {
         partial = "";
         if (cloud == null || settling) commit(words);
-        else spare.add(new Spare(words, start));
+        else {
+            spare.add(new Spare(words, start, marks));
+            // A closed tap ends the stream at its next turn, and this phone's words come back.
+            if (shown && frozen()) cloud.close();
+        }
     }
 
     void attach(LectureCapture active, Handler main) {
@@ -209,6 +248,8 @@ final class LectureCaptions {
             reconnectAt = restoringUntil = 0;
             boolean changed = !words.equals(partial) || complete;
             partialStart = event.optLong("start");
+            if (partial.isEmpty()) marks = new ArrayList<>();
+            if (!words.equals(partial)) marks.add(new long[]{event.optLong("until"), words.length()});
             if (complete) finish(words, partialStart); else partial = words;
             // Words that are not on screen do not need a refresh.
             if (changed && onText != null && (!shown || settling)) onText.run();
