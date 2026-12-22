@@ -13,6 +13,8 @@ import static xyz.haoduoyu.personal.pwa.LectureStore.obj;
 /** A single sender across all lectures. Jobs are replayable; no cookie, CSRF token or audio in WorkData. */
 public final class LectureUpload extends Worker {
     private static final Object SENDER = new Object();
+    // A delayed retry and a foreground send may share an id. Never let them race.
+    private static final java.util.Set<String> ACTIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final int PART = 65536;
     private final LectureStore store;
     private final String id, path;
@@ -44,7 +46,8 @@ public final class LectureUpload extends Worker {
 
     @Override public Result doWork() {
         if (id == null || !LectureStore.valid(id)) return Result.failure();
-        synchronized (SENDER) {
+        if (!ACTIVE.add(id)) return Result.retry();
+        try {
             try {
                 JSONObject row = store.read(id);
                 if (!store.owns(row) || LectureStore.pending(row) || row.optBoolean("blocked") || isStopped()) return Result.success();
@@ -57,8 +60,20 @@ public final class LectureUpload extends Worker {
                     enqueue(store.app, id, (due + 999) / 1000);
                     return Result.success();
                 }
-                authorize();
-                sync();
+                // Register the draft before waiting for another take's audio transfer.
+                // Do not hold a worker thread waiting for audio after the text is accepted.
+                if (!deleting && !row.optBoolean("created") && "long".equals(row.optString("mode"))
+                        && row.optBoolean("ended") && !row.optString("captionDraft").isEmpty()) {
+                    authorize();
+                    register();
+                    enqueue(store.app, id, 0);
+                    return Result.success();
+                }
+                synchronized (SENDER) {
+                    current();
+                    authorize();
+                    sync();
+                }
             } catch (Rejected e) {
                 if ("CANCELED".equals(e.code)) return Result.success();
                 if (e.status == 401 || e.status == 403 || e.status == 404)
@@ -79,7 +94,7 @@ public final class LectureUpload extends Worker {
                 return problem("上传未完成，稍后自动重试", true);
             }
             return Result.success();
-        }
+        } finally { ACTIVE.remove(id); }
     }
 
     private Result problem(String message, boolean again) {
@@ -128,7 +143,7 @@ public final class LectureUpload extends Worker {
             create.put("caption_draft", draft);
     }
 
-    private void sync() throws IOException, JSONException {
+    private void register() throws IOException, JSONException {
         JSONObject row = current();
         String mode = row.optString("mode", "long");
         if (!row.optBoolean("created")) {
@@ -157,6 +172,14 @@ public final class LectureUpload extends Worker {
                     || !created.isNull("deleted_at")) throw new Rejected("CONFLICT", 409);
             row = store.update(id, "created", true, "version", created.optInt("version", 1));
         }
+    }
+
+    private void sync() throws IOException, JSONException {
+        register();
+        JSONObject row = store.read(id);
+        if (row == null && deleting) return;
+        row = current();
+        String mode = row.optString("mode", "long");
         if (deleting) {
             JSONObject remote = call("GET", path, null);
             if (remote.isNull("deleted_at")) {
