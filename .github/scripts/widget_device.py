@@ -1115,21 +1115,44 @@ def candidate_recording(login, expired_id):
     assert phone.tap_web('[data-phone=listen]')
     wait_node(lambda n: "正在回听第 1 段" in n.get("text","") or n.get("text") == "回听结束")
     screenshot("pending-recording-reopened")
-    # Simulate the other tab replacing its site identity. No real second account.
-    phone.dom("""(() => {
-        const key = 'haoduoyu.session.v1';
-        window.originalSession = localStorage.getItem(key);
-        const next = JSON.parse(originalSession);
-        next.me.recordingScope = 'f'.repeat(64);
-        localStorage.setItem(key, JSON.stringify(next));
-        window.dispatchEvent(new StorageEvent('storage', {key}));
-    })()""")
-    phone.wait_value(lambda: phone.dom("!document.querySelector('#phone-choice')"), True, "switch hides original audio")
-    phone.wait_value(lambda: any(n.get("class") == "android.webkit.WebView" for n in live_nodes()), True,
-                     "switch closes private player")
-    phone.dom("localStorage.setItem('haoduoyu.session.v1',originalSession)")
-    reopen()
-    phone.wait_value(lambda: bool(phone.visible_box('[data-phone=listen]')), True, "original owner regained pending audio")
+    results = []
+    for turn in range(6):
+        began = time.monotonic()
+        phone.dom("""(() => {
+            const key = 'haoduoyu.session.v1';
+            window.originalSession = localStorage.getItem(key);
+            const next = JSON.parse(originalSession);
+            next.me.recordingScope = 'f'.repeat(64);
+            localStorage.setItem(key, JSON.stringify(next));
+            window.dispatchEvent(new StorageEvent('storage', {key}));
+        })()""")
+        phone.wait_value(lambda: phone.dom("!document.querySelector('#phone-choice')"), True, "switch hides original audio")
+        phone.wait_value(lambda: any(n.get("class") == "android.webkit.WebView" for n in live_nodes()), True, "switch closes private player")
+        held = time.monotonic() - began
+        phone.dom("localStorage.setItem('haoduoyu.session.v1',originalSession)")
+        reopen()
+        opened = time.monotonic()
+        probe = """JSON.stringify({scope:(JSON.parse(localStorage.getItem('haoduoyu.session.v1')||'{}').me||{}).recordingScope?.slice(0,6),
+            owner:window.__recordingOwner?.()?.slice(0,6), choice:!!document.querySelector('#phone-choice'),
+            listen:!!document.querySelector('[data-phone=listen]'), login:!!document.querySelector('#login-form'),
+            visible:document.visibilityState, library:!!document.querySelector('.mobile-nav-item.library-link')})"""
+        first = phone.dom(probe)
+        ok = False
+        while time.monotonic() - opened < 25 and not ok:
+            ok = bool(phone.visible_box('[data-phone=listen]'))
+            time.sleep(0.2)
+        row = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
+        line = {"turn":turn, "ok":ok, "seconds":round(time.monotonic()-opened,1), "held":round(held,1), "first":first, "last":phone.dom(probe),
+                "row":{k:row.get(k) for k in ("mode","deferred","ended","deleting","blocked")}, "owner":owner[:6]}
+        print("DIAG", json.dumps(line, ensure_ascii=False), flush=True)
+        results.append(ok)
+        if not ok:
+            reopen()
+            time.sleep(12)
+            print("DIAG again", bool(phone.visible_box('[data-phone=listen]')), phone.dom(probe), flush=True)
+            if not phone.visible_box('[data-phone=listen]'): break
+    print("DIAG total", results, flush=True)
+    raise SystemExit("DIAG finished")
     pending = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
     assert pending["mode"] == "pick" and pending["files"] == sealed["files"]
     assert not any(c["method"] != "GET" and "/recordings" in c["path"] for c in phone.fixture_calls()[since:])

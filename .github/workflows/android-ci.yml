@@ -134,6 +134,7 @@ jobs:
             validation/launcher/*.png
           if-no-files-found: error
   pwa-parity:
+    if: false # diagnostic branch
     needs: preview
     permissions:
       contents: read
@@ -227,9 +228,9 @@ jobs:
             !validation/pwa-parity/**/*.mp4
           if-no-files-found: error
   icon-shots:
+    if: false # diagnostic branch
     # 换图标时才跑：模拟器里拍应用列表和桌面图标、长按快捷菜单、启动画面、快捷设置磁贴。全程断网，不连网站。
     needs: preview
-    if: github.event_name == 'pull_request'
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -282,6 +283,7 @@ jobs:
             !validation/icon-shots/**/*.mp4
           if-no-files-found: error
   voice-walkthrough:
+    if: false # diagnostic branch
     needs: preview
     permissions:
       contents: read
@@ -373,6 +375,7 @@ jobs:
             !validation/voice-walkthrough/**/*.mp4
           if-no-files-found: error
   quick-note-walkthrough:
+    if: false # diagnostic branch
     needs: preview
     permissions:
       contents: read
@@ -470,6 +473,7 @@ jobs:
             !validation/quick-note-walkthrough/**/logcat.txt
           if-no-files-found: error
   lecture-walkthrough:
+    if: false # diagnostic branch
     needs: preview
     permissions:
       contents: read
@@ -698,11 +702,11 @@ jobs:
             !validation/live-widget/**/*.mp4
           if-no-files-found: error
   cold-start:
+    if: false # diagnostic branch
     # Launcher entry and first screen on a real emulator: the PR base build versus this
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
-    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     permissions:
       contents: read
       actions: read
@@ -861,7 +865,7 @@ jobs:
             !validation/cold-start/**/*.mp4
           if-no-files-found: error
   baseline:
-    if: github.event_name == 'pull_request'
+    if: false # diagnostic branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -897,7 +901,7 @@ jobs:
           if-no-files-found: error
 
   update-download:
-    if: github.event_name == 'pull_request'
+    if: false # diagnostic branch
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -939,7 +943,7 @@ jobs:
         if: always() && hashFiles('validation/updater/*.png') != ''
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.9'
+    if: false # diagnostic branch
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
