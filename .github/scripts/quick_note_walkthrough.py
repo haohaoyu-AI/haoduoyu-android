@@ -256,8 +256,25 @@ def hold_with_captions():
     finish("hold_with_captions", spoken, before, "08-hold-saved", "松手后：这句话存进碎碎念")
 
 
+def back_leaves_on_second_press():
+    """At the first page one system back only shows a hint. Two quick ones leave, and neither is lost."""
+    def in_front():
+        return P.PKG + "/" in P.sh("dumpsys activity activities | grep -E 'topResumedActivity=|^ *ResumedActivity:'", check=False)
+    P.sh("am force-stop " + P.PKG)
+    P.launch("back at the first page", extra=P.EMULATOR_HOST)
+    assert in_front()
+    for _ in range(2):
+        P.sh("input keyevent KEYCODE_BACK")
+        time.sleep(3)
+        assert in_front(), "a single back must not leave the app"
+    P.sh("input keyevent KEYCODE_BACK KEYCODE_BACK")
+    V.wait_for(in_front, lambda front: not front, "two quick backs leave the app", 10, .3)
+    report["back"] = {"single_press_stays":True, "double_press_leaves":True}
+    P.save_report()
+
+
 def summary():
-    lines = ["# 大麦克风走查（5.3.8，CI 模拟器，线上同一版网站）", "",
+    lines = ["# 大麦克风走查（5.3.9，CI 模拟器，线上同一版网站）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`（网站 {report.get('web_build')}）",
              f"- 屏幕：{report.get('display')}", ""]
@@ -299,7 +316,7 @@ def main():
     V.wait_for(lambda: P.dom("Boolean(document.getElementById('app-voice-button'))"), bool, "large microphone", 30, 0.25)
     P.wait_for_worker()
     report["web_build"] = P.dom("document.querySelector('meta[name=haoduoyu-web-build]')?.content")
-    scenarios = (compare_with_app, prepare_captions, tap_with_captions, hold_with_captions)
+    scenarios = (compare_with_app, prepare_captions, tap_with_captions, hold_with_captions, back_leaves_on_second_press)
     for scenario in scenarios:
         try:
             scenario()

@@ -20,6 +20,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -471,26 +472,73 @@ public final class PwaShellActivity extends Activity {
         catch (RuntimeException unavailable) { networkCallback = null; }
     }
 
-    private boolean handlingBack;
-    private int backSerial;
+    // This activity relies on onBackPressed. The manifest therefore keeps it out of the
+    // OnBackInvokedCallback opt-in, where Android 13 and later would stop calling it.
+    private static final int BACK_ANSWER_MS = 1200, EXIT_MS = 2000;
+    private long exitUntil;
+    private boolean pageSilent, historyMoved;
+    private int leftIndex = -1;
+    private Toast exitHint;
+
+    // Every press asks the page separately and answers arrive in order, so quick presses are
+    // neither dropped nor merged. One press is handled either by the page or here, never both.
     @Override public void onBackPressed() {
-        if (handlingBack) return;
         if (!resumed || web == null || !trustedPage()) { goBackOrExit(); return; }
+        if (pageSilent && SystemClock.elapsedRealtime() < exitUntil) { leave(); return; }
         WebView current = web;
-        handlingBack = true;
-        int serial = ++backSerial;
-        handler.postDelayed(() -> { if (serial == backSerial) { handlingBack = false; backSerial++; } }, 1200);
+        // A frozen page may still act on this press later. Do not also go back for it here.
+        // Only offer the way out, so that the app can always be left.
+        boolean[] late = {false};
+        Runnable silent = () -> {
+            late[0] = true;
+            if (!resumed || current != web) return;
+            pageSilent = true;
+            offerExit();
+        };
+        handler.postDelayed(silent, BACK_ANSWER_MS);
         current.evaluateJavascript("(() => { if (window.__phoneRecorderBack?.()) return true;" +
                 " return window.__haoduoyuBack?.() === true; })()", result -> {
-            if (serial != backSerial) return;
-            handlingBack = false;
-            if (resumed && current == web && !"true".equals(result)) goBackOrExit();
+            handler.removeCallbacks(silent);
+            pageSilent = false;
+            if (late[0] || !resumed || current != web || isFinishing()) return;
+            if ("true".equals(result)) exitUntil = 0;
+            else goBackOrExit();
         });
     }
 
     private void goBackOrExit() {
-        if (web != null && web.canGoBack()) { web.goBack(); return; }
+        if (web != null && web.canGoBack()) {
+            int index = web.copyBackForwardList().getCurrentIndex();
+            // An older page that only forwards to the one we just left would swallow every press.
+            if (leftIndex < 0 || !historyMoved || index < leftIndex) {
+                leftIndex = index;
+                historyMoved = false;
+                exitUntil = 0;
+                web.goBack();
+                return;
+            }
+        }
+        if (SystemClock.elapsedRealtime() < exitUntil) leave();
+        else offerExit();
+    }
+
+    private void offerExit() {
+        exitUntil = SystemClock.elapsedRealtime() + EXIT_MS;
+        if (exitHint != null) exitHint.cancel();
+        exitHint = Toast.makeText(this, "再按一次退出", Toast.LENGTH_SHORT);
+        exitHint.show();
+    }
+
+    private void leave() {
+        exitUntil = 0;
+        if (exitHint != null) exitHint.cancel();
+        exitHint = null;
         super.onBackPressed();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) leftIndex = -1; // The owner moved on.
+        return super.dispatchTouchEvent(event);
     }
 
     private static final int LECTURE_PERMISSION = 528;
@@ -581,6 +629,7 @@ public final class PwaShellActivity extends Activity {
             }
             if (lectureScope.isEmpty() || !lectures.owner().equals(lectures.origin() + "/" + lectureAccount
                     + "/" + recordingOwner + "/" + lectureScope)) return;
+            if ("snapshot".equals(action)) levelWanted = command.optBoolean("level");
             if ("snapshot".equals(action) || "bind".equals(action)) { sendLectures(); return; }
             if (!resumed || !LectureStore.valid(id)) return;
             JSONObject row = lectures.read(id);
@@ -668,6 +717,33 @@ public final class PwaShellActivity extends Activity {
         handler.postDelayed(pendingText, 80);
     }
 
+    // The microphone level and the clock alone, about ten times a second while the page asks for
+    // them. The page answers false once it is collapsed, paused or hidden, which ends the loop.
+    private static final int LEVEL_MS = 100;
+    private boolean levelWanted;
+    private Runnable pendingLevel;
+    private void queueLevel(String id, String owner, String scope) {
+        if (pendingLevel != null || !resumed || !levelWanted || !LectureService.recording(id)) return;
+        pendingLevel = () -> {
+            pendingLevel = null;
+            if (!resumed || !levelWanted || !scope.equals(lectureScope) || scope.isEmpty() ||
+                    !owner.equals(recordingOwner) || !trustedPage() || lectures == null ||
+                    !LectureService.recording(id)) return;
+            web.evaluateJavascript("location.origin===" + JSONObject.quote(lectures.origin()) +
+                    " && window.__recordingOwner?.()===" + JSONObject.quote(owner) +
+                    " && window.__phoneLevel?.(" + JSONObject.quote(id) + "," + LectureService.level(id) +
+                    "," + LectureService.elapsed(id, 0) + ")===true", drawn -> {
+                if ("true".equals(drawn)) queueLevel(id, owner, scope);
+            });
+        };
+        handler.postDelayed(pendingLevel, LEVEL_MS);
+    }
+
+    private void stopLevel() {
+        if (pendingLevel != null) handler.removeCallbacks(pendingLevel);
+        pendingLevel = null;
+    }
+
     private void sendLectures() { sendLectures(""); }
 
     private void sendLectures(String draftId) {
@@ -683,6 +759,7 @@ public final class PwaShellActivity extends Activity {
             boolean active = !row.optBoolean("ended"), paused = !LectureService.recording(id);
             boolean deleting = row.optBoolean("deleting");
             String owner = recordingOwner, scope = lectureScope;
+            if (active && !paused) queueLevel(id, owner, scope);
             long saved = row.optLong("saved");
             String tip = LectureService.warning(id), error = row.optString("error");
             if (tip.isEmpty()) tip = row.optString("tip");
@@ -796,6 +873,8 @@ public final class PwaShellActivity extends Activity {
         if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
         waitingLecture = null;
+        levelWanted = false;
+        stopLevel();
         handler.removeCallbacks(retryVoiceDelivery);
         pausedVoiceEvents.clear();
         voice.leaveDocument();
@@ -886,6 +965,7 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         traceAudio("resume");
+        TodaySurfaces.entered();
         TodaySurfaces.foreground(this);
         if (web != null && hostPort == null && trustedPage()) probeReady(151, generation); // 停在登录页时退到后台又回来
         if (!loopbackTest()) {
@@ -908,6 +988,8 @@ public final class PwaShellActivity extends Activity {
         resumed = false;
         if (pendingText != null) handler.removeCallbacks(pendingText);
         pendingText = null;
+        stopLevel();
+        exitUntil = 0;
         interruptionShown = false;
         if (preview != null) preview.stop();
         LectureService.leaveScreen();
@@ -1003,6 +1085,10 @@ public final class PwaShellActivity extends Activity {
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (view == web && request.isForMainFrame() && shellOrigin(request.getUrl()) && response.getStatusCode() >= 500)
                 showFallback();
+        }
+
+        @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+            if (view == web) historyMoved = true;
         }
 
         @Override public void onPageFinished(WebView view, String url) {

@@ -175,6 +175,96 @@ public final class PwaShellActivityTest {
         controller.restart().start().resume();
     }
 
+    private android.webkit.ValueCallback<String> pressBack() throws Exception {
+        controller.get().onBackPressed();
+        return Shadows.shadowOf(web()).getLastEvaluatedJavascriptCallback();
+    }
+
+    private Object shell(String name) throws Exception {
+        Field field = PwaShellActivity.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(controller.get());
+    }
+
+    private static int hints() { return org.robolectric.shadows.ShadowToast.shownToastCount(); }
+
+    private static void pass(long ms) {
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(ms, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    @Test public void rootNeedsASecondBackWithinTwoSeconds() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        pressBack().onReceiveValue("false");
+        assertEquals("再按一次退出", org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+        assertNotNull(shell("exitHint"));
+        pass(2100);
+        pressBack().onReceiveValue("false");
+        assertEquals("Too late counts as a first press again", 2, hints());
+        assertNotNull(shell("exitHint"));
+        pass(500);
+        pressBack().onReceiveValue("false");
+        assertEquals(2, hints());
+        assertNull("The second press leaves", shell("exitHint"));
+        assertEquals(0L, shell("exitUntil"));
+    }
+
+    @Test public void quickBackPressesAreEachHandledExactlyOnce() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        android.webkit.ValueCallback<String> first = pressBack(), second = pressBack(), third = pressBack();
+        assertNotSame(first, second);
+        first.onReceiveValue("true"); // The page closed something of its own.
+        assertEquals(0, hints());
+        second.onReceiveValue("false");
+        assertEquals(1, hints());
+        assertNotNull(shell("exitHint"));
+        third.onReceiveValue("false");
+        assertEquals(1, hints());
+        assertNull(shell("exitHint"));
+    }
+
+    @Test public void frozenPageCanBeLeftAndItsLateAnswerIsNotHandledAgain() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        org.robolectric.shadows.ShadowWebView page = Shadows.shadowOf(web());
+        page.pushEntryToHistory("https://haoduoyu.xyz/?page=todos");
+        page.pushEntryToHistory("https://haoduoyu.xyz/?page=settings");
+        android.webkit.ValueCallback<String> slow = pressBack();
+        pass(1300);
+        assertEquals(1, hints());
+        slow.onReceiveValue("false");
+        assertEquals("Only the page may act on a late press", 0, page.getGoBackInvocations());
+        assertNotNull(shell("exitHint"));
+        slow = pressBack();
+        pass(1300);
+        assertEquals(2, hints());
+        assertSame("Asks a frozen page only once", slow, pressBack());
+        assertNull(shell("exitHint"));
+    }
+
+    @Test public void browserHistoryIsFollowedButARedirectCannotTrapBack() throws Exception {
+        controller = Robolectric.buildActivity(PwaShellActivity.class).setup();
+        WebView web = web();
+        org.robolectric.shadows.ShadowWebView page = Shadows.shadowOf(web);
+        for (String name : new String[]{"todos", "notes", "settings"})
+            page.pushEntryToHistory("https://haoduoyu.xyz/?page=" + name);
+        // Two presses before the first step is committed are still two steps.
+        android.webkit.ValueCallback<String> first = pressBack(), second = pressBack();
+        first.onReceiveValue("false");
+        second.onReceiveValue("false");
+        assertEquals(2, page.getGoBackInvocations());
+        assertEquals(0, hints());
+        page.pushEntryToHistory("https://haoduoyu.xyz/?page=settings");
+        controller.get().dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_UP, 1, 1, 0));
+        pressBack().onReceiveValue("false");
+        assertEquals("A page the owner opened again", 3, page.getGoBackInvocations());
+        page.pushEntryToHistory("https://haoduoyu.xyz/?page=settings");
+        page.getWebViewClient().doUpdateVisitedHistory(web, "https://haoduoyu.xyz/?page=settings", false);
+        pressBack().onReceiveValue("false");
+        assertEquals("The page came straight back", 3, page.getGoBackInvocations());
+        assertEquals(1, hints());
+        pressBack().onReceiveValue("false");
+        assertNull(shell("exitHint"));
+    }
+
     @Test public void syntheticBackendIsIgnoredOutsideTheEmulator() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), PwaShellActivity.class)
                 .putExtra(SyntheticBackend.EXTRA, "http://127.0.0.1:8797");
