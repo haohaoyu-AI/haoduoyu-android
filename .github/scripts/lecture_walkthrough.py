@@ -905,7 +905,12 @@ def exercise_recovery():
                          bool, "instant lock still starts the original")
         folder = lessons + "/" + key
         time.sleep(3)
-        assert "OfflineCaptionService" not in P.sh("dumpsys activity services " + P.PKG)
+        # Only local decoding may continue with the display off. Audio and text
+        # must stay private until classification, even after rotating the file.
+        def decoder_bound():
+            return "OfflineCaptionService" in P.sh("dumpsys activity services " + P.PKG)
+        V.wait_for(decoder_bound, lambda bound: bound == info["preview"], "locked caption service", 10, .5)
+        info["locked_decoder"] = info["preview"]
         assert "|" + P.PKG + "|528|" in P.sh("cmd notification list")
         info["instant_lock"] = True
         V.wait_for(lambda: read_row(key)["saved"], lambda ms: ms >= 300000, "locked file rotation", 480, 4)
@@ -920,6 +925,8 @@ def exercise_recovery():
     # The recorder was the foreground activity when the screen went off.
     # Do not relaunch it or wait for another layout pass after unlocking.
     manifest, saved = pause_once(key, "unlock", locked)
+    V.wait_for(decoder_bound, lambda bound: not bound, "pause releases caption service", 15, .5)
+    info["locked_draft_chars"] = len(manifest.get("captionDraft", ""))
     assert "mIsShowing=false" in P.sh("dumpsys window policy | grep mIsShowing=")
     assert manifest["paused_at"] > manifest["started_at"] and manifest["saved"] > 300000
     assert len(manifest["files"]) == 2 and manifest["files"][1]["start"] == 300000

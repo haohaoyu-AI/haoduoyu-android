@@ -292,7 +292,10 @@ def upgrade_shell(previous_apk, apk):
     assert phone.dom("HaoduoyuApp.nativeTextOnly && Array.isArray(window.__haoduoyuTextPending)")
     todo = "Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent).includes('整理本周选题清单')"
     phone.wait_value(lambda: phone.dom(todo), True, "211 persisted todo offline after replacement")
-    assert active() == old and phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller")
+    # The cached DOM can be visible before WebView reports the offline network
+    # state. Still require all three conditions together after package replacement.
+    phone.wait_value(lambda: active() == old and phone.dom("!navigator.onLine && !!navigator.serviceWorker.controller"),
+                     True, "211 service worker still controls the offline upgrade")
     assert phone.dom("window.__recordingOwner()") == owner
     screenshot("211-after-apk-offline")
     phone.set_network(True)
