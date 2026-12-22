@@ -72,13 +72,29 @@ public class LectureCaptionsTest {
         }
     }
 
-    private static void feed(LectureCapture capture, int frames) {
-        byte[] sound = audible();
-        for (int i = 0; i < frames; i++) {
-            capture.preview.offer(capture.id, sound, 512);
-            capture.preview.offer(capture.id, sound, 1536);
+    private int next;
+
+    /** Deliver in uneven pieces, as the microphone does. Stops where the preview was let go. */
+    private void feed(LectureCapture capture, CaptionSignalTest.Sound sound, int frames) {
+        for (int i = 0; i < frames && capture.preview != null; i++) {
+            byte[] pcm = sound.block(next++);
+            capture.preview.offer(capture.id, pcm, 512);
+            capture.preview.offer(capture.id, java.util.Arrays.copyOfRange(pcm, 512, pcm.length), pcm.length - 512);
+            // The real queue holds 16 s. Let the decoder answer as it goes.
+            if (i % 16 == 15) shadowOf(Looper.getMainLooper()).idle();
         }
         shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private void speak(LectureCapture capture, int frames) { feed(capture, CaptionSignalTest::speech, frames); }
+
+    private void speakUntilReset(FakeService service, LectureCapture capture, int resets) {
+        for (int i = 0; i < 4 * CaptionSignalTest.MINUTE && service.resets < resets; i++) speak(capture, 1);
+        assertEquals(resets, service.resets);
+    }
+
+    private static void pass(long ms) {
+        shadowOf(Looper.getMainLooper()).idleFor(ms, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     @Test public void emptyAndFrozenRepliesRecoverWithoutReplacingCapture() throws Exception {
@@ -87,59 +103,162 @@ public class LectureCaptionsTest {
         LectureCaptions captions = new LectureCaptions();
         Handler main = new Handler(Looper.getMainLooper());
         captions.attach(capture, main);
-        feed(capture, 64);
-        assertEquals(64, service.frames);
-        assertEquals(1, service.resets);
+        speakUntilReset(service, capture, 1);
         assertTrue(captions.snapshot().optBoolean("recovering"));
         service.words = "第一句";
-        feed(capture, 65);
-        assertEquals(2, service.resets);
+        speak(capture, 1);
+        assertEquals("第一句", captions.text());
+        speakUntilReset(service, capture, 2);
+        assertEquals("A reset keeps what was shown", "第一句", captions.text());
         service.words = "第二句";
-        feed(capture, 1);
+        speak(capture, 1);
         assertEquals("第一句\n第二句", captions.text());
+        assertEquals("第一句", captions.draftText());
         assertFalse(captions.snapshot().optBoolean("recovering"));
         assertEquals(1, service.starts);
         assertFalse(capture.stop);
         captions.detach();
+        assertEquals("第一句\n第二句", captions.draftText());
     }
 
-    @Test public void repeatedStallsStopOnlyPreviewAndManualRetryStillWorks() throws Exception {
+    @Test public void noiseAndMusicNeverEndCaptions() throws Exception {
+        for (CaptionSignalTest.Sound sound : new CaptionSignalTest.Sound[]{CaptionSignalTest::noise, CaptionSignalTest::music}) {
+            FakeService service = new FakeService();
+            LectureCapture capture = service.capture();
+            LectureCaptions captions = new LectureCaptions();
+            captions.attach(capture, new Handler(Looper.getMainLooper()));
+            feed(capture, sound, 3 * CaptionSignalTest.MINUTE);
+            assertEquals(1, service.starts);
+            assertEquals(0, service.resets);
+            assertNotNull(capture.preview);
+            assertFalse(captions.snapshot().optBoolean("unavailable"));
+            assertFalse(captions.snapshot().optBoolean("unheard"));
+            service.words = "安静了再说";
+            speak(capture, 1);
+            assertEquals("安静了再说", captions.text());
+            captions.detach();
+            capture.store.clear(capture.id);
+        }
+    }
+
+    @Test public void answeringDecoderIsKeptWithTheScreenOffAndOffersARetry() throws Exception {
+        FakeService service = new FakeService();
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        captions.attach(capture, new Handler(Looper.getMainLooper()));
+        captions.watch(null);
+        speak(capture, 8 * CaptionSignalTest.MINUTE);
+        assertTrue(service.resets >= 4);
+        assertEquals(1, service.starts);
+        assertNotNull(capture.preview);
+        assertFalse(captions.snapshot().optBoolean("unavailable"));
+        assertTrue(captions.snapshot().optBoolean("unheard"));
+        service.words = "终于听清";
+        speak(capture, 1);
+        assertEquals("终于听清", captions.text());
+        assertFalse(captions.snapshot().optBoolean("unheard"));
+        captions.detach();
+    }
+
+    @Test public void answeringDecoderIsReloadedAtMostOnceWhileWatched() throws Exception {
         FakeService service = new FakeService();
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
         Handler main = new Handler(Looper.getMainLooper());
+        service.words = "之前的话";
         captions.attach(capture, main);
-        feed(capture, 195);
-        assertEquals(2, service.resets);
-        assertTrue(captions.snapshot().optBoolean("unavailable"));
-        assertNull(capture.preview);
+        speak(capture, 1);
+        service.words = "";
+        for (int i = 0; i < 12; i++) {
+            captions.attach(capture, main);
+            captions.watch(() -> {});
+            speak(capture, CaptionSignalTest.MINUTE);
+            pass(1100);
+        }
+        assertEquals(2, service.starts);
+        assertEquals("之前的话", captions.text());
+        assertFalse(captions.snapshot().optBoolean("unavailable"));
         assertFalse(capture.stop);
+        captions.detach();
+    }
+
+    /** One attempt with a decoder that never answers. */
+    private void fail(LectureCaptions captions, LectureCapture capture, Handler main) {
         captions.attach(capture, main);
-        assertEquals(1, service.starts);
+        assertNotNull(capture.preview);
+        speak(capture, 3);
+        pass(15100);
+        assertNull(capture.preview);
+    }
+
+    @Test public void deadDecoderIsRetriedLessAndLessAndTheButtonStillWorks() throws Exception {
+        FakeService service = new FakeService();
+        service.hang = true;
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        Handler main = new Handler(Looper.getMainLooper());
+        for (int i = 0; i < 9; i++) {
+            fail(captions, capture, main);
+            assertEquals(i + 1, service.starts);
+            assertEquals(i >= 2, captions.snapshot().optBoolean("unavailable"));
+            assertEquals(i < 2, captions.snapshot().optBoolean("recovering"));
+            long gap = LectureCaptions.REOPEN[Math.min(i, LectureCaptions.REOPEN.length - 1)];
+            assertTrue(gap <= 300000);
+            // 100 ms already passed after the failure.
+            pass(gap - 500);
+            captions.attach(capture, main);
+            assertEquals("Too early for attempt " + (i + 2), i + 1, service.starts);
+            pass(500);
+        }
+        fail(captions, capture, main);
+        assertFalse(capture.stop);
         captions.retry();
-        captions.attach(capture, main);
+        assertFalse(captions.snapshot().optBoolean("unavailable"));
+        service.hang = false;
         service.words = "重新出字";
-        feed(capture, 1);
+        captions.attach(capture, main);
+        assertEquals(11, service.starts);
+        speak(capture, 1);
         assertEquals("重新出字", captions.text());
         captions.detach();
     }
 
-    @Test public void temporaryStallRecoversOnVisibleSnapshotAndOnlyNewWordsNotify() throws Exception {
+    @Test public void batterySaverLeavesFurtherAttemptsToTheButton() throws Exception {
         FakeService service = new FakeService();
+        service.hang = true;
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
         Handler main = new Handler(Looper.getMainLooper());
+        for (int i = 0; i < 3; i++) { fail(captions, capture, main); pass(LectureCaptions.REOPEN[i]); }
+        android.os.PowerManager power = service.getSystemService(android.os.PowerManager.class);
+        shadowOf(power).setIsPowerSaveMode(true);
         captions.attach(capture, main);
-        feed(capture, 195);
-        assertNull(capture.preview);
-        shadowOf(Looper.getMainLooper()).idleFor(9, java.util.concurrent.TimeUnit.SECONDS);
-        assertEquals(1, service.starts);
+        assertEquals(3, service.starts);
+        captions.retry();
         captions.attach(capture, main);
-        assertEquals(2, service.starts);
+        assertEquals(4, service.starts);
+        shadowOf(power).setIsPowerSaveMode(false);
+        captions.detach();
+    }
+
+    @Test public void failedDecoderRecoversOnVisibleSnapshotAndOnlyNewWordsNotify() throws Exception {
+        FakeService service = new FakeService();
+        service.hang = true;
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        Handler main = new Handler(Looper.getMainLooper());
+        for (int i = 0; i < 3; i++) { fail(captions, capture, main); pass(LectureCaptions.REOPEN[i]); }
+        assertTrue(captions.snapshot().optBoolean("unavailable"));
+        assertEquals("Only a visible snapshot may reopen it", 3, service.starts);
+        service.hang = false;
+        captions.attach(capture, main);
+        assertEquals(4, service.starts);
+        speak(capture, 1);
+        assertFalse("An answer without words is enough", captions.snapshot().optBoolean("unavailable"));
         AtomicInteger changed = new AtomicInteger();
         captions.watch(changed::incrementAndGet);
         service.words = "恢复";
-        feed(capture, 3);
+        speak(capture, 3);
         assertEquals(1, changed.get());
         assertEquals("恢复", captions.text());
         assertFalse(capture.stop);
@@ -153,9 +272,9 @@ public class LectureCaptionsTest {
         Handler main = new Handler(Looper.getMainLooper());
         captions.attach(capture, main);
         service.words = "之前";
-        feed(capture, 1);
+        speak(capture, 1);
         service.hang = true;
-        feed(capture, 1);
+        speak(capture, 1);
         shadowOf(Looper.getMainLooper()).idleFor(6100, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertNull(capture.preview);
         captions.attach(capture, main);
@@ -165,7 +284,7 @@ public class LectureCaptionsTest {
         service.hang = false;
         captions.attach(capture, main);
         service.words = "之后";
-        feed(capture, 1);
+        speak(capture, 1);
         assertEquals(2, service.starts);
         assertEquals("之前\n之后", captions.text());
         assertFalse(capture.stop);

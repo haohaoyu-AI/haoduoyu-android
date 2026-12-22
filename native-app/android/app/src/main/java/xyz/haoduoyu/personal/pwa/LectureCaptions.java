@@ -1,6 +1,8 @@
 package xyz.haoduoyu.personal.pwa;
 
+import android.content.Context;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import org.json.JSONObject;
 
@@ -23,65 +25,83 @@ final class LectureCaptions {
         if (draft.length() != 0) draft.append('\n');
         draft.append(next);
     }
+    // A decoder that ended is reopened only from a visible snapshot, never with the screen off.
+    // Loading the model costs power, so the gap grows. It stays at five minutes until words return.
+    static final long[] REOPEN = {1000, 3000, 10000, 30000, 60000, 120000, 300000};
+    private static final int HIDE_AFTER = 3;
+    private static final long HEALTHY = 60000;
     private String committed = "", partial = "";
-    private boolean unavailable;
-    private int attempts;
-    private long reconnectAt, restoringUntil;
+    private boolean unavailable, ready, rebuilt;
+    private int failures, resets;
+    private long attachedAt, reconnectAt, restoringUntil;
     private String lastWords = "";
     private LectureCapture attached;
     private PhonePreview preview;
     private Runnable onText;
-    private boolean cooled;
-    private long nextRecovery;
     void watch(Runnable callback) { if (attached != null) onText = callback; }
 
     void attach(LectureCapture active, Handler main) {
         if (attached != null || active.stop) return;
-        long clock = SystemClock.elapsedRealtime();
-        if (unavailable) {
-            if (nextRecovery == 0 || clock < nextRecovery) return;
-            retry();
-            cooled = true;
-            restoringUntil = clock + 3000;
+        long now = SystemClock.elapsedRealtime();
+        if (now < reconnectAt) return;
+        if (failures >= HIDE_AFTER && saving(active.store.app)) {
+            // Battery saver: leave further attempts to the retry button.
+            reconnectAt = now + REOPEN[REOPEN.length - 1];
+            return;
         }
-        if (clock < reconnectAt) return;
         attached = active;
-        preview = new PhonePreview(active.store.app, main, event -> {
-            if (attached != active) return;
-            boolean disconnected = event.optBoolean("end");
-            if (disconnected || event.optBoolean("stalled")) {
-                if (disconnected) detach();
-                if (active.stop) return;
-                if (!PhonePreview.available(active.store.app) || attempts >= 2) {
-                    // A temporary decoder failure gets one more chance on a foreground snapshot.
-                    // Never start an unbounded restart loop in background noise.
-                    nextRecovery = !cooled && PhonePreview.available(active.store.app)
-                            ? SystemClock.elapsedRealtime() + 8000 : 0;
-                    unavailable = true;
-                    detach();
-                    return;
-                }
-                attempts++;
-                // A responsive decoder resets in place. A dead one can only
-                // reattach from the next foreground, account-checked snapshot.
-                long now = SystemClock.elapsedRealtime();
-                reconnectAt = disconnected ? now + attempts * 1000L : 0;
-                restoringUntil = now + 3000;
-                if (!partial.isEmpty()) update(partial, true);
-            } else {
-                String words = event.optString("text");
-                if (attempts > 0 && words.equals(lastWords)) return;
-                if (!words.equals(lastWords)) cooled = false;
-                lastWords = words;
-                attempts = 0;
-                reconnectAt = restoringUntil = 0;
-                boolean changed = !words.equals(partial) || event.optBoolean("complete");
-                update(words, event.optBoolean("complete"));
-                if (changed && onText != null) onText.run();
-            }
-        }, true);
+        attachedAt = now;
+        ready = false;
+        preview = new PhonePreview(active.store.app, main, event -> receive(active, event), true);
         active.preview = new Frames(preview);
         preview.start(active.id);
+    }
+
+    private static boolean saving(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        return power != null && power.isPowerSaveMode();
+    }
+
+    private void receive(LectureCapture active, JSONObject event) {
+        if (attached != active) return;
+        long now = SystemClock.elapsedRealtime();
+        if (event.optBoolean("end")) {
+            boolean healthy = ready && now - attachedAt >= HEALTHY;
+            detach();
+            if (active.stop) return;
+            failures = healthy ? 1 : failures + 1;
+            boolean possible = PhonePreview.available(active.store.app);
+            unavailable = !possible || failures >= HIDE_AFTER;
+            reconnectAt = possible ? now + REOPEN[Math.min(failures, REOPEN.length) - 1] : Long.MAX_VALUE;
+        } else if (event.optBoolean("ready")) {
+            // It answers again. Silence from here on only means that nobody is speaking.
+            ready = true;
+            unavailable = false;
+        } else if (event.optBoolean("stalled")) {
+            // A responsive decoder resets in place. Words already shown stay in the draft.
+            if (!partial.isEmpty()) update(partial, true);
+            resets++;
+            if (resets <= 2) restoringUntil = now + 3000;
+            // One full reload in case the process itself is stuck. Without the page there is
+            // nobody to reopen it, so a decoder that still answers is kept.
+            if (resets >= 4 && !rebuilt && onText != null) {
+                rebuilt = true;
+                detach();
+                reconnectAt = now + REOPEN[0];
+            }
+        } else {
+            String words = event.optString("text");
+            boolean complete = event.optBoolean("complete");
+            // After a reset the same unfinished words are a frozen reply, not new speech.
+            if (!complete && (resets > 0 || failures > 0) && words.equals(lastWords)) return;
+            lastWords = words;
+            failures = resets = 0;
+            rebuilt = false;
+            reconnectAt = restoringUntil = 0;
+            boolean changed = !words.equals(partial) || complete;
+            update(words, complete);
+            if (changed && onText != null) onText.run();
+        }
     }
 
     // A non-blocking mic read can produce very small buffers. Batch on the
@@ -107,12 +127,12 @@ final class LectureCaptions {
         }
     }
 
+    /** The owner's own tap, or a new take: start over now, with a fresh decoder. */
     void retry() {
-        attempts = 0;
+        detach();
+        failures = resets = 0;
         reconnectAt = restoringUntil = 0;
-        unavailable = false;
-        nextRecovery = 0;
-        cooled = false;
+        unavailable = rebuilt = false;
     }
 
     void update(String words, boolean complete) {
@@ -130,8 +150,11 @@ final class LectureCaptions {
     }
 
     JSONObject snapshot() {
+        // "unheard" offers a manual retry without calling the decoder broken: music, noise and
+        // speech that is too far away all look the same from here.
         return LectureStore.obj("text", text(), "unavailable", unavailable,
-                "recovering", !unavailable && SystemClock.elapsedRealtime() < restoringUntil);
+                "recovering", !unavailable && ((failures > 0 && !ready) || SystemClock.elapsedRealtime() < restoringUntil),
+                "unheard", !unavailable && resets >= 2);
     }
 
     void detach() {

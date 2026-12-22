@@ -21,7 +21,7 @@ final class PhonePreview implements ServiceConnection {
     private final AtomicInteger pending = new AtomicInteger();
     private final CaptionSignal signal;
     private byte[] decoding;
-    private boolean restart;
+    private boolean restart, answered;
     private Messenger remote;
     private String id;
     private boolean bound, sending;
@@ -123,6 +123,10 @@ final class PhonePreview implements ServiceConnection {
         sending = false;
         String words = message.getData().getString("text", "");
         boolean complete = message.getData().getBoolean("complete");
+        if (signal != null && !answered) {
+            answered = true;
+            emit.accept(LectureStore.obj("id", id, "ready", true));
+        }
         if (signal != null && signal.stalled(decoding, words, complete)) {
             restart = true;
             emit.accept(LectureStore.obj("id", id, "stalled", true));
