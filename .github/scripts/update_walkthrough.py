@@ -206,8 +206,14 @@ def legacy(path):
     # Only the website is an isolated empty shell with a settings anchor.
     global PKG
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+    source = Path(path).stem.removeprefix("haoduoyu-android-")
+    assert source in ("5.3.3", "5.3.6")
+    centers = []
     class Settings(BaseHTTPRequestHandler):
         def do_GET(self):
+            match = re.fullmatch(r"/settings-ready/(\d+)/(\d+)", self.path)
+            if match:
+                centers.append(tuple(map(int,match.groups())))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=UTF-8")
             self.end_headers()
@@ -215,21 +221,98 @@ def legacy(path):
                 <meta name="viewport" content="width=device-width">
                 <body class="shell" data-user="fixture"><main id="main">
                 <section><div id="offline-settings-entry"></div></section></main>
-                <script>let timer = setInterval(() => {
-                    let button = document.querySelector('[data-update]');
-                    if (button) { clearInterval(timer); button.click(); }
-                }, 250)</script>""")
+                <script>new MutationObserver(() => {
+                    if (document.querySelector('[data-update]') && !window.found) {
+                      window.found = true;
+                      requestAnimationFrame(() => {
+                        const b = document.querySelector('[data-update]').getBoundingClientRect();
+                        fetch('/settings-ready/'+Math.round((b.left+b.width/2)*devicePixelRatio)+'/'+Math.round((b.top+b.height/2)*devicePixelRatio));
+                      });
+                    }
+                }).observe(document.body,{childList:true,subtree:true});</script>""")
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
     adb("install", path)
+    shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+    shell("svc power stayon true; wm dismiss-keyguard")
+    identity = shell(f"pm list packages -U {PKG}")
+    assert "uid:" in identity and "versionName=" + source in shell(f"dumpsys package {PKG}")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
-    tap({"现在更新"})
+    try:
+        wait(lambda: centers, 35)
+        def web_top():
+            xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
+            if xml.startswith("<"):
+                for el in ET.fromstring(xml).iter():
+                    if el.get("class") == "android.webkit.WebView":
+                        return tuple(map(int, re.findall(r"\d+",el.get("bounds"))))[:2]
+        left, top = wait(web_top, 20)
+        x, y = centers[0]
+        shell(f"input tap {left+x} {top+y}")
+        print("Clicked the settings update button", flush=True)
+        if source == "5.3.3":
+            tap({"现在更新"})
+        else:
+            tap({"安装"}, 180)
+    except AssertionError:
+        print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
+        print(shell("dumpsys activity activities | grep topResumedActivity | head -2"))
+        print(shell("uiautomator dump /sdcard/settings.xml >/dev/null && grep -o 'text=\"[^\"]*\"' /sdcard/settings.xml | head -24"))
+        print("GitHub release response status", subprocess.getoutput("curl -so /dev/null -w '%{http_code}' https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"))
+        raise
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.3.8" in shell(f"dumpsys package {PKG}"))
-    print("Official 5.3.3 to 5.3.8 via legacy in-app download and Android installer passed")
+    assert identity == shell(f"pm list packages -U {PKG}")
+    installed = shell(f"pm path {PKG}").removeprefix("package:")
+    assert shell("sha256sum " + installed).split()[0] == "62693a00b2b57620d8501d9f65c3b71bbe9a0c989c8ed46499826c1692a95b40"
+    print("Official 5.3.8 SHA-256 and UID verified after installation", flush=True)
+    # The package manager can expose the new version before replacement
+    # broadcasts finish. Wait for a completed installation before cold launch.
+    # Android publishes versionName while the package can still be frozen.
+    # Require the system to deliver this installation's completion callback.
+    def replaced():
+        # AppUpdate$Result also handles the earlier request for user approval.
+        # Only a replacement broadcast or a bound process after installPackageLI
+        # proves the replacement can launch. Do not use the approval broadcast.
+        events = shell("logcat -d -b events | grep -F " + PKG + " | grep -E 'am_kill|am_proc_bound' || true")
+        _, stopped, after = events.rpartition("installPackageLI")
+        if stopped and "am_proc_bound" in after:
+            return True
+        return "PACKAGE_REPLACED" in shell("dumpsys activity broadcasts | grep -F " + PKG + " | grep PACKAGE_REPLACED || true")
+    try:
+        wait(replaced, 30)
+    finally:
+        print(shell("logcat -d -b events | grep am_proc_start | grep livepwa | tail -4"))
+        print(shell("dumpsys activity broadcasts | grep livepwa | grep -E 'AppUpdate|PACKAGE_REPLACED' | head -6"))
+    print("System replacement broadcast observed", flush=True)
+    # Relaunch from Home, not from the still-closing system installation task.
+    shell("input keyevent KEYCODE_HOME")
+    wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
+    shell("am wait-for-broadcast-idle")
+    shell(f"am force-stop {PKG}")
+    adb("logcat", "-c")
+    started = shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+                    f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {ROOT}")
+    print("Relaunch", started, flush=True)
+    assert "Status: ok" in started
+    def resumed():
+        activity = shell("dumpsys activity activities")
+        return any(PKG + "/xyz.haoduoyu.personal.pwa.PwaShellActivity" in line and
+                   ("topResumedActivity" in line or "mResumedActivity" in line or "ResumedActivity:" in line)
+                   for line in activity.splitlines())
+    try:
+        wait(resumed, 35)
+        wait(lambda: "page ready" in shell("logcat -d -s HaoduoyuPwa:I"))
+    finally:
+        print(shell("dumpsys activity activities | grep -E 'Resumed|topResumed|mFocusedApp|PwaShellActivity' | head -12"))
+        print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
+        print(shell("logcat -d -b events | grep -E 'am_proc|am_kill|wm_finish|wm_destroy|wm_create|wm_resume' | grep -E 'livepwa|PwaShellActivity' | tail -20"))
+        print(shell("logcat -d -s ActivityTaskManager:I ActivityManager:I | grep livepwa | tail -20"))
+    print("Same UID, installed SHA-256 and relaunch verified")
+    print(f"Official {source} to 5.3.8 via legacy in-app download and Android installer passed")
 
 
 if __name__ == "__main__":
