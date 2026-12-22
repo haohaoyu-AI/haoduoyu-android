@@ -16,6 +16,7 @@ public final class LectureUpload extends Worker {
     private static final int PART = 65536;
     private final LectureStore store;
     private final String id, path;
+    private boolean acceptsDraft;
     private String cookie, csrf, origin, recordingScope;
     private boolean deleting;
     private long retrySeconds;
@@ -117,7 +118,14 @@ public final class LectureUpload extends Worker {
                 cap.optBoolean("public") != me.optBoolean("publicBusiness") ||
                 !(origin + "/" + me.optString("id") + "/" + recordingScope + "/" + cap.optString("scope")).equals(current().optString("owner")))
             throw new Rejected("ACCOUNT", 403);
+        acceptsDraft = !me.optBoolean("publicBusiness") && cap.optBoolean("caption_draft");
         csrf = me.optBoolean("publicBusiness") ? "" : me.getString("csrfToken");
+    }
+
+    static void attachDraft(JSONObject create, JSONObject row, boolean accepted) throws JSONException {
+        String draft = row.optString("captionDraft");
+        if (accepted && "long".equals(row.optString("mode")) && row.optBoolean("ended") && !draft.isEmpty())
+            create.put("caption_draft", draft);
     }
 
     private void sync() throws IOException, JSONException {
@@ -135,9 +143,11 @@ public final class LectureUpload extends Worker {
             }
             if (created == null) {
                 if (!deleting) store.update(id, "attempted", true);
-                created = call("POST", "/recordings", obj("id", id, "source", "app", "mode", mode,
+                JSONObject create = obj("id", id, "source", "app", "mode", mode,
                         "native_lecture", "long".equals(mode), "title", row.optString("title"), "duration_ms", 0,
-                        "started_at", row.getLong("started_at")));
+                        "started_at", row.getLong("started_at"));
+                attachDraft(create, row, acceptsDraft && !deleting);
+                created = call("POST", "/recordings", create);
             }
             if (!id.equals(created.optString("id")) || created.getLong("started_at") != row.getLong("started_at"))
                 throw new Rejected("CONFLICT", 409);
