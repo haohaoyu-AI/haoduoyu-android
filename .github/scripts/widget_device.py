@@ -288,7 +288,7 @@ def upgrade_shell(previous_apk, apk):
     assert phone.sh("cmd package list packages -U " + phone.PKG).strip() == uid
     phone.launch("upgraded APK offline with website 211", extra=phone.HOST)
     assert not phone.report["failures"]
-    assert phone.dom(build) == "211" and phone.dom("HaoduoyuApp.version") == "5.3.9"
+    assert phone.dom(build) == "211" and phone.dom("HaoduoyuApp.version") == "5.4.0"
     assert phone.dom("HaoduoyuApp.nativeTextOnly && Array.isArray(window.__haoduoyuTextPending)")
     todo = "Array.from(document.querySelectorAll('#todo-items .daily-todo-text'), n=>n.textContent).includes('整理本周选题清单')"
     phone.wait_value(lambda: phone.dom(todo), True, "211 persisted todo offline after replacement")
@@ -431,7 +431,7 @@ def upgrade_shell(previous_apk, apk):
         "full_and_compact_guard_refused":True, "alert_above_recorder":True, "recovered_after_space":True}
     phone.report["released_pending"] = {"unchanged":True,"played_offline":True,"uploaded":False}
     phone.report["web_cache"] = {"from":old, "to":new, "offline_app_sha256":digest,
-        "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.3.9 candidate"],
+        "web":[os.environ["OLD_WEB_COMMIT"],os.environ["WEB_COMMIT"]], "apk":["5.3.5 release","5.4.0 candidate"],
         "same_uid":True, "same_owner":True, "offline_versions":[211,215]}
     phone.save_report()
 
@@ -1254,7 +1254,7 @@ def widget_checks(apk, debug_apk, tests):
           return {text, app:window.HaoduoyuApp?.version, ready:document.readyState,
             visible:!!label?.getClientRects().length, today:!!document.querySelector('#todo-form'),
             loginForm:!!document.querySelector('#login-form'), bodyHeight:document.body.offsetHeight,
-            valid:text.includes('5.3.9') && !text.includes('发布于') && !text.includes('构建于')};
+            valid:text.includes('5.4.0') && !text.includes('发布于') && !text.includes('构建于')};
         })()""")
         phone.report["fresh_version"] = status
         return status["valid"] and status["visible"]
