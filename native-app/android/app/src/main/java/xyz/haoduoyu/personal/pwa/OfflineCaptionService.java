@@ -22,7 +22,7 @@ public final class OfflineCaptionService extends Service {
     // can otherwise accept EOF between two valid entries as a complete ZIP.
     private static final long MODEL_BYTES = 68_292_271L;
     private static final Object INSTALL = new Object();
-    private final HandlerThread worker = new HandlerThread("caption-decoder", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+    private final HandlerThread worker = new HandlerThread("caption-decoder", android.os.Process.THREAD_PRIORITY_DEFAULT);
     private Handler decoder;
     private volatile boolean closed;
     private Model model;

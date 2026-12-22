@@ -471,7 +471,24 @@ public final class PwaShellActivity extends Activity {
         catch (RuntimeException unavailable) { networkCallback = null; }
     }
 
+    private boolean handlingBack;
+    private int backSerial;
     @Override public void onBackPressed() {
+        if (handlingBack) return;
+        if (!resumed || web == null || !trustedPage()) { goBackOrExit(); return; }
+        WebView current = web;
+        handlingBack = true;
+        int serial = ++backSerial;
+        handler.postDelayed(() -> { if (serial == backSerial) { handlingBack = false; backSerial++; } }, 1200);
+        current.evaluateJavascript("(() => { if (window.__phoneRecorderBack?.()) return true;" +
+                " return window.__haoduoyuBack?.() === true; })()", result -> {
+            if (serial != backSerial) return;
+            handlingBack = false;
+            if (resumed && current == web && !"true".equals(result)) goBackOrExit();
+        });
+    }
+
+    private void goBackOrExit() {
         if (web != null && web.canGoBack()) { web.goBack(); return; }
         super.onBackPressed();
     }
@@ -597,7 +614,7 @@ public final class PwaShellActivity extends Activity {
                 voice.background();
                 LectureService.start(this, id);
                 showLecture = true;
-                handler.postDelayed(this::sendLectures, 250);
+                handler.postDelayed(this::sendLectures, 100);
                 return;
             }
             if (!lectures.owns(row)) return;
@@ -628,6 +645,23 @@ public final class PwaShellActivity extends Activity {
         return manager.areNotificationsEnabled() && (channel == null || channel.getImportance() > 0);
     }
 
+    // Push the text alone, without reading the file queue or updating recording controls per word.
+    private Runnable pendingText;
+    private void queueText(String id, String owner, String scope) {
+        if (pendingText != null || !resumed) return;
+        pendingText = () -> {
+            pendingText = null;
+            if (!resumed || !scope.equals(lectureScope) || scope.isEmpty() ||
+                    !owner.equals(recordingOwner) || !trustedPage() || lectures == null) return;
+            JSONObject data = LectureService.currentText(id);
+            if (data == null) return;
+            web.evaluateJavascript("location.origin===" + JSONObject.quote(lectures.origin()) +
+                    " && window.__recordingOwner?.()===" + JSONObject.quote(owner) +
+                    " && window.__phoneCaption?.(" + JSONObject.quote(id) + "," + data + ")", null);
+        };
+        handler.postDelayed(pendingText, 80);
+    }
+
     private void sendLectures() {
         if (!resumed || lectures == null || lectureScope.isEmpty() || !trustedPage()) return;
         // Reveal the reason even if the user collapsed the recorder before leaving the app.
@@ -640,6 +674,7 @@ public final class PwaShellActivity extends Activity {
             String id = row.optString("id");
             boolean active = !row.optBoolean("ended"), paused = !LectureService.recording(id);
             boolean deleting = row.optBoolean("deleting");
+            String owner = recordingOwner, scope = lectureScope;
             long saved = row.optLong("saved");
             String tip = LectureService.warning(id), error = row.optString("error");
             if (tip.isEmpty()) tip = row.optString("tip");
@@ -655,7 +690,7 @@ public final class PwaShellActivity extends Activity {
                     "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
                     "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
                     "tip", tip, "started_at", row.optLong("started_at"), "business_day", row.optString("business_day"),
-                    "captions", active ? LectureService.captions(id) : null,
+                    "captions", active ? LectureService.captions(id, () -> queueText(id, owner, scope)) : null,
                     "level", active ? LectureService.level(id) : 0,
                     "duration_ms", LectureService.elapsed(id, saved), "saved", saved, "uploaded", row.optLong("uploaded"),
                     "status_label", label, "created", row.optBoolean("attempted"), "deleting", deleting,
@@ -861,6 +896,8 @@ public final class PwaShellActivity extends Activity {
         if (slowProbe != null) handler.removeCallbacks(slowProbe);
         TodaySurfaces.leaving(this);
         resumed = false;
+        if (pendingText != null) handler.removeCallbacks(pendingText);
+        pendingText = null;
         interruptionShown = false;
         if (preview != null) preview.stop();
         LectureService.hideCaptions();
