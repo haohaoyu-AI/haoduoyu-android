@@ -124,6 +124,28 @@ public class LectureCaptionsTest {
         captions.detach();
     }
 
+    @Test public void temporaryStallRecoversOnVisibleSnapshotAndOnlyNewWordsNotify() throws Exception {
+        FakeService service = new FakeService();
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        Handler main = new Handler(Looper.getMainLooper());
+        captions.attach(capture, main);
+        feed(capture, 195);
+        assertNull(capture.preview);
+        shadowOf(Looper.getMainLooper()).idleFor(9, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(1, service.starts);
+        captions.attach(capture, main);
+        assertEquals(2, service.starts);
+        AtomicInteger changed = new AtomicInteger();
+        captions.watch(changed::incrementAndGet);
+        service.words = "恢复";
+        feed(capture, 3);
+        assertEquals(1, changed.get());
+        assertEquals("恢复", captions.text());
+        assertFalse(capture.stop);
+        captions.detach();
+    }
+
     @Test public void lostReplyWaitsForForegroundAndKeepsEarlierText() throws Exception {
         FakeService service = new FakeService();
         LectureCapture capture = service.capture();

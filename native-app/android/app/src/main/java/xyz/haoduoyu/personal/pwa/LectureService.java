@@ -23,10 +23,15 @@ public final class LectureService extends Service {
 
     // Only requested by the resumed, owner-bound document. Service startup
     // may complete *after* onPause. It never attaches a decoder on its own.
-    static JSONObject captions(String id) {
+    static JSONObject captions(String id, Runnable onText) {
         if (!owns(id)) return null;
         if (live.capture != null) live.captions.attach(live.capture, live.main);
+        live.captions.watch(onText);
         return live.captions.snapshot();
+    }
+
+    static JSONObject currentText(String id) {
+        return recording(id) ? live.captions.snapshot() : null;
     }
 
     static void retryCaptions(String id) {

@@ -62,6 +62,9 @@ if (connected) (() => {
     const pause = bar.querySelector('[data-phone=pause]');
     put(pause, take.paused ? '继续' : '暂停');
     pause.disabled = take.finishing;
+    paintWords(bar);
+  }
+  function paintWords(bar) {
     const toggle = bar.querySelector('[data-phone=captions]');
     const words = bar.querySelector('#phone-words');
     put(toggle, words.hidden ? '展开文字' : '收起文字');
@@ -189,6 +192,20 @@ if (connected) (() => {
       command('logout');
     }
   });
+  window.__phoneCaption = (id, captions) => {
+    const bar = find('#phone-pause');
+    if (!take || take.id !== id || take.paused || take.finishing || !bar || document.hidden ||
+        owner !== window.__recordingOwner() || find('#login-form')) return;
+    take.captions = captions;
+    if (!collapsed) paintWords(bar);
+  };
+  window.__phoneRecorderBack = () => {
+    if (find('#phone-choice')) return true;
+    if (!take || collapsed || !find('#phone-pause')) return false;
+    collapsed = true;
+    paint();
+    return true;
+  };
   window.__phoneRecorder = snapshot => {
     if (!snapshot || snapshot.owner !== window.__recordingOwner() || find('#login-form')) { reset(); return; }
     if (owner && owner !== snapshot.owner) reset();

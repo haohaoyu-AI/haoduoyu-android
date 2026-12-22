@@ -13,9 +13,21 @@ final class LectureCaptions {
     private String lastWords = "";
     private LectureCapture attached;
     private PhonePreview preview;
+    private Runnable onText;
+    private boolean cooled;
+    private long nextRecovery;
+    void watch(Runnable callback) { if (attached != null) onText = callback; }
 
     void attach(LectureCapture active, Handler main) {
-        if (attached != null || active.stop || unavailable || SystemClock.elapsedRealtime() < reconnectAt) return;
+        if (attached != null || active.stop) return;
+        long clock = SystemClock.elapsedRealtime();
+        if (unavailable) {
+            if (nextRecovery == 0 || clock < nextRecovery) return;
+            retry();
+            cooled = true;
+            restoringUntil = clock + 3000;
+        }
+        if (clock < reconnectAt) return;
         attached = active;
         preview = new PhonePreview(active.store.app, main, event -> {
             if (attached != active) return;
@@ -24,6 +36,10 @@ final class LectureCaptions {
                 if (disconnected) detach();
                 if (active.stop) return;
                 if (!PhonePreview.available(active.store.app) || attempts >= 2) {
+                    // A temporary decoder failure gets one more chance on a foreground snapshot.
+                    // Never start an unbounded restart loop in background noise.
+                    nextRecovery = !cooled && PhonePreview.available(active.store.app)
+                            ? SystemClock.elapsedRealtime() + 8000 : 0;
                     unavailable = true;
                     detach();
                     return;
@@ -38,10 +54,13 @@ final class LectureCaptions {
             } else {
                 String words = event.optString("text");
                 if (attempts > 0 && words.equals(lastWords)) return;
+                if (!words.equals(lastWords)) cooled = false;
                 lastWords = words;
                 attempts = 0;
                 reconnectAt = restoringUntil = 0;
+                boolean changed = !words.equals(partial) || event.optBoolean("complete");
                 update(words, event.optBoolean("complete"));
+                if (changed && onText != null) onText.run();
             }
         }, true);
         active.preview = new Frames(preview);
@@ -75,6 +94,8 @@ final class LectureCaptions {
         attempts = 0;
         reconnectAt = restoringUntil = 0;
         unavailable = false;
+        nextRecovery = 0;
+        cooled = false;
     }
 
     void update(String words, boolean complete) {
@@ -96,6 +117,7 @@ final class LectureCaptions {
     }
 
     void detach() {
+        onText = null;
         if (attached == null) return;
         PhonePreview sink = preview;
         preview = null;

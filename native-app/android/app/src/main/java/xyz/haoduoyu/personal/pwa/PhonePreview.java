@@ -49,7 +49,7 @@ final class PhonePreview implements ServiceConnection {
         id = key;
         try {
             if (available(app)) bound = app.bindService(new Intent(app, OfflineCaptionService.class),
-                    this, Context.BIND_AUTO_CREATE | Context.BIND_WAIVE_PRIORITY);
+                    this, Context.BIND_AUTO_CREATE | (signal == null ? Context.BIND_WAIVE_PRIORITY : 0));
             if (bound) main.postDelayed(timeout, 15000);
             else stop();
         } catch (RuntimeException unavailable) { stop(); }
