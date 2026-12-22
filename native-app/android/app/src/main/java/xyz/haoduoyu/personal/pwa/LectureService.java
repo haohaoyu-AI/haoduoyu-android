@@ -21,8 +21,7 @@ public final class LectureService extends Service {
     private LectureCapture capture;
     private LectureCaptions captions;
 
-    // Only requested by the resumed, owner-bound document. Service startup
-    // may complete *after* onPause. It never attaches a decoder on its own.
+    // Only the resumed, owner-bound document can receive live text.
     static JSONObject captions(String id, Runnable onText) {
         if (!owns(id)) return null;
         if (live.capture != null) live.captions.attach(live.capture, live.main);
@@ -36,6 +35,11 @@ public final class LectureService extends Service {
 
     static void retryCaptions(String id) {
         if (recording(id)) live.captions.retry();
+    }
+
+    // Locking the screen disconnects the WebView listener, not the local decoder.
+    static void leaveScreen() {
+        if (live != null) live.captions.watch(null);
     }
 
     static void hideCaptions() {
@@ -91,6 +95,7 @@ public final class LectureService extends Service {
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
         captions = new LectureCaptions();
+        captions.restoreDraft(row.optString("captionDraft"));
         live = this;
         try {
             interruption = new LectureInterruption(this, openLecture());
@@ -112,6 +117,7 @@ public final class LectureService extends Service {
         } catch (IOException e) { shutdown(); return; }
         capture = new LectureCapture(store, id);
         captions.retry();
+        captions.attach(capture, main);
         began = System.currentTimeMillis() - capture.elapsed;
         LectureCapture active = capture;
         new Thread(() -> {
@@ -159,6 +165,12 @@ public final class LectureService extends Service {
         try {
             JSONObject row = store.read(id);
             if (!store.owns(row)) { shutdown(); return; }
+            // Seal the audio first. A draft must never prevent completing the recording.
+            String draft = captions.draftText();
+            if (!draft.isEmpty()) {
+                try { store.update(id, "captionDraft", draft); }
+                catch (IOException ignored) { /* Original audio remains authoritative. */ }
+            }
             if (finishing || row.optBoolean("finishing") || LectureStore.full(row)) { complete(); return; }
             if (!active.reason.isEmpty()) interruption.start(active.reason);
             long sec = row.optLong("saved") / 1000;

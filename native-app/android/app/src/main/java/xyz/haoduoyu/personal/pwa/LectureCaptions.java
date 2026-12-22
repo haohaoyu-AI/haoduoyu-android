@@ -6,6 +6,23 @@ import org.json.JSONObject;
 
 /** Main thread, in memory only. Each recognition session belongs to one capture. */
 final class LectureCaptions {
+    // Keep the display window small. The saved draft is separate from the final transcript.
+    private static final int LIMIT = 40000;
+    private final StringBuilder draft = new StringBuilder();
+    private boolean truncated;
+    void restoreDraft(String text) {
+        if (draft.length() == 0) draft.append(text, 0, Math.min(text.length(), LIMIT));
+    }
+    String draftText() {
+        return draft.toString().trim() + (truncated ? "\n（初稿已截断）" : "");
+    }
+    private void appendDraft(String words) {
+        String next = words.trim();
+        if (next.isEmpty() || truncated) return;
+        if (draft.length() + next.length() + 1 > LIMIT) { truncated = true; return; }
+        if (draft.length() != 0) draft.append('\n');
+        draft.append(next);
+    }
     private String committed = "", partial = "";
     private boolean unavailable;
     private int attempts;
@@ -101,6 +118,7 @@ final class LectureCaptions {
     void update(String words, boolean complete) {
         partial = words;
         if (complete) {
+            appendDraft(words);
             String text = text();
             committed = text.substring(Math.max(0, text.length() - 1200));
             partial = "";

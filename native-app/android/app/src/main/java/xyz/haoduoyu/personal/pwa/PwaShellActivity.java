@@ -624,7 +624,13 @@ public final class PwaShellActivity extends Activity {
                 if (row.optBoolean("ended") && LectureStore.pending(row) && row.optLong("saved") > 0)
                     lectures.update(id, "deferred", "defer".equals(action));
             } else if ("choose".equals(action)) {
-                if (lectures.choose(id, command.optString("mode"))) LectureUpload.enqueue(this, id, 0);
+                if (lectures.choose(id, command.optString("mode"))) {
+                    LectureUpload.enqueue(this, id, 0);
+                    if ("long".equals(command.optString("mode"))) { sendLectures(id); return; }
+                }
+            } else if ("read-draft".equals(action)) {
+                sendLectures(id);
+                return;
             } else if (!row.optBoolean("ended") && ("pause".equals(action) || "finish".equals(action))) {
                 LectureService.control(lectures, id, "finish".equals(action));
                 if (loopbackTest()) traceAudio("lecture " + action + " " + System.currentTimeMillis());
@@ -662,7 +668,9 @@ public final class PwaShellActivity extends Activity {
         handler.postDelayed(pendingText, 80);
     }
 
-    private void sendLectures() {
+    private void sendLectures() { sendLectures(""); }
+
+    private void sendLectures(String draftId) {
         if (!resumed || lectures == null || lectureScope.isEmpty() || !trustedPage()) return;
         // Reveal the reason even if the user collapsed the recorder before leaving the app.
         // Let them collapse it again without reopening it on each timer tick.
@@ -685,7 +693,9 @@ public final class PwaShellActivity extends Activity {
             String label = active ? (paused ? "已暂停" : "正在录音") : !error.isEmpty() ? error :
                     deleting ? "等待删除" : row.optBoolean("site") ? row.optString("label") :
                     row.optLong("uploaded") < saved ? "已存手机，等待上传" : "已上传，等待整理";
+            boolean ready = !active && !deleting && "long".equals(row.optString("mode")) && !row.optString("captionDraft").isEmpty();
             rows.put(LectureStore.obj("id", id, "mode", row.optString("mode", "long"),
+                    "has_caption_draft", ready, "caption_draft", ready && id.equals(draftId) ? row.optString("captionDraft") : null,
                     "deferred", row.optBoolean("deferred"),
                     "parts", row.optJSONArray("files").length(), "finishing", row.optBoolean("finishing"), "active", active, "paused", paused, "title", row.optString("title"),
                     "version", row.optInt("version"), "problem", !error.isEmpty(), "blocked", row.optBoolean("blocked"),
@@ -900,7 +910,7 @@ public final class PwaShellActivity extends Activity {
         pendingText = null;
         interruptionShown = false;
         if (preview != null) preview.stop();
-        LectureService.hideCaptions();
+        LectureService.leaveScreen();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
         if (!audioPromptOpen && trustedPage())

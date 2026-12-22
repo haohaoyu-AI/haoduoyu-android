@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50307' versionName='5.3.7'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50308' versionName='5.3.8'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -915,7 +915,7 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           python3 ../../.github/scripts/update_walkthrough.py prepare
           cp app/build.gradle "$RUNNER_TEMP/target.gradle"
-          sed -i "s/versionCode 50307/versionCode 50305/;s/versionName '5.3.7'/versionName '5.3.5'/" app/build.gradle
+          sed -i "s/versionCode 50308/versionCode 50305/;s/versionName '5.3.8'/versionName '5.3.5'/" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
           cp "$RUNNER_TEMP/target.gradle" app/build.gradle
@@ -939,7 +939,7 @@ jobs:
         if: always() && hashFiles('validation/updater/*.png') != ''
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.7'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.3.8'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -948,7 +948,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view --json tagName --jq .tagName)" = v5.3.7
+          test "$(gh release view --json tagName --jq .tagName)" = v5.3.8
           gh release download v5.3.3 -p haoduoyu-android-5.3.3.apk
           echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
       - name: Enable KVM

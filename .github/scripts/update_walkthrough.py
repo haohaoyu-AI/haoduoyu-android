@@ -15,8 +15,8 @@ PKG = "xyz.haoduoyu.personal.nativepreview"
 OUT = Path("validation/updater")
 PORT = 8797
 ROOT = "http://127.0.0.1:8797"
-BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.3.7/"
-NAME = "haoduoyu-android-5.3.7.apk"
+BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.3.8/"
+NAME = "haoduoyu-android-5.3.8.apk"
 requests = []
 
 
@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/latest"):
             assets = [{"name": n, "browser_download_url": BASE + n, "size": len(apk)}
                       for n in (NAME, "SHA256SUMS.txt")]
-            data = json.dumps({"tag_name": "v5.3.7", "assets": assets,
+            data = json.dumps({"tag_name": "v5.3.8", "assets": assets,
                                "body": "合成更新走查 · 仅限模拟器"}).encode()
         elif self.path.endswith("/SHA256SUMS.txt"):
             data = f"{sha}  {NAME}\n".encode()
@@ -196,7 +196,7 @@ def exercise():
 
     tap({"安装"})
     tap({"update", "install", "更新", "安装"})
-    wait(lambda: "versionName=5.3.7" in shell(f"dumpsys package {PKG}"))
+    wait(lambda: "versionName=5.3.8" in shell(f"dumpsys package {PKG}"))
     print("Real system installer completed", sha, requests, flush=True)
 
 
@@ -228,8 +228,8 @@ def legacy(path):
     tap({"现在更新"})
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
-    wait(lambda: "versionName=5.3.7" in shell(f"dumpsys package {PKG}"))
-    print("Official 5.3.3 to 5.3.7 via legacy in-app download and Android installer passed")
+    wait(lambda: "versionName=5.3.8" in shell(f"dumpsys package {PKG}"))
+    print("Official 5.3.3 to 5.3.8 via legacy in-app download and Android installer passed")
 
 
 if __name__ == "__main__":

@@ -127,7 +127,8 @@ final class LectureStore {
             if (!owns(row) || !row.optBoolean("ended") || !pending(row) || row.optLong("saved") <= 0) return false;
             int count = row.optJSONArray("files").length();
             if (!("long".equals(mode) || ("diary".equals(mode) && count <= 24))) return false;
-            update(id, "mode", mode);
+            if ("long".equals(mode)) update(id, "mode", mode);
+            else update(id, "mode", mode, "captionDraft", null);
             return true;
         }
     }

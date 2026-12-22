@@ -259,6 +259,34 @@ public class LectureCaptionsTest {
         assertEquals("一二三\n四五", captions.snapshot().optString("text"));
         for (int i = 0; i < 500; i++) captions.update("合成语音", true);
         assertTrue(captions.text().length() <= 1200);
+        assertTrue(captions.draftText().startsWith("一二三\n合成语音"));
+        assertTrue(captions.draftText().length() > 1200);
+        LectureCaptions resumed = new LectureCaptions();
+        resumed.restoreDraft(captions.draftText());
+        resumed.update("后一段", true);
+        assertEquals(captions.draftText() + "\n后一段", resumed.draftText());
+        assertEquals("", new LectureCaptions().draftText());
         assertEquals("", new LectureCaptions().text());
+    }
+
+    @Test public void draftOnlyTravelsWithConfirmedLongOnCapableServer() throws Exception {
+        LectureCapture take = new FakeService().capture();
+        LectureStore store = take.store;
+        String id = take.id;
+        store.update(id, "ended", true, "saved", 7000L, "captionDraft", "合成课堂");
+        org.json.JSONObject create = new org.json.JSONObject();
+        LectureUpload.attachDraft(create, store.read(id), true);
+        assertFalse(create.has("caption_draft"));
+        assertTrue(store.choose(id, "long"));
+        LectureUpload.attachDraft(create, store.read(id), false);
+        assertFalse(create.has("caption_draft"));
+        LectureUpload.attachDraft(create, store.read(id), true);
+        assertEquals("合成课堂", create.getString("caption_draft"));
+        store.clear(id);
+        store.create(id, "");
+        store.update(id, "ended", true, "saved", 7000L, "captionDraft", "合成日记");
+        assertTrue(store.choose(id, "diary"));
+        assertFalse(store.read(id).has("captionDraft"));
+        store.clear(id);
     }
 }
