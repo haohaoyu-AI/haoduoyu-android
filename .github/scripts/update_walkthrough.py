@@ -239,28 +239,34 @@ def legacy(path):
     identity = shell(f"pm list packages -U {PKG}")
     assert "uid:" in identity and "versionName=" + source in shell(f"dumpsys package {PKG}")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
-    launch()
+    # Test the real foreground path on an empty emulator. Keep the site
+    # offline, and leave the official GitHub distribution endpoints intact.
+    adb("root")
+    adb("wait-for-device")
+    shell("cat /system/etc/hosts > /data/local/tmp/test-hosts; "
+          "echo >> /data/local/tmp/test-hosts; "
+          "echo '127.0.0.1 haoduoyu.xyz' >> /data/local/tmp/test-hosts; "
+          "chmod 644 /data/local/tmp/test-hosts; "
+          "chcon u:object_r:system_file:s0 /data/local/tmp/test-hosts; "
+          "mount -o bind /data/local/tmp/test-hosts /system/etc/hosts")
+    assert "127.0.0.1 haoduoyu.xyz" in shell("cat /proc/1/root/system/etc/hosts")
+    assert "127.0.0.1" in shell("ping -c 1 -W 2 haoduoyu.xyz | head -1")
+    adb("reverse", "tcp:8797", "tcp:8797")
+    shell("svc wifi enable")
+    shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
+          f"-n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity")
+    print("Normal launcher with isolated website, waiting for foreground update", flush=True)
     try:
-        wait(lambda: centers, 35)
-        def web_top():
-            xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
-            if xml.startswith("<"):
-                for el in ET.fromstring(xml).iter():
-                    if el.get("class") == "android.webkit.WebView":
-                        return tuple(map(int, re.findall(r"\d+",el.get("bounds"))))[:2]
-        left, top = wait(web_top, 20)
-        x, y = centers[0]
-        shell(f"input tap {left+x} {top+y}")
-        print("Clicked the settings update button", flush=True)
         if source == "5.3.3":
-            tap({"现在更新"})
+            tap({"现在更新"}, 50)
         else:
-            tap({"安装"}, 180)
+            tap({"安装"}, 150)
     except AssertionError:
+        print(shell("dumpsys jobscheduler | grep -F " + PKG + " | tail -8"))
+        print(subprocess.getoutput("curl -sD - -o /dev/null https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest | grep -iE '^HTTP/|^x-ratelimit-(remaining|reset|limit)|^retry-after'"))
         print(shell("logcat -d -s HaoduoyuPwa:I AndroidRuntime:E | tail -12"))
         print(shell("dumpsys activity activities | grep topResumedActivity | head -2"))
         print(shell("uiautomator dump /sdcard/settings.xml >/dev/null && grep -o 'text=\"[^\"]*\"' /sdcard/settings.xml | head -24"))
-        print("GitHub release response status", subprocess.getoutput("curl -so /dev/null -w '%{http_code}' https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"))
         raise
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
