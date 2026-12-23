@@ -4,7 +4,9 @@
 // the dataset the independent PWA baseline (branch claude/pwa-visual-baseline, 90c63fa) also uses,
 // written at the same Beijing clock times. Static files come from the website checkout
 // (byte-identical to production, checked by CI), so the browser and the APK show the same front end
-// and the same data. Nothing here contacts the production website.
+// and the same data. They go out with the Content-Security-Policy the Worker sends with its own pages,
+// which makes a browser drop inline styles and scripts as it does on the website. Nothing here contacts
+// the production website.
 //
 // Usage: node pwa_fixture_server.mjs <haoduoyu-web checkout> <web public dir> <dataset.json> [port]
 import {createServer} from 'node:http';
@@ -174,6 +176,9 @@ if (loginTest) {
 let rejectNextVoiceNote = false;
 let focusSummaryGate, scopeGate;
 let staticRoot = loginTest && process.env.PREVIOUS_ASSETS || assetDir;
+// Static files are read from disk and never pass through the Worker. Ask it once for its policy.
+const policy = (await worker.fetch(new Request(origin + '/'), environment)).headers.get('Content-Security-Policy');
+if (!policy) throw new Error('The website Worker sent no Content-Security-Policy');
 const server = createServer(async (incoming, outgoing) => {
   const url = new URL(incoming.url, origin);
   try {
@@ -368,7 +373,8 @@ const server = createServer(async (incoming, outgoing) => {
     }
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (incoming.method === 'GET' && files.has(name)) {
-      outgoing.writeHead(200, {'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'no-cache'});
+      outgoing.writeHead(200, {'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'no-cache',
+        'Content-Security-Policy': policy});
       outgoing.end(await readFile(join(staticRoot, name)));
       return;
     }

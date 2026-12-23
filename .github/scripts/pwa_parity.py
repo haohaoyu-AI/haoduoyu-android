@@ -17,6 +17,7 @@ from datetime import date, timedelta
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -335,6 +336,76 @@ def tap_web(selector):
     web_command("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": touch})
     web_command("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     return True
+
+
+def publish(title, facts):
+    """Put measurements in the job log and on the run's summary page."""
+    log(title + " " + json.dumps(facts, ensure_ascii=False))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+            handle.write("### " + title + "\n\n```json\n" + json.dumps(facts, ensure_ascii=False, indent=1) + "\n```\n")
+
+
+def watch_policy():
+    """Start recording what the website's Content-Security-Policy refuses on this page.
+
+    The page first has to refuse one inline style, so a page served without the policy cannot
+    pass as clean. Returns the policy the WebView enforced.
+    """
+    seen = dom("""(async () => {
+      if (!window.__policyRefused) {
+        window.__policyRefused = [];
+        document.addEventListener('securitypolicyviolation', event => {
+          window.__policyEnforced = event.originalPolicy;
+          window.__policyRefused.push({directive: event.effectiveDirective, blocked: event.blockedURI,
+            source: event.sourceFile, line: event.lineNumber});
+        });
+      }
+      window.__policyRefused.length = 0;
+      document.createElement('i').setAttribute('style', 'color:red');
+      for (let turn = 0; turn < 30 && !window.__policyRefused.length; turn++)
+        await new Promise(done => setTimeout(done, 100));
+      return {refused: window.__policyRefused.splice(0), policy: window.__policyEnforced};
+    })()""")
+    refused = seen["refused"]
+    assert len(refused) == 1 and refused[0]["directive"].startswith("style-src") and refused[0]["blocked"] == "inline", seen
+    return seen["policy"]
+
+
+def recorder_page(policy):
+    """Measure the full-screen recorder the shell draws, after watch_policy() and with the page open.
+
+    The shell sets this layout from script, because the website's policy drops style attributes.
+    Without it the clock shrinks to body text and 暂停 sits against 完成, which ends the take.
+    """
+    seen = dom("""(() => {
+      const page = document.querySelector('#phone-pause');
+      const style = (node, ...names) => Object.fromEntries(names.map(name => [name, getComputedStyle(node)[name]]));
+      const row = page.querySelector(':scope > div:last-child');
+      const pause = row.querySelector('[data-phone=pause]').getBoundingClientRect();
+      const finish = row.querySelector('[data-phone=finish]').getBoundingClientRect();
+      return {
+        viewport: [innerWidth, innerHeight],
+        header: style(page.querySelector(':scope > header'), 'display', 'justifyContent'),
+        words: style(page.querySelector('#phone-words'), 'fontSize', 'whiteSpace'),
+        clock: style(page.querySelector(':scope > strong'), 'fontSize'),
+        tip: style(page.querySelector(':scope > span'), 'fontSize'),
+        buttons: style(row, 'display', 'justifyContent'),
+        pause: [Math.round(pause.width), Math.round(pause.height)],
+        pause_to_finish: Math.round(Math.hypot(
+          Math.max(0, finish.left - pause.right, pause.left - finish.right),
+          Math.max(0, finish.top - pause.bottom, pause.top - finish.bottom))),
+        refused: window.__policyRefused,
+      };
+    })()""")
+    seen["policy"] = policy
+    report["recorder_page"] = seen
+    save_report()
+    publish("Recorder page under the website's Content-Security-Policy", seen)
+    assert seen["clock"]["fontSize"] == "42px", ("recorder clock", seen)
+    assert seen["buttons"]["display"] == "flex", ("recorder buttons", seen)
+    assert seen.get("refused") == [], ("refused by the website's policy", seen.get("refused"))
+    return seen
 
 
 def fill_web(selector, value):
