@@ -1128,7 +1128,11 @@ def candidate_recording(login, expired_id):
     phone.wait_value(lambda: any(n.get("class") == "android.webkit.WebView" for n in live_nodes()), True,
                      "switch closes private player")
     phone.dom("localStorage.setItem('haoduoyu.session.v1',originalSession)")
+    # WebView writes localStorage to disk up to five seconds later, and reopen() kills the process at
+    # once. Without the pause the next start can read the made-up owner back (5.3.9: 1 of 6 runs).
+    time.sleep(7)
     reopen()
+    assert phone.dom("JSON.parse(localStorage.getItem('haoduoyu.session.v1')).me.recordingScope") == owner, "restored owner not saved"
     phone.wait_value(lambda: bool(phone.visible_box('[data-phone=listen]')), True, "original owner regained pending audio")
     pending = json.loads(phone.sh(f"cat {folder}/{clip['id']}/state.json"))
     assert pending["mode"] == "pick" and pending["files"] == sealed["files"]
