@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.json.JSONObject;
 
 /** One foreground preview, fed by the current audio owner. No system recognizer fallback. */
@@ -17,11 +18,21 @@ final class PhonePreview implements ServiceConnection {
     private final Consumer<JSONObject> emit;
     private final Messenger reply;
     private final Runnable timeout = this::stop;
-    private final ArrayDeque<byte[]> waiting = new ArrayDeque<>();
+    private static final class Block {
+        final byte[] pcm;
+        final long at;
+        Block(byte[] pcm, long at) { this.pcm = pcm; this.at = at; }
+    }
+    private final ArrayDeque<Block> waiting = new ArrayDeque<>();
     private final AtomicInteger pending = new AtomicInteger();
     private final CaptionSignal signal;
-    private byte[] decoding;
+    private Block decoding;
     private boolean restart, answered;
+    // Where the current sentence began. The decoder needs about half a second to give the first word.
+    private static final int LEAD = LectureCapture.RATE / 2;
+    private long sentence = -1, spoken = -1, decoded = -1;
+    private LongSupplier cut;
+    private boolean cutting, muted;
     private Messenger remote;
     private String id;
     private boolean bound, sending;
@@ -57,7 +68,9 @@ final class PhonePreview implements ServiceConnection {
 
     // Nonblocking producer. At most 256 x 4096 bytes including main-thread
     // deliveries during first-use model setup. Only one outstanding Binder call.
-    void offer(String key, byte[] pcm, int count) {
+    void offer(String key, byte[] pcm, int count) { offer(key, pcm, count, 0); }
+
+    void offer(String key, byte[] pcm, int count, long at) {
         if (closed || overloaded) return;
         if (pending.incrementAndGet() > 256) {
             // Lost PCM is terminal for this preview. A late acknowledgement can
@@ -66,13 +79,28 @@ final class PhonePreview implements ServiceConnection {
             main.post(this::stop);
             return;
         }
-        byte[] block = Arrays.copyOf(pcm, count);
+        Block block = new Block(Arrays.copyOf(pcm, count), at);
         main.post(() -> {
             if (closed || overloaded || !key.equals(id)) return;
             waiting.add(block);
             drain();
         });
     }
+
+    /**
+     * Start a new sentence at the first block from this position on, and say so with "cut". A negative
+     * position is not known yet. With quiet, words from earlier blocks are no longer wanted.
+     */
+    void cut(LongSupplier from, boolean quiet) {
+        cut = from;
+        muted |= quiet;
+    }
+
+    /** No cut after all, unless an earlier one already gave words up. Then start afresh right away. */
+    void uncut() { cut = muted ? () -> 0 : null; }
+
+    /** Whether sound before this position is still waiting to be decoded. */
+    boolean behind(long position) { return decoded < position; }
 
     void command(JSONObject data) {
         String key = data.optString("id"), action = data.optString("action");
@@ -103,10 +131,18 @@ final class PhonePreview implements ServiceConnection {
         Message message = Message.obtain();
         message.replyTo = reply;
         decoding = waiting.remove();
-        message.getData().putByteArray("pcm", decoding);
+        message.getData().putByteArray("pcm", decoding.pcm);
+        if (cut != null) {
+            long from = cut.getAsLong();
+            if (from >= 0 && decoding.at >= from) {
+                cut = null;
+                restart = cutting = true;
+            }
+        }
         if (restart) {
             message.getData().putBoolean("restart", true);
             restart = false;
+            sentence = spoken = -1;
         }
         sending = true;
         try { remote.send(message); } catch (RemoteException | RuntimeException error) { stop(); }
@@ -127,11 +163,25 @@ final class PhonePreview implements ServiceConnection {
             answered = true;
             emit.accept(LectureStore.obj("id", id, "ready", true));
         }
-        if (signal != null && signal.stalled(decoding, words, complete)) {
-            restart = true;
-            emit.accept(LectureStore.obj("id", id, "stalled", true));
-        } else if (!words.isEmpty()) {
-            emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete));
+        if (signal == null) {
+            if (!words.isEmpty()) emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete));
+        } else {
+            decoded = decoding.at;
+            if (cutting) {
+                cutting = muted = false;
+                emit.accept(LectureStore.obj("id", id, "cut", true));
+            }
+            if (sentence < 0) sentence = decoding.at;
+            if (spoken < 0 && !words.isEmpty()) spoken = Math.max(sentence, decoding.at - LEAD);
+            long start = spoken;
+            if (complete) sentence = spoken = -1;
+            if (signal.stalled(decoding.pcm, words, complete)) {
+                restart = true;
+                emit.accept(LectureStore.obj("id", id, "stalled", true));
+            } else if (!words.isEmpty() && !muted) {
+                emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete, "start", start,
+                        "until", decoding.at + decoding.pcm.length / 2));
+            }
         }
         decoding = null;
         drain();

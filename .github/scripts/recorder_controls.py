@@ -152,6 +152,42 @@ def check_level(page, script):
     print("Recorder level: 100 ms steps, whole seconds, stops when collapsed, paused or reduced")
 
 
+def check_showing(page, script):
+    """Cloud captions need to know whether the words can be seen. An older website is told nothing."""
+    prepare(page, script)
+    page.evaluate("""() => { window.tick = 0; window.cloud = [];
+      const {postMessage} = port;
+      window.port = {postMessage(raw) {
+        const data = JSON.parse(raw);
+        if (data.type === 'cloud-captions') cloud.push([data.v, data.action, data.pageOwner, __phoneShowing('take')]);
+        else postMessage(raw);
+      }}; }""")
+    page.evaluate("show('take', false)")
+    page.evaluate("__phoneRecorderBack()")
+    page.locator(".nav-record").tap()
+    assert page.evaluate("cloud") == [], "a website without cloud captions"
+    page.evaluate("window.__phoneCloudCaptions = () => true")
+    message = lambda showing: [1, "showing", "test", showing]
+    for _ in range(3):
+        page.evaluate("show('take', false)")
+    assert page.evaluate("cloud.splice(0)") == [message(True)], "snapshots alone repeat nothing"
+    page.locator("[data-phone=collapse]").tap()
+    assert page.evaluate("cloud.splice(0)") == [message(False)]
+    page.locator(".nav-record").tap()
+    assert page.evaluate("cloud.splice(0)") == [message(True)]
+    page.locator("[data-phone=captions]").tap()
+    assert page.evaluate("cloud.splice(0)") == [message(False)]
+    page.locator("[data-phone=captions]").tap()
+    assert page.evaluate("cloud.splice(0)") == [message(True)]
+    assert page.evaluate("__phoneShowing('other')") is False
+    page.evaluate("show('second', false)")
+    assert len(page.evaluate("cloud.splice(0)")) == 1, "a new take is announced"
+    assert page.evaluate("__phoneShowing('second')") is True
+    page.evaluate("__phoneRecorder({owner:'test', rows:[]})")
+    assert page.evaluate("__phoneShowing('second')") is False
+    print("Recorder showing: collapse, expand, words hidden and shown, new take, older website")
+
+
 def check_settings(page, script):
     """The app's own settings, on a website with and without places reserved for them."""
     page.route("**/*", lambda route: route.fulfill(content_type="text/html", body='<main id="main"></main>'))
@@ -198,7 +234,8 @@ with ZipFile(sys.argv[1]) as apk, sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     try:
         for check, asset in ((check_controls, "shell-recorder.js"), (check_back, "shell-recorder.js"),
-                             (check_level, "shell-recorder.js"), (check_settings, "live-today.js")):
+                             (check_level, "shell-recorder.js"), (check_showing, "shell-recorder.js"),
+                             (check_settings, "live-today.js")):
             check(browser.new_page(is_mobile=True, has_touch=True, viewport={"width": 360, "height": 800}),
                   apk.read("assets/" + asset).decode())
     finally:

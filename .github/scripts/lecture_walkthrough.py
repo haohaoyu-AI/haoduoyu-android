@@ -514,6 +514,171 @@ def signed_pcm_fallback(pcm):
         P.dom("window.endBridgeProbe()")
 
 
+# What the website opens for cloud captions: a 16 kHz AudioContext and a WebRTC connection that sends its
+# track. Both ends are in this page, so there is no provider, no key and no request.
+RTC_PROBE = """(() => {
+  const probe = window.rtcProbe = {state:'opening', sent:0};
+  probe.run = async () => {
+    const context = new AudioContext({sampleRate:16000}), tone = context.createOscillator(), out = context.createMediaStreamDestination();
+    const here = new RTCPeerConnection(), there = new RTCPeerConnection();
+    probe.close = async () => { here.close(); there.close(); tone.stop(); await context.close(); probe.state = 'closed'; };
+    // Either end may name its address before the other one knows about it.
+    let known;
+    const both = new Promise(done => { known = done; });
+    for (const [from, to] of [[here, there], [there, here]])
+      from.addEventListener('icecandidate', ({candidate}) => { if (candidate) both.then(() => to.addIceCandidate(candidate)).catch(() => {}); });
+    tone.connect(out);
+    tone.start();
+    await context.resume();
+    here.addTrack(out.stream.getAudioTracks()[0], out.stream);
+    here.createDataChannel('oai-events');
+    await here.setLocalDescription(await here.createOffer());
+    await there.setRemoteDescription(here.localDescription);
+    await there.setLocalDescription(await there.createAnswer());
+    await here.setRemoteDescription(there.localDescription);
+    known();
+    probe.look = async () => {
+      let sent = 0;
+      for (const one of (await here.getStats()).values()) if (one.type === 'outbound-rtp') sent += one.bytesSent;
+      Object.assign(probe, {state:here.connectionState, audio:context.state, rate:context.sampleRate, sent});
+      return {state:probe.state, audio:probe.audio, rate:probe.rate, sent};
+    };
+  };
+  probe.run().catch(error => { probe.state = 'failed: ' + error; });
+})()"""
+
+
+def webrtc_beside_the_recording():
+    """The recorder pauses itself in communication mode, as for a call. The website's connection must not cause that."""
+    def recording(stage):
+        mode = audio_state()
+        assert "NORMAL" in mode and "IN_COMMUNICATION" not in mode and "IN_CALL" not in mode, (stage, mode)
+        assert P.dom(status) == "录音中", stage
+        assert "|" + P.PKG + "|529|" not in P.sh("cmd notification list"), stage
+        return P.dom(clock)
+
+    began = recording("before")
+    P.dom(RTC_PROBE)
+    look = "rtcProbe.look ? rtcProbe.look() : {state:rtcProbe.state}"
+    def connected(seen):
+        assert not seen["state"].startswith("failed"), seen
+        recording("while connecting")
+        return seen["state"] == "connected" and seen["audio"] == "running"
+    first = V.wait_for(lambda: P.dom(look), connected, "in-page WebRTC connection", 40, .3)
+    opened, start = recording("connected"), time.monotonic()
+    while time.monotonic() - start < 8:
+        recording("while sending")
+        time.sleep(.3)
+    last = P.dom(look)
+    assert last["state"] == "connected" and last["rate"] == 16000 and last["sent"] > first["sent"], (first, last)
+    held = recording("still sending")
+    assert held > opened, (opened, held)
+    P.dom("rtcProbe.close()")
+    for _ in range(6):
+        recording("after closing")
+        time.sleep(.5)
+    ended = recording("afterwards")
+    assert ended > held, (held, ended)
+    assert not any(t["state"] == "paused" for t in P.dom("fakeCloud.takes"))
+    info["webrtc_beside_recording"] = {"clock":[began, opened, held, ended], "bytes":last["sent"], "mode":audio_state()}
+    P.save_report()
+
+
+def cloud_captions(key):
+    """The app's half of cloud captions, with a synthetic page. No provider, no key and no request."""
+    words = "document.querySelector('#phone-words').textContent"
+    # This website is older than the feature: it never asks, so nothing may have run so far.
+    assert P.dom("HaoduoyuApp.cloudCaptions === 1 && window.__phoneCloudCaptions === undefined")
+    requests = len(P.fixture_calls())
+    P.dom("""(() => {
+      const fake = window.fakeCloud = {takes:[], stopped:[], chunks:[], stream:null, id:null};
+      fake.tell = (action, more = {}) => HaoduoyuVoicePort.postMessage(JSON.stringify(
+        {type:'cloud-captions', v:1, action, pageOwner:window.__recordingOwner(), ...more}));
+      fake.start = id => {
+        fake.id = id;
+        fake.chunks = [];
+        fake.stream = crypto.randomUUID();
+        fake.tell('start', {id, stream:fake.stream, sampleRate:16000});
+      };
+      fake.text = (from, final, partial) => fake.tell('text',
+        {id:fake.id, stream:fake.stream, from, final, partial, covered:3200 * fake.chunks.length});
+      window.__phoneCloudCaptions = event => {
+        if (event.event === 'chunk') {
+          if (event.stream !== fake.stream) return false;
+          fake.chunks.push([event.seq, event.at, atob(event.pcm16).length, event.sampleRate, event.id]);
+        } else fake[event.event === 'take' ? 'takes' : 'stopped'].push(event);
+        return true;
+      };
+      fake.tell('watch');
+    })()""")
+
+    def take(state, showing=True):
+        return V.wait_for(lambda: P.dom("fakeCloud.takes.at(-1)"),
+                          lambda t: t and t["id"] == key and t["state"] == state and t["showing"] is showing,
+                          "take " + state, 15, .2)
+
+    def lend():
+        P.dom("fakeCloud.start(" + json.dumps(key) + ")")
+        chunks = V.wait_for(lambda: P.dom("fakeCloud.chunks"), lambda c: len(c) >= 5, "recorded sound for the page", 15, .2)
+        # A slow emulator may drop a piece, which leaves a gap in the numbers and nothing else.
+        assert all(at == seq * 3200 and size == 6400 and rate == 16000 and owner == key
+                   for seq, at, size, rate, owner in chunks), chunks
+        assert all(a[0] < b[0] for a, b in zip(chunks, chunks[1:])), chunks
+        return len(chunks)
+
+    def stopped(reason):
+        V.wait_for(lambda: P.dom("fakeCloud.stopped.map(s => s.reason)"), lambda r: r and r[-1] == reason, "stream ended: " + reason, 15, .2)
+
+    seen = take("recording")
+    assert seen["owner"] == P.dom("window.__recordingOwner()") and seen["v"] == 1
+    time.sleep(1)
+    assert P.dom("fakeCloud.chunks.length") == 0, "no sound before the page asks"
+    webrtc_beside_the_recording()
+    pieces = [lend()]
+    P.dom("fakeCloud.text(0, ['云端第一句。'], '云端还没说完')")
+    see(words, "云端第一句。\n云端还没说完")
+    P.dom("fakeCloud.text(0, ['云端第一句。', '云端第二句。'], '')")
+    shown = see(words, "云端第一句。\n云端第二句。")
+    assert shown.count("云端第一句。") == 1 and "云端还没说完" not in shown, shown
+    screen("cloud-words")
+    click("collapse")
+    take("recording", False)
+    tap(".nav-record")
+    take("recording")
+    # Pausing ends the stream on the phone's side. The words stay where they are.
+    click("pause")
+    stopped("paused")
+    take("paused")
+    see(status, "已暂停")
+    assert P.dom(words).count("云端第二句。") == 1
+    click("pause")
+    take("recording")
+    pieces.append(lend())
+    P.dom("fakeCloud.text(0, [], '离开时说到一半')")
+    see(words, "云端第二句。\n")
+    see(words, "离开时说到一半")
+    before = P.dom(clock)
+    P.sh("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    P.sh("am start-activity -W -n " + P.PKG + "/" + P.LAUNCHER
+         + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+    V.wait_for(lambda: P.dom("document.visibilityState"), lambda s: s == "visible", "app is back")
+    stopped("background")
+    take("recording")
+    assert "离开时说到一半" in P.dom(words)
+    V.wait_for(lambda: P.dom(clock), lambda c: c and c > before, "the recording went on")
+    # A page that no longer wants the sound just says so.
+    pieces.append(lend())
+    ended = P.dom("fakeCloud.stopped.length")
+    P.dom("fakeCloud.stream = null")
+    time.sleep(2)
+    assert P.dom("fakeCloud.stopped.length") == ended
+    assert P.dom(status) == "录音中"
+    info["cloud_captions"] = {"pieces":pieces, "requests":len(P.fixture_calls()) - requests}
+    P.dom("delete window.__phoneCloudCaptions")
+    P.save_report()
+
+
 def exercise(args):
     global tone, runner
     P.prepare_phone()
@@ -589,7 +754,7 @@ def exercise(args):
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
-    assert info["uid"] == version("5.3.9", "02-upgraded")
+    assert info["uid"] == version("5.4.0", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
     assert "fixture=lecture" in P.dom("document.cookie")
     cache = "/data/user/0/" + P.PKG + "/cache/voice-fixture"
@@ -723,8 +888,13 @@ def exercise(args):
     start_take()
     collect_latency("repeat")
     discard, = set(P.sh("ls " + lessons).split()) - known - {key}
+    cloud_captions(discard)
     click("finish")
     see("document.querySelector('#phone-choice')?.innerText", "长录音")
+    saved_words = read_row(discard).get("captionDraft", "")
+    for line in ("云端第一句。", "云端第二句。", "离开时说到一半"):
+        assert saved_words.count(line) == 1, (line, saved_words)
+    assert "云端还没说完" not in saved_words
     verify_first_segment(discard, "repeat")
     # Real system back: out of the discard question, then keep the take for later. Never delete.
     click("drop")
