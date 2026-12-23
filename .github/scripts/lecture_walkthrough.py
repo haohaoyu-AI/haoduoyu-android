@@ -748,6 +748,7 @@ def exercise(args):
     info["chooser_columns"] = P.dom(
         "getComputedStyle(document.querySelector('#phone-choice .rl-kinds')).gridTemplateColumns.split(' ').length")
     P.publish("Chooser under the website's Content-Security-Policy", {"columns": info["chooser_columns"]})
+    assert info["chooser_columns"] == 2
     V.fixture("/__lecture", "POST")
     tap('[data-phone=kind][data-mode="long"]')
     click("done")

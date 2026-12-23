@@ -27,6 +27,12 @@ if (connected) (() => {
   }
   const clock = ms => new Date(ms).toISOString().slice(ms >= 3600000 ? 11 : 14, 19);
   const put = (element, text) => { if (element && element.textContent !== text) element.textContent = text; };
+  // The website's Content-Security-Policy (style-src 'self') drops style="" written in markup.
+  // Styles set from script are allowed, so the layout goes on once the elements exist.
+  const dress = (root, styles) => {
+    for (const [selector, css] of Object.entries(styles))
+      for (const node of root.querySelectorAll(selector)) node.style.cssText = css;
+  };
   function paint() {
     const button = find('.nav-record');
     if (!take) return;
@@ -49,23 +55,28 @@ if (connected) (() => {
       bar.id = 'phone-pause';
       bar.className = 'card';
       bar.style.cssText = 'position:fixed;z-index:9999;inset:0;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;padding:18px 20px calc(22px + env(safe-area-inset-bottom));border-radius:0;background:var(--bg,#fffcf6);color:var(--text,#282725);text-align:center';
-      bar.innerHTML = '<header style="display:flex;align-items:center;justify-content:space-between">' +
+      bar.innerHTML = '<header>' +
         '<button class="btn" data-phone="collapse">收起</button><b>新录音</b>' +
         '<button class="btn" data-phone="captions" aria-controls="phone-words" aria-expanded="true"></button></header>' +
-        '<div style="flex:1;min-height:0;overflow:hidden">' +
-        '<div id="phone-words" style="height:100%;max-height:40vh;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;text-align:left;font-size:19px;line-height:1.85"></div></div>' +
+        '<div><div id="phone-words"></div></div>' +
         '<button class="btn" data-phone="retry-captions">重试转写</button>' +
-        '<div id="phone-level" aria-hidden="true" style="display:flex;justify-content:center;align-items:center;gap:3px;height:20px;color:#db673b">' +
-        '<i></i>'.repeat(21) + '</div>' +
-        '<strong style="font:500 42px/1.1 monospace"></strong><span style="font-size:13px"></span>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center">' +
-        '<button class="btn" data-phone="cancel-take">取消</button>' +
-        '<button class="btn" style="border-radius:50%;width:68px;height:68px;background:#c64e2a;color:white" data-phone="pause"></button>' +
+        '<div id="phone-level" aria-hidden="true">' + '<i></i>'.repeat(21) + '</div>' +
+        '<strong></strong><span></span>' +
+        '<div><button class="btn" data-phone="cancel-take">取消</button>' +
+        '<button class="btn" data-phone="pause"></button>' +
         '<button class="btn" data-phone="finish">完成</button></div>';
-      bar.querySelector('#phone-level').style.contain = 'content';
-      for (const line of bar.querySelectorAll('#phone-level i'))
-        line.style.cssText = 'width:3px;height:2px;background:currentColor;border-radius:2px;transition:' +
-          (calm?.matches ? 'none' : 'height .12s linear');
+      dress(bar, {
+        ':scope > header': 'display:flex;align-items:center;justify-content:space-between',
+        ':scope > div:nth-of-type(1)': 'flex:1;min-height:0;overflow:hidden',
+        '#phone-words': 'height:100%;max-height:40vh;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;text-align:left;font-size:19px;line-height:1.85',
+        '#phone-level': 'display:flex;justify-content:center;align-items:center;gap:3px;height:20px;color:#db673b;contain:content',
+        '#phone-level i': 'width:3px;height:2px;background:currentColor;border-radius:2px;transition:' +
+          (calm?.matches ? 'none' : 'height .12s linear'),
+        ':scope > strong': 'font:500 42px/1.1 monospace',
+        ':scope > span': 'font-size:13px',
+        ':scope > div:last-child': 'display:flex;justify-content:space-between;align-items:center',
+        '[data-phone=pause]': 'border-radius:50%;width:68px;height:68px;background:#c64e2a;color:white',
+      });
       document.body.append(bar);
     }
     bar.style.display = collapsed ? 'none' : 'flex';
@@ -128,12 +139,14 @@ if (connected) (() => {
       ? '<div class="rl-backdrop"></div><div class="rl-dialog rl-drop" role="alertdialog"><h3>不要这段？</h3><p>删除后无法找回。</p><div class="rl-actions"><button class="btn" data-phone="cancel">取消</button><button class="btn rl-solid-danger" data-phone="discard">确认丢弃</button></div></div>'
       : '<div class="rl-backdrop"></div><div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true"><div class="rl-grab"></div>' +
         '<div class="rl-sheet-head"><h2>' + (row.saved ? '录好了 · ' + clock(row.saved) : '未录到声音') + '</h2></div>' +
-        (row.saved ? '<p class="rl-after-note">原声已存手机，选好类别并联网后才上传。</p><button class="btn" data-phone="listen">回听本机原声</button><div class="rl-kinds" style="grid-template-columns:1fr 1fr">' +
+        (row.saved ? '<p class="rl-after-note">原声已存手机，选好类别并联网后才上传。</p><button class="btn" data-phone="listen">回听本机原声</button><div class="rl-kinds">' +
           kinds.map(([mode,name,hint,ok]) => '<button class="rl-kind' + (mode === selected ? ' is-on' : '') +
             '" data-phone="kind" data-mode="' + mode + '" aria-pressed="' + (mode === selected) + '"' + (ok ? '' : ' disabled') +
             '><b>' + name + '</b><small>' + (ok ? hint : '分段过多') + '</small></button>').join('') + '</div>' : '') +
         '<div class="rl-after-acts"><button class="btn" data-phone="drop">丢弃</button>' +
         (row.saved ? '<button class="btn" data-phone="later">稍后归类</button><button class="btn primary" data-phone="done"' + (selected ? '' : ' disabled') + '>完成</button>' : '') + '</div></div>';
+    // Two kinds here, side by side. The website's own sheet has three columns.
+    dress(sheet, {'.rl-kinds': 'grid-template-columns:1fr 1fr'});
   }
   let pendingUploads = [], hintTimer;
   function hint(text) {
