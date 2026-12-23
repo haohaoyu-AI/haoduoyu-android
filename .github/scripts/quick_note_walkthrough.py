@@ -122,7 +122,7 @@ def side_by_side(viewport):
             if selector:
                 page.locator(selector).first.tap()
                 page.locator(".mobile-nav-item.active[data-nav=notes]").first.wait_for(timeout=20000)
-            page.wait_for_function(P.records_for_page(name), timeout=30000)
+            P.wait_for_pwa_records(page, name)
             page.wait_for_load_state("networkidle")
             page.wait_for_timeout(1500)
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))

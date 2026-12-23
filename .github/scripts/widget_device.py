@@ -962,11 +962,13 @@ def candidate_recording(login, expired_id):
     phone.wait_value(lambda: bool(phone.visible_box('.mobile-nav-item.active[data-nav=diary]')), True, "diary entered")
     assert phone.tap_web('.mobile-nav-item.library-link')
     phone.wait_value(lambda: phone.dom("!!document.querySelector('#notes-recordings .rl-list')"), True, "library")
+    policy = phone.watch_policy()
     assert phone.tap_web('.nav-record')
     phone.wait_value(lambda: bool(phone.visible_box('#phone-pause')), True, "native capture running")
     timer = "document.querySelector('.nav-record .nav-label').textContent"
     phone.wait_value(lambda: phone.dom(timer) > "00:00", True, "fresh install timer")
     screenshot("fresh-full")
+    phone.recorder_page(policy)
     assert phone.tap_web("[data-phone=collapse]")
     before = phone.dom(timer)
     phone.wait_value(lambda: phone.dom(timer) > before, True, "fresh install collapsed timer")

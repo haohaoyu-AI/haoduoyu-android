@@ -744,6 +744,11 @@ def exercise(args):
         assert hashlib.sha256(data).hexdigest() == meta["sha"]
     assert not any(c.get("id") == draft for c in P.fixture_calls())
     screen("02-upgraded-draft")
+    # The shell offers two kinds of recording here. The website's own sheet has three columns.
+    info["chooser_columns"] = P.dom(
+        "getComputedStyle(document.querySelector('#phone-choice .rl-kinds')).gridTemplateColumns.split(' ').length")
+    P.publish("Chooser under the website's Content-Security-Policy", {"columns": info["chooser_columns"]})
+    assert info["chooser_columns"] == 2
     V.fixture("/__lecture", "POST")
     tap('[data-phone=kind][data-mode="long"]')
     click("done")
@@ -802,6 +807,7 @@ def exercise(args):
     time.sleep(1)
     assert not P.dom("!!document.querySelector('#phone-pause')")
     assert set(P.sh("ls " + lessons).split()) == known
+    policy = P.watch_policy()
     arm_latency_probe()
     # Force the second tap at the tricky boundary, after the native snapshot
     # cleared "opening" but before the double-tap interval has elapsed.
@@ -817,6 +823,7 @@ def exercise(args):
     })()""")
     info["entry"] = dict(taps_to_recording=1, clock=start_take())
     assert P.dom("window.secondTap") is True
+    P.recorder_page(policy)
     assert P.visible_box("#phone-words")
     collect_latency("first")
     screen("record-full")
