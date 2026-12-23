@@ -839,8 +839,20 @@ def fixture_calls():
 
 
 def native_draft():
-    pref = adb("exec-out", "cat", f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml")
-    return ET.fromstring(pref).findtext("./string[@name='text']", default="")
+    # Android saves preferences by moving the old file aside and writing a new one, so a read
+    # that lands in between comes back empty. That is "not written yet", never "no draft".
+    path = f"/data/user/0/{PKG}/shared_prefs/first-offline-draft.xml"
+    deadline = time.monotonic() + 10
+    while True:
+        pref = adb("exec-out", "cat", path)
+        if pref.strip():
+            try:
+                return ET.fromstring(pref).findtext("./string[@name='text']", default="")
+            except ET.ParseError:
+                pass
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"native draft file stayed unreadable: {pref!r}")
+        time.sleep(0.2)
 
 
 def verify_routed_draft(raw, title, future=False, interrupt=None):
