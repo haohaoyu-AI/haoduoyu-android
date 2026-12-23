@@ -619,6 +619,18 @@ def wait_for_apk_records(name):
             time.sleep(0.25)
 
 
+def wait_for_pwa_records(page, name):
+    # Playwright's wait_for_function evaluates its text again inside the page on every poll,
+    # which the website's policy refuses (script-src 'self'). Ask from here instead.
+    expression = records_for_page(name)
+    if expression:
+        deadline = time.monotonic() + 30
+        while not page.evaluate(expression):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"PWA {name}: synthetic records not displayed")
+            page.wait_for_timeout(250)
+
+
 def capture_pwa(viewport, steps):
     """Production front end in Chromium at the APK's own viewport; returns tap points in device pixels."""
     width, height, ratio = viewport
@@ -652,8 +664,7 @@ def capture_pwa(viewport, steps):
                 page.wait_for_timeout(1500)
             except Exception as error:  # Keep going: the screenshot shows what the page did instead.
                 fail(f"PWA {name}: {error}")
-            if records_for_page(name):
-                page.wait_for_function(records_for_page(name), timeout=30000)
+            wait_for_pwa_records(page, name)
             page.screenshot(path=str(OUT / f"pwa-{name}.png"))
             report.setdefault("pwa_date_boxes", {})[name] = page.evaluate(DATE_BOX)
             if name == "future":
