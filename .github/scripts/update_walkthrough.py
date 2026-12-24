@@ -261,13 +261,87 @@ def replacement_complete():
     return any(f"dat=package:{PKG} " in line or f"pkg={PKG} " in line for line in broadcasts.splitlines())
 
 
+# API 34 prints the resumed records, focused app and focused window together.
+# Ignore task history, reject conflicting records and never print window titles.
+HOME = "com.android.launcher3"
+CONTROLLER = "com.android.permissioncontroller"
+RESUMED = {"topResumedActivity", "ResumedActivity", "mResumedActivity"}
+
+
+def focus_snapshot():
+    dump = shell("dumpsys activity activities | grep -E "
+                 "'^ *(topResumedActivity|ResumedActivity|mResumedActivity|mFocusedApp|mCurrentFocus)[:=]' || true")
+    fields = {}
+    for line in dump.splitlines():
+        field = re.match(r"^\s*(\w+)[:=]\s*(.*)$", line)
+        if not field or field[1] not in RESUMED | {"mFocusedApp", "mCurrentFocus"}:
+            continue
+        kind = "Window" if field[1] == "mCurrentFocus" else "ActivityRecord"
+        record = re.fullmatch(kind + r"\{[0-9a-f]+ u0 ([\w.]+)/([\w.$]+)(?: t\d+)?\}", field[2])
+        owner = "unknown"
+        if record:
+            package, activity = record.groups()
+            if activity.startswith("."):
+                activity = package + activity
+            if package == PKG and activity == "xyz.haoduoyu.personal.pwa.PwaShellActivity":
+                owner = "shell"
+            elif package == CONTROLLER and activity == CONTROLLER + ".permission.ui.GrantPermissionsActivity":
+                owner = "permission"
+            elif package in {HOME, "com.android.settings", "com.android.packageinstaller", "com.android.systemui"}:
+                owner = package
+        fields.setdefault(field[1], set()).add(owner)
+    return fields
+
+
+def in_front(fields, owner):
+    return (bool(fields.keys() & RESUMED) and "mCurrentFocus" in fields and "mFocusedApp" in fields
+            and all(owners == {owner} for owners in fields.values()))
+
+
+def decline_notifications():
+    # Only the English API 34 test image, the signed app's label, and the
+    # notification question. Never grant a permission or dismiss another UI.
+    xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
+    if not xml.startswith("<"):
+        return False
+    nodes = [e for e in ET.fromstring(xml).iter() if e.get("package") == CONTROLLER]
+    messages = [" ".join(e.get("text", "").split()) for e in nodes
+                if e.get("resource-id") == CONTROLLER + ":id/permission_message"]
+    deny = [e for e in nodes if e.get("resource-id") == CONTROLLER + ":id/permission_deny_button"
+            and e.get("enabled") == e.get("clickable") == "true"]
+    if messages != ["Allow 好多鱼·新版 to send you notifications?"] or len(deny) != 1:
+        return False
+    bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", deny[0].get("bounds", ""))
+    if not bounds:
+        return False
+    x, y, u, v = map(int, bounds.groups())
+    if not (x < u and y < v and in_front(focus_snapshot(), "permission")):
+        return False
+    shell(f"input tap {(x+u)//2} {(y+v)//2}")
+    print("First launch: tapped Deny on the app notification prompt in PermissionController", flush=True)
+    return True
+
+
+def wait_for_shell(first_launch):
+    def foreground():
+        nonlocal first_launch
+        fields = focus_snapshot()
+        if first_launch and in_front(fields, "permission") and decline_notifications():
+            first_launch = False
+        return in_front(fields, "shell")
+    wait(foreground, 35)
+    print("Confirmed resumed shell, focused app and window", flush=True)
+
+
 def publish_diagnostics():
     # No page text, accounts, tokens, download redirect URLs or full logs.
     # The API probe observes the runner, not the emulator or its earlier response.
     print("Failure snapshot: replacement broadcast", replacement_complete(), flush=True)
+    print("Foreground fields", {k: sorted(v) for k, v in focus_snapshot().items()}, flush=True)
+    print("App process present", bool(shell(f"pidof {PKG} || true")), flush=True)
     focus = shell("dumpsys window | grep mCurrentFocus || true")
-    print("Focused package", next((p for p in [PKG, "com.android.settings", "com.android.packageinstaller",
-          "com.android.launcher3"] if p + "/" in focus), "other"), flush=True)
+    print("Focused package", next((p for p in [PKG, CONTROLLER, "com.android.systemui", "com.android.settings",
+          "com.android.packageinstaller", HOME] if " u0 " + p + "/" in focus), "other"), flush=True)
     import file_chooser_walkthrough as fixture
     events = fixture.since(0)
     for name in ("ready", "button-found", "button-clicked", "page-error"):
@@ -358,16 +432,16 @@ def published(path, checksum, mode="auto"):
         assert "Status: ok" in result, "launcher did not report success"
         print("Launcher accepted", "isolated page" if backend == ROOT else "normal foreground", flush=True)
 
-    def page_storage():
+    def page_storage(first_launch=False):
         with within(90, "launch, foreground and isolated ready"):
             mark = fixture.mark()
             start(ROOT)
-            wait(lambda: PKG + "/" in shell("dumpsys activity activities | grep topResumedActivity || true"), 35)
+            wait_for_shell(first_launch)
             return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
 
     assert not replacement_complete(), "unexpected prior replacement"
     if not manual:
-        assert page_storage() is None
+        assert page_storage(first_launch=True) is None
         shot("published-source")
         shell(f"am force-stop {PKG}")
 
@@ -375,7 +449,7 @@ def published(path, checksum, mode="auto"):
     offer_seconds = 35 if source == "5.3.3" else 300
     with within(offer_seconds, "first update offer"):
         if manual:
-            assert page_storage() is None
+            assert page_storage(first_launch=True) is None
             for event in ("button-found", "button-clicked"):
                 wait(lambda: any(e["event"] == event for e in fixture.since(0)))
                 print("5.3.3 manual settings", event, flush=True)
@@ -421,7 +495,7 @@ def published(path, checksum, mode="auto"):
         print("UID and first install time unchanged, waiting for replacement broadcast", flush=True)
         wait(replacement_complete, 30)
         shell("input keyevent KEYCODE_HOME")
-        wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
+        wait(lambda: in_front(focus_snapshot(), HOME))
         shell("am wait-for-broadcast-idle")
         shell(f"am force-stop {PKG}")
         print("Replacement complete, relaunching once from Home", flush=True)
