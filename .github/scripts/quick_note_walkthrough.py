@@ -17,6 +17,7 @@ way as in voice_walkthrough.py. Nothing reaches the production website.
 import argparse
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -28,6 +29,7 @@ OUT = V.OUT = P.OUT = Path("validation/quick-note-walkthrough")
 report = P.report
 TAPPED = ["今天下午", "去公园", "散步，", "风很舒服。"]
 HELD = ["明早八点", "去取快递"]
+EXIT_HINT, EXIT_SECONDS = "再按一次退出", 2  # PwaShellActivity.offerExit() and EXIT_MS
 
 # The peer the page talks to. Unlike the one in voice_walkthrough.py it keeps its senders, so the connection the
 # page prepares before a press (预连) can be adopted by that press, as on a phone.
@@ -256,25 +258,44 @@ def hold_with_captions():
     finish("hold_with_captions", spoken, before, "08-hold-saved", "松手后：这句话存进碎碎念")
 
 
+def exit_hints():
+    """The App's exit hints Android holds right now, by token. Every hint is a new Toast with a token of its own."""
+    rows = P.sh("dumpsys notification | grep -F 'ToastRecord{'", check=False).splitlines()
+    mine = [row for row in rows if f":{P.PKG}/" in row and f" text={EXIT_HINT} " in row]
+    return {re.search(r" token=(\S+)", row)[1] for row in mine}
+
+
 def back_leaves_on_second_press():
-    """At the first page one system back only shows a hint. Two quick ones leave, and neither is lost."""
+    """At the first page one system back only shows a hint. Two quick ones leave, and neither is lost.
+
+    A busy emulator can handle a press seconds after it was sent, and the App counts its two seconds from the hint.
+    So each single press waits for its own hint and lets that window pass before the next press.
+    """
     def in_front():
         return P.PKG + "/" in P.sh("dumpsys activity activities | grep -E 'topResumedActivity=|^ *ResumedActivity:'", check=False)
     P.sh("am force-stop " + P.PKG)
     P.launch("back at the first page", extra=P.EMULATOR_HOST)
     assert in_front()
+    waited = []
     for _ in range(2):
+        earlier = exit_hints()
+        pressed = time.monotonic()
         P.sh("input keyevent KEYCODE_BACK")
-        time.sleep(3)
+        def own_hint():
+            assert in_front(), "a single back must not leave the app"
+            return exit_hints() - earlier
+        V.wait_for(own_hint, bool, "the exit hint of this press", 15, .1)
+        waited.append(round(time.monotonic() - pressed, 2))
+        time.sleep(EXIT_SECONDS + .5)
         assert in_front(), "a single back must not leave the app"
     P.sh("input keyevent KEYCODE_BACK KEYCODE_BACK")
     V.wait_for(in_front, lambda front: not front, "two quick backs leave the app", 10, .3)
-    report["back"] = {"single_press_stays":True, "double_press_leaves":True}
+    report["back"] = {"single_press_stays":True, "double_press_leaves":True, "hint_after_seconds":waited}
     P.save_report()
 
 
 def summary():
-    lines = ["# 大麦克风走查（5.4.0，CI 模拟器，线上同一版网站）", "",
+    lines = ["# 大麦克风走查（5.4.1，CI 模拟器，线上同一版网站）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`（网站 {report.get('web_build')}）",
              f"- 屏幕：{report.get('display')}", ""]
@@ -287,6 +308,8 @@ def summary():
         if result:
             lines += ["", f"{label}：开麦 {result['microphone_opens']} 次；用上了提前备好的字幕连接：{result['used_prepared_connection']}；"
                           f"存进碎碎念的文字来自：{result['saved_from']}；原声归档回复 {result['sound_archived']['status']}"]
+    if report.get("back"):
+        lines += ["", f"返回键：单按两次都没退出，提示分别在按下后 {report['back']['hint_after_seconds']} 秒内看到；连按两下退出"]
     if report["failures"]:
         lines += ["", "## 失败", *[f"- {failure}" for failure in report["failures"]]]
     (OUT / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
