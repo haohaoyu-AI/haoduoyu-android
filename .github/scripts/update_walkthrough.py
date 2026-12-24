@@ -1,5 +1,5 @@
-"""Real updater in a disposable debug build. Only the transport destination and
-build eligibility are adapted. No change to the release APK or signing inputs."""
+"""Update checks. Only the disposable debug pair uses an adapted transport.
+The published mode uses the official release APKs and the real GitHub updater."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hashlib
@@ -130,7 +130,7 @@ def shot(name):
     (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
-def tap(labels, timeout=35, package=None, required=()):
+def tap(labels, timeout=35, package=None, required=(), evidence=None):
     def find():
         xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
         if not xml.startswith("<"):
@@ -142,6 +142,8 @@ def tap(labels, timeout=35, package=None, required=()):
             # Settings exposes the label inside a clickable preference row.
             target = e.get("clickable") == "true" or (package == "com.android.settings" and e.get("enabled") == "true")
             if e.get("text", "").lower() in labels and target:
+                if evidence:
+                    shot(evidence)
                 x, y, u, v = map(int, re.findall(r"\d+", e.get("bounds")))
                 shell(f"input tap {(x+u)//2} {(y+v)//2}")
                 return True
@@ -206,37 +208,6 @@ def exercise():
 
 
 
-def legacy(path):
-    # Published APK, original update code and real public GitHub assets.
-    # Only the website is an isolated empty shell with a settings anchor.
-    global PKG
-    PKG = "xyz.haoduoyu.personal.livepwa.preview2"
-    class Settings(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=UTF-8")
-            self.end_headers()
-            self.wfile.write(b"""<meta name="haoduoyu-shell-version" content="fixture">
-                <meta name="viewport" content="width=device-width">
-                <body class="shell" data-user="fixture"><main id="main">
-                <section><div id="offline-settings-entry"></div></section></main>
-                <script>let timer = setInterval(() => {
-                    let button = document.querySelector('[data-update]');
-                    if (button) { clearInterval(timer); button.click(); }
-                }, 250)</script>""")
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
-    OUT.mkdir(parents=True, exist_ok=True)
-    adb("reverse", "tcp:8797", "tcp:8797")
-    adb("install", path)
-    shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
-    launch()
-    tap({"现在更新"})
-    shot("legacy-download")
-    tap({"update", "install", "更新", "安装"}, 150)
-    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
-    print("Official 5.3.3 to 5.4.1 via legacy in-app download and Android installer passed")
-
-
 def installed(version, code, digest):
     info = shell(f"dumpsys package {PKG}")
     assert re.search(rf"versionName={re.escape(version)}\s", info)
@@ -250,10 +221,36 @@ def installed(version, code, digest):
     return uid, first
 
 
-def published_540(path, checksum):
+def replacement_complete():
+    # VersionName changes before Android unfreezes the package. The installer
+    # approval intent alone does not establish that replacement finished.
+    broadcasts = shell(f"dumpsys activity broadcasts | grep -F '{PKG}' | grep PACKAGE_REPLACED || true")
+    return any(f"dat=package:{PKG} " in line or f"pkg={PKG} " in line for line in broadcasts.splitlines())
+
+
+def publish_diagnostics():
+    # No page text, accounts, tokens, download redirect URLs or full logs.
+    # The API probe observes the runner, not the emulator or its earlier response.
+    print("Failure snapshot: replacement broadcast", replacement_complete(), flush=True)
+    focus = shell("dumpsys window | grep mCurrentFocus || true")
+    print("Focused package", next((p for p in [PKG, "com.android.settings", "com.android.packageinstaller",
+          "com.android.launcher3"] if p + "/" in focus), "other"), flush=True)
+    import file_chooser_walkthrough as fixture
+    print("Isolated ready events", sum(e.get("event") == "ready" for e in fixture.since(0)), flush=True)
+    headers = subprocess.run(["curl", "-sS", "--max-time", "12", "-D", "-", "-o", "/dev/null",
+                              "https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"],
+                             capture_output=True, text=True)
+    for line in headers.stdout.splitlines():
+        if line.lower().startswith(("http/", "x-ratelimit-remaining:", "x-ratelimit-reset:", "retry-after:")):
+            print("Runner public lookup", line)
+
+
+def published(path, checksum):
     global PKG
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
     OUT.mkdir(parents=True, exist_ok=True)
+    source = Path(path).stem.removeprefix("haoduoyu-android-")
+    code = {"5.3.3": 50303, "5.4.0": 50400}[source]
     target = Path(checksum).read_text().strip()
     assert re.fullmatch("[0-9a-f]{64}", target)
     # 5.4.0 registers the update UI only during normal foreground startup.
@@ -263,49 +260,76 @@ def published_540(path, checksum):
     wait(lambda: re.search(r"Transports: WIFI[^\n]*VALIDATED", shell("dumpsys connectivity")))
     for host in ("hdy-update.test", "haoduoyu.xyz"):
         assert "(127.0.0.1)" in shell("ping -c 1 -W 2 " + host).splitlines()[0]
+    print("Verified emulator, validated Wi-Fi and both loopback DNS checks", flush=True)
     assert "Success" in adb("install", path)
-    original = installed("5.4.0", 50400, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    original = installed(source, code, hashlib.sha256(Path(path).read_bytes()).hexdigest())
     # Reuse the isolated page from the picker test to check WebView storage.
     import file_chooser_walkthrough as fixture
     server = ThreadingHTTPServer(("127.0.0.1", PORT), fixture.Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("reverse", "tcp:8797", "tcp:8797")
 
+    def start(backend):
+        result = shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
+                       f"-n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+                       f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {backend}")
+        assert "Status: ok" in result, "launcher did not report success"
+        print("Launcher accepted", "isolated page" if backend == ROOT else "normal foreground", flush=True)
+
     def page_storage():
         mark = fixture.mark()
-        launch()
+        start(ROOT)
+        wait(lambda: PKG + "/" in shell("dumpsys activity activities | grep topResumedActivity || true"), 35)
         return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
 
     assert page_storage() is None
-    shot("published-540-source")
+    assert not replacement_complete(), "unexpected prior replacement"
+    shot("published-source")
     shell(f"am force-stop {PKG}")
-    shell(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
-          "--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND off")
-    # Only GitHub serves the update. The target APK on the runner is never installed by adb.
-    tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"))
-    tap({"去打开"}, package=PKG)
+    # Both official APKs check GitHub on ordinary foreground startup. No APK
+    # is served by the fixture and only the old version was installed via adb.
+    start("off")
+    if source == "5.3.3":
+        tap({"现在更新"}, 35, PKG, ("有新版本 5.4.1",), "official-offer")
+        print("5.3.3 accepted the official 5.4.1 update prompt", flush=True)
+        shot("legacy-download")
+    else:
+        tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"), "verified-offer")
+        print("5.4.0 offered verified 5.4.1 for installation", flush=True)
+    tap({"去打开"}, 150, PKG)
     tap({"allow from this source"}, package="com.android.settings")
     wait(lambda: "REQUEST_INSTALL_PACKAGES: allow" in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES"))
     shell("input keyevent BACK")
-    tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller")
+    print("Source permission confirmed, waiting for Android installer", flush=True)
+    tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller", evidence="system-installer")
+    print("Confirmed in Android system installer", flush=True)
     wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
     assert installed("5.4.1", 50401, target) == original
+    print("UID and first install time unchanged, waiting for replacement broadcast", flush=True)
+    wait(replacement_complete, 30)
+    shell("input keyevent KEYCODE_HOME")
+    wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
+    shell("am wait-for-broadcast-idle")
+    shell(f"am force-stop {PKG}")
+    print("Replacement complete, relaunching once from Home", flush=True)
     assert page_storage() == "first"
     shot("published-541-target")
-    print("Official 5.4.0 to 5.4.1 via in-app download and Android installer, same uid, first install and page storage")
+    print(f"Official {source} to 5.4.1 via in-app download and Android installer, same uid, first install and page storage passed")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
         prepare()
-    elif sys.argv[1] == "published-540":
+    elif sys.argv[1] == "published":
         try:
-            published_540(sys.argv[2], sys.argv[3])
+            published(sys.argv[2], sys.argv[3])
         except Exception:
-            shot("published-540-failure")
+            for observe in (lambda: shot("published-failure"), publish_diagnostics):
+                try:
+                    observe()
+                except Exception as error:
+                    print("Observation unavailable", type(error).__name__)
             raise
-    elif sys.argv[1] == "legacy":
-        legacy(sys.argv[2])
     else:
         apk = Path(sys.argv[2]).read_bytes()
         sha = hashlib.sha256(apk).hexdigest()
