@@ -93,6 +93,7 @@ public final class PwaShellActivity extends Activity {
     private boolean audioPromptOpen, started;
     private WebMessagePort audioPermissionPort;
     private ValueCallback<Uri[]> fileCallback;
+    private boolean fileMultiple;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean networkLost;
@@ -1081,8 +1082,15 @@ public final class PwaShellActivity extends Activity {
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (code != FILE_REQUEST || fileCallback == null) return;
-        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        // Answer the page exactly once, also when it asks again from inside the answer.
+        ValueCallback<Uri[]> pending = fileCallback;
         fileCallback = null;
+        // Several files arrive in the result's clip data; the system helper would drop them (see FileChoice).
+        FileChoice choice = FileChoice.read(result, data, fileMultiple);
+        if (synthetic != null) Log.i(TAG, "file choice " + FileChoice.shape(result, data)
+                + " files=" + (choice.uris == null ? 0 : choice.uris.length) + " refused=" + choice.refused);
+        pending.onReceiveValue(choice.uris);
+        if (choice.refused) Toast.makeText(this, "无法读取所选文件，请重新选择。", Toast.LENGTH_LONG).show();
     }
 
     private final class ShellClient extends WebViewClient {
@@ -1178,8 +1186,9 @@ public final class PwaShellActivity extends Activity {
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
+            fileMultiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
             try {
-                startActivityForResult(params.createIntent(), FILE_REQUEST);
+                startActivityForResult(FileChoice.picker(params.createIntent(), fileMultiple), FILE_REQUEST);
                 return true;
             } catch (ActivityNotFoundException none) {
                 fileCallback = null;

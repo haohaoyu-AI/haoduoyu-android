@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
     private String fileDocumentUrl;
     private int documentGeneration;
     private int fileGeneration;
+    private boolean fileMultiple;
     private int loadGeneration;
     private int backGeneration;
     private boolean failed;
@@ -414,11 +415,12 @@ public final class MainActivity extends Activity {
             fileCallback = callback;
             fileDocumentUrl = view.getUrl();
             fileGeneration = documentGeneration;
+            fileMultiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
             activeFileRequest = nextFileRequest++;
             if (nextFileRequest > 65000) nextFileRequest = 1000;
             Intent picker = params.createIntent();
             picker.addCategory(Intent.CATEGORY_OPENABLE);
-            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileMultiple);
             try { startActivityForResult(picker, activeFileRequest); }
             catch (ActivityNotFoundException | SecurityException error) {
                 cancelFileChooser();
@@ -496,9 +498,13 @@ public final class MainActivity extends Activity {
         final ValueCallback<Uri[]> pending = fileCallback;
         final String originUrl = fileDocumentUrl;
         final int originGeneration = fileGeneration;
-        final Uri[] candidates = WebChromeClient.FileChooserParams.parseResult(result, data);
+        // Several files arrive in the result's clip data; the system helper would drop them (see FileChoice).
+        final xyz.haoduoyu.personal.pwa.FileChoice choice = xyz.haoduoyu.personal.pwa.FileChoice.read(result, data, fileMultiple);
+        final Uri[] candidates = choice.uris;
         if (candidates == null || candidates.length == 0 || candidates.length > 16) {
             cancelFileChooser();
+            if (choice.refused) showMessage("无法读取所选文件，请重新选择。");
+            else if (candidates != null && candidates.length > 16) showMessage("一次最多选 16 个文件，请分几次选。");
             return;
         }
         // A document provider can be slow. Validate only explicitly selected read-only URIs off the UI thread.
