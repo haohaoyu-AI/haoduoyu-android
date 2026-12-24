@@ -8,6 +8,7 @@ no website, no upload and no recording from the phone.
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -395,15 +396,10 @@ def after(apk, published):
     assert sum("code=0" in shape and "files=0" in shape for shape in shapes) == 1, shapes
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--before", required=True)
-    parser.add_argument("--after", required=True)
-    args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8797), Page).serve_forever, daemon=True).start()
-    adb("reverse", "tcp:8797", "tcp:8797")
-    sh("mkdir -p /sdcard/Download")
+def prepare_downloads():
+    """Wait for shared storage, then verify both the device bytes and the Downloads index."""
+    wait(lambda: sh("mkdir -p /sdcard/Download && test -w /sdcard/Download && echo ready") == "ready",
+         45, "writable Download directory")
     for index, name in enumerate(NAMES):
         path = OUT / name
         with wave.open(str(path), "wb") as tone:
@@ -413,14 +409,50 @@ def main():
             tone.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * (index + 2) / 9)))
                                       for i in range(400 * (index + 1))))
         files[name] = path.read_bytes()
-        adb("push", str(path), "/sdcard/Download/" + name)
-        sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/{name}")
-        path.unlink()
-    sh("content call --uri content://media --method scan_volume --arg external_primary")
-    time.sleep(3)
-    say("synthetic files on the emulator: " + ", ".join(f"{name} {len(data)} bytes" for name, data in files.items()))
+        dest = "/sdcard/Download/" + name
+        try:
+            subprocess.run(["adb", "push", str(path), dest], check=True, timeout=60)
+        finally:
+            path.unlink()
+        digest = hashlib.sha256(files[name]).hexdigest()
+        assert sh("sha256sum " + dest).split()[:1] == [digest], "device copy differs: " + name
+        sh("content call --uri content://media --method scan_file --arg " + dest)
+
+    # Only query our fixtures. A cold emulator may still be indexing when adb push returns.
+    names = ", ".join(f"'{name}'" for name in NAMES)
+    query = ("content query --uri content://media/external_primary/downloads "
+             "--projection _display_name:_size:mime_type:is_pending "
+             f'--where "_display_name IN ({names})"')
+
+    rows = ""
+
+    def indexed():
+        nonlocal rows
+        rows = sh(query)
+        return all(re.search(rf"_display_name={re.escape(name)}, _size={len(files[name])}, "
+                             r"mime_type=audio/[^,]+, is_pending=0(?:,|$)", rows, re.MULTILINE)
+                   for name in NAMES)
+
+    try:
+        wait(indexed, 45, "three complete audio files in Downloads")
+    except AssertionError:
+        say("Downloads index for synthetic files: " + rows)
+        raise
+    say("device bytes verified and indexed in Downloads: " +
+        ", ".join(f"{name} {len(data)} bytes" for name, data in files.items()))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--before", required=True)
+    parser.add_argument("--after", required=True)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8797), Page).serve_forever, daemon=True).start()
+    adb("reverse", "tcp:8797", "tcp:8797")
     say("system WebView: " + sh("dumpsys webviewupdate | grep -E 'Current WebView package' | tr -s ' '"))
     try:
+        prepare_downloads()
         after(args.after, before(args.before))
         say("File picker walkthrough passed")
     except Exception as error:
