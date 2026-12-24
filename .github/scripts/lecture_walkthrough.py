@@ -754,7 +754,7 @@ def exercise(args):
     P.wait_for_worker()
     time.sleep(3)
     screen("02-after")
-    assert info["uid"] == version("5.4.0", "02-upgraded")
+    assert info["uid"] == version("5.4.1", "02-upgraded")
     assert P.dom("localStorage.getItem('upgrade-draft')") == "课后整理笔记"
     assert "fixture=lecture" in P.dom("document.cookie")
     cache = "/data/user/0/" + P.PKG + "/cache/voice-fixture"
