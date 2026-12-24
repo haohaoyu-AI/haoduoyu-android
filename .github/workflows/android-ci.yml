@@ -938,6 +938,55 @@ jobs:
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/updater/*.png') != ''
 
+  file-chooser:
+    # The real Android file picker on an emulator: the published 5.4.0 first, then this build
+    # installed over it. A local page with <input multiple> reports what it was given. Three
+    # synthetic tone files only; no website, no upload.
+    needs: preview
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-preview
+          path: ${{ runner.temp }}/candidate
+      - name: Fetch the published 5.4.0 as the state before this change
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download v5.4.0 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.4.0.apk
+          echo "26b26083391769a3a9a13f53afcf7bd90763d1da51a77ae15523bd0f18aeb757  haoduoyu-android-5.4.0.apk" | sha256sum -c -
+          cd candidate && sha256sum -c app-cloudPreview.apk.sha256
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Choose several synthetic files in the system picker, before and after
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/file_chooser_walkthrough.py --before ${{ runner.temp }}/haoduoyu-android-5.4.0.apk --after ${{ runner.temp }}/candidate/app-cloudPreview.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/file-chooser/*.png') != ''
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: file-chooser
+          path: validation/file-chooser/summary.txt
+          if-no-files-found: warn
+
   published-in-app-update:
     if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.0'
     runs-on: ubuntu-latest

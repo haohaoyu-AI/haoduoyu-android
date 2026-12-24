@@ -1,0 +1,432 @@
+"""The real Android file picker with the signed APKs on an emulator.
+
+A page input with ``multiple`` asks the launcher shell for files. The published 5.4.0 is
+measured first, then this build is installed over it. Everything is synthetic: three tiny
+tone files made here, one local page on 127.0.0.1:8797 that only reports what it was given,
+no website, no upload and no recording from the phone.
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import argparse
+import json
+import math
+import re
+import struct
+import subprocess
+import sys
+import threading
+import time
+import wave
+import xml.etree.ElementTree as ET
+
+PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+ROOT = "http://127.0.0.1:8797"
+OUT = Path("validation/file-chooser")
+NAMES = ["hdy-pick-a.wav", "hdy-pick-b.wav", "hdy-pick-c.wav"]
+files = {}
+events = []
+lock = threading.Lock()
+lines = []
+
+PAGE = """<!doctype html><meta charset="utf-8">
+<meta name="haoduoyu-shell-version" content="fixture">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%}
+label{display:flex;height:50vh;box-sizing:border-box;align-items:center;justify-content:center;font:20px sans-serif;border:3px solid #777}
+input{display:none}</style>
+<body class="shell" data-user="fixture"><main id="main">
+<label>synthetic: several files<input id="multi" type="file" multiple accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac"></label>
+<label>synthetic: one file<input id="single" type="file" accept="audio/*,.wav"></label></main>
+<script>
+let seq = 0;
+const send = body => fetch('/report', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+const hex = data => [...new Uint8Array(data)].map(b => b.toString(16).padStart(2, '0')).join('');
+for (const input of document.querySelectorAll('input')) {
+  input.addEventListener('change', async () => {
+    const n = ++seq, rows = [];
+    for (const file of [...input.files]) {
+      try { rows.push({name: file.name, size: file.size, hex: hex(await file.arrayBuffer())}); }
+      catch (error) { rows.push({name: file.name, size: file.size, error: String(error)}); }
+    }
+    await send({event: 'change', input: input.id, seq: n, files: rows});
+    input.value = '';
+  });
+  input.addEventListener('cancel', () => send({event: 'cancel', input: input.id, seq: ++seq}));
+}
+send({event: 'ready', agent: navigator.userAgent});
+</script>"""
+
+
+class Page(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = b"" if self.path.startswith("/favicon") else PAGE.encode()
+        self.send_response(200 if body else 204)
+        self.send_header("Content-Type", "text/html; charset=UTF-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        with lock:
+            events.append(json.loads(data))
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def say(text):
+    print(text, flush=True)
+    lines.append(text)
+
+
+def adb(*args, timeout=120):
+    done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    return (done.stdout + done.stderr).decode(errors="replace").strip()
+
+
+def sh(command, timeout=60):
+    return adb("shell", command, timeout=timeout)
+
+
+def wait(test, timeout, what):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = test()
+        if value:
+            return value
+        time.sleep(0.4)
+    raise AssertionError("timed out: " + what)
+
+
+def tree():
+    """Visible nodes as (text, description, id, package, x, y)."""
+    for _ in range(8):
+        xml = sh("uiautomator dump /sdcard/hdy-view.xml >/dev/null 2>&1; cat /sdcard/hdy-view.xml 2>/dev/null")
+        start = xml.find("<hierarchy")
+        if start >= 0:
+            try:
+                root = ET.fromstring(xml[start:])
+            except ET.ParseError:
+                time.sleep(0.5)
+                continue
+            nodes = []
+            for e in root.iter("node"):
+                box = [int(v) for v in re.findall(r"-?\d+", e.get("bounds", ""))]
+                if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                    nodes.append((e.get("text", ""), e.get("content-desc", ""), e.get("resource-id", ""),
+                                  e.get("package", ""), (box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+            return nodes
+        time.sleep(0.5)
+    return []
+
+
+def texts(nodes):
+    return sorted({n[0] or n[1] for n in nodes if n[0] or n[1]})
+
+
+def focus():
+    return sh("dumpsys window | grep -E 'mCurrentFocus' | tail -1")
+
+
+def in_app():
+    return PKG + "/" in focus()
+
+
+def tap(x, y):
+    sh(f"input tap {x} {y}")
+
+
+def find(nodes, test):
+    for node in nodes:
+        if test(node):
+            return node
+    return None
+
+
+def named(name):
+    return lambda n: n[0] == name
+
+
+def shot(name):
+    time.sleep(0.5)
+    data = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
+    (OUT / (name + ".png")).write_bytes(data)
+
+
+def since(mark):
+    with lock:
+        return list(events[mark:])
+
+
+def mark():
+    with lock:
+        return len(events)
+
+
+def screen():
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    return w, h
+
+
+def open_picker(which):
+    """Tap the page's label like a finger. Returns once another window has the focus."""
+    w, h = screen()
+    y = int(h * (0.30 if which == "multi" else 0.70))
+    for attempt in range(3):
+        assert in_app(), "the app is not in front: " + focus()
+        tap(w // 2, y)
+        try:
+            wait(lambda: not in_app(), 8, "picker window")
+            time.sleep(1.2)
+            return
+        except AssertionError:
+            say(f"  tap {attempt + 1} on the {which} input opened nothing yet")
+    raise AssertionError("the page input did not open a picker: " + focus())
+
+
+def show_files(wanted):
+    """Bring the synthetic files into view inside the picker. Returns the nodes."""
+    def visible():
+        nodes = tree()
+        return nodes if all(find(nodes, named(name)) for name in wanted) else None
+    try:
+        return wait(visible, 6, "files in the first picker view")
+    except AssertionError:
+        pass
+    nodes = tree()
+    drawer = find(nodes, lambda n: n[1] == "Show roots")
+    if drawer:
+        tap(drawer[4], drawer[5])
+        time.sleep(1.0)
+        nodes = tree()
+    target = find(nodes, lambda n: n[0] == "Downloads" and "documentsui" in n[3])
+    if not target:
+        raise AssertionError("no Downloads place in the picker: " + " | ".join(texts(nodes)))
+    tap(target[4], target[5])
+    time.sleep(1.0)
+    try:
+        return wait(visible, 12, "files under Downloads")
+    except AssertionError:
+        raise AssertionError("synthetic files are not listed: " + " | ".join(texts(tree())))
+
+
+def confirm_button(nodes):
+    return find(nodes, lambda n: "documentsui" in n[3] and (
+        n[2].endswith(":id/action_menu_select") or n[2].endswith(":id/action_menu_open")
+        or n[0].lower() in ("select", "open")))
+
+
+def choose_many(first, second):
+    """Long-press one file, add a second, confirm. Returns what the picker let us do."""
+    nodes = show_files([first, second])
+    a = find(nodes, named(first))
+    sh(f"input swipe {a[4]} {a[5]} {a[4]} {a[5]} 900")
+    time.sleep(1.2)
+    if in_app():
+        return "the picker closed on the long press"
+    nodes = tree()
+    b = find(nodes, named(second))
+    if not b:
+        raise AssertionError("second file vanished: " + " | ".join(texts(nodes)))
+    tap(b[4], b[5])
+    time.sleep(1.2)
+    if in_app():
+        return "the picker took a single file and closed"
+    nodes = tree()
+    selected = [t for t in texts(nodes) if re.search(r"\b\d+ selected", t)]
+    button = confirm_button(nodes)
+    if not button:
+        raise AssertionError("no confirm button in multi-select: " + " | ".join(texts(nodes)))
+    shot("picker-two-selected")
+    tap(button[4], button[5])
+    wait(in_app, 12, "back in the app after confirming")
+    return "confirmed " + (selected[0] if selected else "a multiple choice")
+
+
+def choose_one(name):
+    nodes = show_files([name])
+    node = find(nodes, named(name))
+    tap(node[4], node[5])
+    wait(in_app, 12, "back in the app after one tap")
+
+
+def leave_picker():
+    for _ in range(5):
+        if in_app():
+            return
+        sh("input keyevent 4")
+        time.sleep(1.0)
+    raise AssertionError("could not leave the picker: " + focus())
+
+
+def changes(mark_at, settle=2.5):
+    """Change events the page reported since the mark, after waiting for late duplicates."""
+    time.sleep(settle)
+    return [e for e in since(mark_at) if e.get("event") == "change"]
+
+
+def delivered(event):
+    rows = event.get("files", [])
+    for row in rows:
+        assert "error" not in row, row
+        assert row["name"] in files, row["name"]
+        assert row["hex"] == files[row["name"]].hex(), "content of " + row["name"] + " differs"
+        assert row["size"] == len(files[row["name"]]), row
+    return sorted(row["name"] for row in rows)
+
+
+def launch():
+    sh(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+       f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {ROOT}")
+
+
+def start(label, apk, fresh):
+    at = mark()
+    if fresh:
+        sh(f"pm uninstall {PKG}")
+        say(f"{label}: install -> " + adb("install", apk, timeout=300).splitlines()[-1])
+    else:
+        sh(f"am force-stop {PKG}")
+        say(f"{label}: install over the previous one -> " + adb("install", "-r", apk, timeout=300).splitlines()[-1])
+    sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+    say(f"{label}: " + sh(f"dumpsys package {PKG} | grep -E 'versionName|lastUpdateTime' | tr -s ' ' | tr '\\n' ' '"))
+    launch()
+    ready = wait(lambda: [e for e in since(at) if e.get("event") == "ready"], 90, "synthetic page in " + label)
+    say(f"{label}: page loaded in " + re.sub(r".*(Chrome/[\d.]+).*", r"\1", ready[0].get("agent", "")))
+    wait(in_app, 20, "app in front")
+    time.sleep(1.5)
+
+
+def file_choice_log():
+    return [line.split("file choice ", 1)[1] for line in sh("logcat -d -v raw -s HaoduoyuPwa:I").splitlines()
+            if "file choice " in line]
+
+
+def before(apk):
+    start("5.4.0", apk, True)
+    at = mark()
+    open_picker("multi")
+    outcome = choose_many(NAMES[0], NAMES[1])
+    leave_picker()
+    got = changes(at, 4)
+    names = [delivered(e) for e in got]
+    say(f"5.4.0 several files: picker {outcome}; the page was given {names if names else 'nothing'}")
+    shot("before-after-choosing-two")
+    if names == [sorted(NAMES[:2])]:
+        raise AssertionError("5.4.0 already hands over both files here, so this run shows no defect to fix")
+    at = mark()
+    open_picker("multi")
+    choose_one(NAMES[2])
+    got = changes(at)
+    assert [delivered(e) for e in got] == [[NAMES[2]]], got
+    say("5.4.0 one file from the same input: the page was given " + NAMES[2])
+
+
+def after(apk):
+    start("this build", apk, False)
+    sh("logcat -c")
+
+    at = mark()
+    open_picker("multi")
+    outcome = choose_many(NAMES[0], NAMES[1])
+    got = changes(at, 4)
+    assert len(got) == 1, f"expected one change event, got {len(got)}: {since(at)}"
+    assert got[0]["input"] == "multi" and delivered(got[0]) == sorted(NAMES[:2]), got
+    say(f"this build several files: picker {outcome}; the page was given both, byte for byte, in one event")
+    shot("after-two-files")
+
+    at = mark()
+    open_picker("multi")
+    choose_one(NAMES[2])
+    got = changes(at)
+    assert len(got) == 1 and delivered(got[0]) == [NAMES[2]], since(at)
+    say("this build one file from the same input: the page was given " + NAMES[2])
+
+    at = mark()
+    open_picker("single")
+    choose_one(NAMES[1])
+    got = changes(at)
+    assert len(got) == 1 and got[0]["input"] == "single" and delivered(got[0]) == [NAMES[1]], since(at)
+    say("this build single-file input: the page was given " + NAMES[1])
+
+    at = mark()
+    open_picker("multi")
+    show_files(NAMES[:1])
+    leave_picker()
+    got = changes(at)
+    assert not got, got
+    say("this build cancel: no file reached the page; page events " + json.dumps([e["event"] for e in since(at)]))
+    assert "无法读取所选文件" not in " ".join(texts(tree())), "a cancelled choice must not show an error"
+
+    at = mark()
+    open_picker("multi")
+    outcome = choose_many(NAMES[1], NAMES[2])
+    got = changes(at, 4)
+    assert len(got) == 1 and delivered(got[0]) == sorted(NAMES[1:]), since(at)
+    say("this build after a cancel: the next choice of two files arrives once, complete")
+
+    shapes = file_choice_log()
+    for shape in shapes:
+        say("  shell log: " + shape)
+    assert len(shapes) == 5, shapes
+    assert all("refused=false" in shape for shape in shapes), shapes
+    assert sum("files=2" in shape for shape in shapes) == 2 and sum("files=1" in shape for shape in shapes) == 2, shapes
+    assert sum("code=0" in shape and "files=0" in shape for shape in shapes) == 1, shapes
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--before", required=True)
+    parser.add_argument("--after", required=True)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8797), Page).serve_forever, daemon=True).start()
+    adb("reverse", "tcp:8797", "tcp:8797")
+    sh("mkdir -p /sdcard/Download")
+    for index, name in enumerate(NAMES):
+        path = OUT / name
+        with wave.open(str(path), "wb") as tone:
+            tone.setnchannels(1)
+            tone.setsampwidth(2)
+            tone.setframerate(8000)
+            tone.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * (index + 2) / 9)))
+                                      for i in range(400 * (index + 1))))
+        files[name] = path.read_bytes()
+        adb("push", str(path), "/sdcard/Download/" + name)
+        sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/{name}")
+        path.unlink()
+    sh("content call --uri content://media --method scan_volume --arg external_primary")
+    time.sleep(3)
+    say("synthetic files on the emulator: " + ", ".join(f"{name} {len(data)} bytes" for name, data in files.items()))
+    say("system WebView: " + sh("dumpsys webviewupdate | grep -E 'Current WebView package' | tr -s ' '"))
+    try:
+        before(args.before)
+        after(args.after)
+        say("File picker walkthrough passed")
+    except Exception as error:
+        say("FAILED: " + repr(error))
+        say("focus: " + focus())
+        say("screen texts: " + " | ".join(texts(tree())))
+        say("page events: " + json.dumps([{k: v for k, v in e.items() if k != "files"} | {"files": [r.get("name") for r in e.get("files", [])]}
+                                          for e in since(0)], ensure_ascii=False))
+        for shape in file_choice_log():
+            say("  shell log: " + shape)
+        say(sh("logcat -d -s AndroidRuntime:E | tail -40"))
+        try:
+            shot("failure")
+        except Exception:
+            pass
+        raise
+    finally:
+        (OUT / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for name in NAMES:
+            sh(f"rm -f /sdcard/Download/{name}")
+
+
+if __name__ == "__main__":
+    main()
