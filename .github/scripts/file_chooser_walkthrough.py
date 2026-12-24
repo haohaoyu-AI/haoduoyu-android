@@ -53,7 +53,8 @@ for (const input of document.querySelectorAll('input')) {
   });
   input.addEventListener('cancel', () => send({event: 'cancel', input: input.id, seq: ++seq}));
 }
-send({event: 'ready', agent: navigator.userAgent});
+send({event: 'ready', agent: navigator.userAgent, kept: localStorage.getItem('installed-by')});
+localStorage.setItem('installed-by', localStorage.getItem('installed-by') || 'first');
 </script>"""
 
 
@@ -285,6 +286,14 @@ def launch():
        f"--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND {ROOT}")
 
 
+def package():
+    """What Android has recorded about the installed App. An in-place upgrade keeps uid and first install time."""
+    text = sh(f"dumpsys package {PKG}")
+    return {"code": int(re.search(r"versionCode=(\d+)", text)[1]), "name": re.search(r"versionName=(\S+)", text)[1],
+            "first": re.search(r"firstInstallTime=([\d-]+ [\d:]+)", text)[1],
+            "uid": re.search(r"uid:(\d+)", sh(f"pm list packages -U {PKG}"))[1]}
+
+
 def start(label, apk, fresh):
     at = mark()
     if fresh:
@@ -300,6 +309,7 @@ def start(label, apk, fresh):
     say(f"{label}: page loaded in " + re.sub(r".*(Chrome/[\d.]+).*", r"\1", ready[0].get("agent", "")))
     wait(in_app, 20, "app in front")
     time.sleep(1.5)
+    return package() | {"kept": ready[0]["kept"]}
 
 
 def file_choice_log():
@@ -308,7 +318,8 @@ def file_choice_log():
 
 
 def before(apk):
-    start("5.4.0", apk, True)
+    published = start("5.4.0", apk, True)
+    assert (published["name"], published["code"], published["kept"]) == ("5.4.0", 50400, None), published
     at = mark()
     open_picker("multi")
     outcome = choose_many(NAMES[0], NAMES[1])
@@ -325,10 +336,15 @@ def before(apk):
     got = changes(at)
     assert [delivered(e) for e in got] == [[NAMES[2]]], got
     say("5.4.0 one file from the same input: the page was given " + NAMES[2])
+    return published
 
 
-def after(apk):
-    start("this build", apk, False)
+def after(apk, published):
+    upgraded = start("this build", apk, False)
+    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.1", 50401, "first"), upgraded
+    assert (upgraded["first"], upgraded["uid"]) == (published["first"], published["uid"]), (published, upgraded)
+    say(f"in-place upgrade: {published['name']} ({published['code']}) -> {upgraded['name']} ({upgraded['code']}), "
+        "same uid and first install time, page storage kept")
     sh("logcat -c")
 
     at = mark()
@@ -405,8 +421,7 @@ def main():
     say("synthetic files on the emulator: " + ", ".join(f"{name} {len(data)} bytes" for name, data in files.items()))
     say("system WebView: " + sh("dumpsys webviewupdate | grep -E 'Current WebView package' | tr -s ' '"))
     try:
-        before(args.before)
-        after(args.after)
+        after(args.after, before(args.before))
         say("File picker walkthrough passed")
     except Exception as error:
         say("FAILED: " + repr(error))

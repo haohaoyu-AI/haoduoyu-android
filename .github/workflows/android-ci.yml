@@ -53,7 +53,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50400' versionName='5.4.0'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50401' versionName='5.4.1'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -915,7 +915,7 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           python3 ../../.github/scripts/update_walkthrough.py prepare
           cp app/build.gradle "$RUNNER_TEMP/target.gradle"
-          sed -i "s/versionCode 50400/versionCode 50305/;s/versionName '5.4.0'/versionName '5.3.5'/" app/build.gradle
+          sed -i "s/versionCode 50401/versionCode 50305/;s/versionName '5.4.1'/versionName '5.3.5'/" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
           cp "$RUNNER_TEMP/target.gradle" app/build.gradle
@@ -963,6 +963,15 @@ jobs:
           gh release download v5.4.0 --repo "$GITHUB_REPOSITORY" -p haoduoyu-android-5.4.0.apk
           echo "26b26083391769a3a9a13f53afcf7bd90763d1da51a77ae15523bd0f18aeb757  haoduoyu-android-5.4.0.apk" | sha256sum -c -
           cd candidate && sha256sum -c app-cloudPreview.apk.sha256
+      - name: Both packages carry the same fixed certificate
+        run: |
+          mkdir -p validation/file-chooser
+          for apk in haoduoyu-android-5.4.0.apk candidate/app-cloudPreview.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/$apk" | grep 'certificate SHA-256' >> validation/file-chooser/certs.txt
+          done
+          cat validation/file-chooser/certs.txt
+          test "$(grep -c c4f6e41e68f3042912a97a17741dfe38b7348d731fd8abc98986dd896616202c validation/file-chooser/certs.txt)" -eq 2
+          test "$(sort -u validation/file-chooser/certs.txt | wc -l)" -eq 1
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -984,11 +993,11 @@ jobs:
         if: always()
         with:
           name: file-chooser
-          path: validation/file-chooser/summary.txt
+          path: validation/file-chooser/*.txt
           if-no-files-found: warn
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.0'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -997,7 +1006,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view --json tagName --jq .tagName)" = v5.4.0
+          test "$(gh release view --json tagName --jq .tagName)" = v5.4.1
           gh release download v5.3.3 -p haoduoyu-android-5.3.3.apk
           echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
       - name: Enable KVM
