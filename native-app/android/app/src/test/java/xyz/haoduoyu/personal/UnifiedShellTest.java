@@ -101,6 +101,69 @@ public final class UnifiedShellTest {
         assertEquals(previous,Shadows.shadowOf(web).getLastEvaluatedJavascript());
     }
 
+    /** Synthetic files for the picker result: empty temporary files, nothing real is opened. */
+    public static final class SyntheticFiles extends android.content.ContentProvider {
+        @Override public boolean onCreate() { return true; }
+        @Override public android.os.ParcelFileDescriptor openFile(android.net.Uri uri, String mode) throws java.io.FileNotFoundException {
+            String name = uri.getLastPathSegment();
+            if (!"r".equals(mode) || name == null || name.startsWith("missing")) throw new java.io.FileNotFoundException(String.valueOf(uri));
+            try {
+                java.io.File file = java.io.File.createTempFile("synthetic", ".wav", getContext().getCacheDir());
+                return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+            } catch (java.io.IOException error) { throw new java.io.FileNotFoundException(error.getMessage()); }
+        }
+        @Override public android.database.Cursor query(android.net.Uri uri, String[] projection, String selection, String[] args, String order) { return null; }
+        @Override public String getType(android.net.Uri uri) { return "audio/wav"; }
+        @Override public android.net.Uri insert(android.net.Uri uri, android.content.ContentValues values) { return null; }
+        @Override public int delete(android.net.Uri uri, String selection, String[] args) { return 0; }
+        @Override public int update(android.net.Uri uri, android.content.ContentValues values, String selection, String[] args) { return 0; }
+    }
+    private static final class SeveralFiles extends android.webkit.WebChromeClient.FileChooserParams {
+        @Override public int getMode() { return MODE_OPEN_MULTIPLE; }
+        @Override public String[] getAcceptTypes() { return new String[]{"audio/*"}; }
+        @Override public boolean isCaptureEnabled() { return false; }
+        @Override public CharSequence getTitle() { return null; }
+        @Override public String getFilenameHint() { return null; }
+        @Override public Intent createIntent() { return new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"); }
+    }
+    private static Intent chosen(String... names) {
+        android.content.ClipData clip = android.content.ClipData.newRawUri(null, android.net.Uri.parse("content://synthetic.files/" + names[0]));
+        for (int i = 1; i < names.length; i++) clip.addItem(new android.content.ClipData.Item(android.net.Uri.parse("content://synthetic.files/" + names[i])));
+        Intent result = new Intent(); result.setClipData(clip); return result;
+    }
+    /** Chooses files in the explicit web entry and returns everything the page input was told. */
+    private java.util.List<android.net.Uri[]> chooseInWebEntry(Intent result) throws Exception {
+        controller=Robolectric.buildActivity(MainActivity.class, new Intent(RuntimeEnvironment.getApplication(), MainActivity.class)
+                .putExtra(MainActivity.EXPLICIT_WEB_EXTRA, true)).setup();MainActivity activity=controller.get();
+        WebView web=(WebView)field(MainActivity.class,"web").get(activity);web.loadUrl(UrlPolicy.HOME);
+        java.util.List<android.net.Uri[]> told=new java.util.ArrayList<>();
+        assertTrue(Shadows.shadowOf(web).getWebChromeClient().onShowFileChooser(web, told::add, new SeveralFiles()));
+        Intent picker=null;
+        for(org.robolectric.shadows.ShadowActivity.IntentForResult next;(next=Shadows.shadowOf(activity).getNextStartedActivityForResult())!=null;)picker=next.intent;
+        assertNotNull(picker);
+        assertEquals(Intent.ACTION_GET_CONTENT,picker.getAction());assertTrue(picker.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false));assertEquals(0,picker.getFlags());
+        int request=field(MainActivity.class,"activeFileRequest").getInt(activity);
+        activity.onActivityResult(request, android.app.Activity.RESULT_OK, result);
+        // The files are checked off the main thread; let that finish, then deliver the answer.
+        ((ExecutorService)field(MainActivity.class,"fileChecks").get(activity)).submit(() -> { }).get(10,TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        activity.onActivityResult(request, android.app.Activity.RESULT_OK, result);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        return told;
+    }
+    @Test public void explicitWebEntryHandsEverySelectedFileToThePageOnce() throws Exception {
+        Robolectric.buildContentProvider(SyntheticFiles.class).create("synthetic.files");
+        java.util.List<android.net.Uri[]> told=chooseInWebEntry(chosen("a.wav","b.wav"));
+        assertEquals(1,told.size());
+        assertArrayEquals(new android.net.Uri[]{android.net.Uri.parse("content://synthetic.files/a.wav"),android.net.Uri.parse("content://synthetic.files/b.wav")},told.get(0));
+    }
+    @Test public void explicitWebEntryStillRefusesAChoiceItCannotRead() throws Exception {
+        Robolectric.buildContentProvider(SyntheticFiles.class).create("synthetic.files");
+        java.util.List<android.net.Uri[]> told=chooseInWebEntry(chosen("a.wav","missing.wav"));
+        assertEquals(1,told.size());assertNull(told.get(0));
+        assertEquals("无法读取所选文件，请重新选择。",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+    }
+
     @Test public void oldLauncherIntentRedirectsToNativeWithoutCreatingAWebView() throws Exception {
         controller=Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity=controller.get();
