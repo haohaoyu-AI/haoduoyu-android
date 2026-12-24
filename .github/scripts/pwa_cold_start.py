@@ -254,6 +254,48 @@ def draft_snapshot(stage):
     assert len(snapshot["ids"]) == 1 and snapshot["ids"][0] and snapshot["ids"] == history[0]["ids"], snapshot
 
 
+def offline_shell(stage):
+    # The previous online registration alone cannot prove that a cold WebView
+    # loaded the persisted shell. Read the exact fixture generation, without
+    # creating caches, fetching assets or retrying the navigation.
+    worker = Path("web/public/sw.js").read_text()
+    config = json.loads(worker.split("HAODUOYU_SHELL_START */")[1].split("/* HAODUOYU_SHELL_END")[0])
+    version = config["version"]
+    expected = {asset["url"]: asset["sha256"] for asset in config["assets"]}
+    assert "/" in expected and "/app.js" in expected
+    phone.wait_value(lambda: phone.dom("!navigator.onLine"), True, stage + " offline")
+    snapshot = phone.dom("""(async config => {
+        const cacheName = 'haoduoyu-shell-v1-' + config.version;
+        const read = async (key, cacheName) =>
+            (await caches.match('/__haoduoyu_sw_internal__/' + key, {cacheName}))?.json();
+        const active = await read('active', 'haoduoyu-shell-clients-v1'), ready = await read('ready', cacheName);
+        const hashes = {};
+        for (const {url} of config.assets) {
+            const response = await caches.match(location.origin + url, {cacheName});
+            if (!response?.ok) continue;
+            const hash = await crypto.subtle.digest('SHA-256', await response.arrayBuffer());
+            hashes[url] = Array.from(new Uint8Array(hash), b=>b.toString(16).padStart(2,'0')).join('');
+        }
+        return {controller:navigator.serviceWorker.controller?.scriptURL, active:active?.version,
+                ready:ready?.config?.version, page:document.querySelector('meta[name=haoduoyu-shell-version]')?.content,
+                hashes};
+    })(""" + json.dumps(config) + ")")
+    (phone.OUT / (stage + "-shell.json")).write_text(json.dumps(snapshot, indent=2))
+    assert snapshot == {"controller": phone.HOST + "/sw.js", "active": version, "ready": version,
+                        "page": version, "hashes": expected}, stage + ": offline shell differs"
+
+
+def worker_storage(stage):
+    # Observe only aggregate disk sizes on the isolated rooted emulator, even
+    # when the failed WebView can no longer answer JavaScript queries.
+    folder = f"/data/user/0/{HEAD_PACKAGE}/app_webview/Default/Service Worker"
+    try:
+        sizes = phone.sh(f'cd "{folder}" && du -sk Database ScriptCache CacheStorage', check=False)
+        (phone.OUT / (stage + "-worker-kib.txt")).write_text(sizes or "unavailable")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        phone.log(f"{stage}: worker disk observation unavailable ({type(error).__name__})")
+
+
 def verify_signed_upgrade(earlier, candidate, source):
     # All three cold-start packages have already been measured on this disposable emulator.
     # Start this separate install sequence from the older signed preview2 artifact.
@@ -277,12 +319,19 @@ def verify_signed_upgrade(earlier, candidate, source):
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-source-draft")
     draft_snapshot("reopen-source")
+    offline_shell("before-replace")
+    worker_storage("before-replace")
     original = pending_clip()
     assert recorded["bytes"] == original["bytes"] and recorded["durationMs"] == original["durationMs"]
     uid = phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip()
     assert "uid:" in uid
     assert "Success" in phone.adb("install", "-r", candidate, timeout=240)
-    capture("upgrade-after-cached-offline", False, expected=records)
+    worker_storage("after-replace")
+    try:
+        capture("upgrade-after-cached-offline", False, expected=records)
+    finally:
+        worker_storage("first-launch")
+    offline_shell("first-launch")
     assert phone.sh("cmd package list packages -U " + HEAD_PACKAGE).strip() == uid
     assert phone.tap_web(".mobile-nav-item[data-nav=notes]") and phone.recover_note(draft)
     draft_screen("upgrade-replaced-draft")
