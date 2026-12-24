@@ -161,12 +161,17 @@ def shot(name):
     remaining()
 
 
-def tap(labels, timeout=35, package=None, required=(), evidence=None):
+def tap(labels, timeout=35, package=None, required=(), evidence=None, observe=None):
     def find():
         xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
         if not xml.startswith("<"):
+            if observe:
+                print("Manual offer UI: dump unavailable", flush=True)
+                observe()
             return False
         nodes = [e for e in ET.fromstring(xml).iter() if not package or e.get("package") == package]
+        if observe:
+            observe(nodes)
         if not set(required).issubset({e.get("text") for e in nodes}):
             return False
         for e in nodes:
@@ -322,9 +327,41 @@ def decline_notifications():
     return True
 
 
-def wait_for_shell(first_launch):
+# 5.3.3 reports manual lookup failures via short-lived Android toasts. Inspect
+# the app's records during the original wait, never log their text or tokens.
+def observe_manual_offer(nodes=None):
+    if nodes is not None:
+        title = any(e.get("text") == "有新版本 5.4.1" for e in nodes)
+        buttons = [e for e in nodes if e.get("text") == "现在更新"]
+        clickable = any(e.get("clickable") == "true" for e in buttons)
+        print("Manual offer UI: app nodes", bool(nodes), "target title", title,
+              "button", bool(buttons), "clickable", clickable, flush=True)
+        if title and clickable:
+            return  # No extra device command between a match and the original tap.
+    outcomes = {"暂时查不到新版本，请稍后再试": "lookup-failed",
+                "已经是最新版 5.3.3": "already-current",
+                "这个版本不支持自动更新": "unsupported"}
+    try:
+        with within(1, "manual toast sample"):
+            rows = shell(f"dumpsys notification | grep -F 'TextToastRecord{{' | grep -F ':{PKG}/' || true")
+    except (AssertionError, subprocess.SubprocessError, OSError, UnicodeError):
+        remaining()  # An expired outer deadline must still fail.
+        print("Manual device toast: sample unavailable", flush=True)
+        return
+    seen = set()
+    for row in rows.splitlines():
+        match = re.fullmatch(r"\s*TextToastRecord\{[0-9a-f]+ \d+:" + re.escape(PKG)
+                             + r"/\S+ isSystemToast=false token=\S+ text=(.*) duration=\d+\}", row)
+        if match and match[1] in outcomes:
+            seen.add(outcomes[match[1]])
+    print("Manual device toast:", sorted(seen) or "none observed", flush=True)
+
+
+def wait_for_shell(first_launch, observe=None):
     def foreground():
         nonlocal first_launch
+        if observe:
+            observe()
         fields = focus_snapshot()
         if first_launch and in_front(fields, "permission") and decline_notifications():
             first_launch = False
@@ -362,8 +399,8 @@ MANUAL_PAGE = """<!doctype html><meta charset="utf-8">
 <body class="shell" data-user="fixture"><main id="main">
 <section><div id="offline-settings-entry"></div></section></main>
 <script>
-const report = (event, kept) => fetch('/report', {method:'POST',
-    headers:{'content-type':'application/json'}, body:JSON.stringify({event, kept})});
+const report = (event, kept, focused) => fetch('/report', {method:'POST',
+    headers:{'content-type':'application/json'}, body:JSON.stringify({event, kept, focused})});
 window.addEventListener('error', () => report('page-error'));
 const kept = localStorage.getItem('installed-by');
 localStorage.setItem('installed-by', kept || 'first');
@@ -373,7 +410,7 @@ if (kept === null) {
     const button = document.querySelector('#android-today-settings [data-update]');
     if (!button || typeof button.onclick !== 'function') return;
     clearInterval(timer);
-    report('button-found');
+    report('button-found', undefined, document.hasFocus());
     button.click();
     report('button-clicked');
   }, 250);
@@ -436,7 +473,7 @@ def published(path, checksum, mode="auto"):
         with within(90, "launch, foreground and isolated ready"):
             mark = fixture.mark()
             start(ROOT)
-            wait_for_shell(first_launch)
+            wait_for_shell(first_launch, observe_manual_offer if manual and first_launch else None)
             return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
 
     assert not replacement_complete(), "unexpected prior replacement"
@@ -453,12 +490,15 @@ def published(path, checksum, mode="auto"):
             for event in ("button-found", "button-clicked"):
                 wait(lambda: any(e["event"] == event for e in fixture.since(0)))
                 print("5.3.3 manual settings", event, flush=True)
+            focused = next((e.get("focused") for e in fixture.since(0) if e["event"] == "button-found"), None)
+            print("Manual page focused before click", focused if type(focused) is bool else "unknown", flush=True)
             # Never inject the update button test again on the target launch.
             fixture.PAGE = storage_page
         else:
             start("off")
         if source == "5.3.3":
-            accepted = tap({"现在更新"}, 35, PKG, ("有新版本 5.4.1",), "official-offer")
+            accepted = tap({"现在更新"}, 35, PKG, ("有新版本 5.4.1",), "official-offer",
+                           observe=observe_manual_offer if manual else None)
         else:
             accepted = tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"), "verified-offer")
 
