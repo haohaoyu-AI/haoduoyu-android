@@ -343,9 +343,14 @@ def observe_manual_offer(nodes=None):
                 "这个版本不支持自动更新": "unsupported"}
     try:
         with within(1, "manual toast sample"):
-            rows = shell(f"dumpsys notification | grep -F 'TextToastRecord{{' | grep -F ':{PKG}/' || true")
+            command = f"dumpsys notification | grep -F 'TextToastRecord{{' | grep -F ':{PKG}/' || true"
+            rows = subprocess.check_output(["adb", "shell", command], stderr=subprocess.DEVNULL,
+                                           timeout=min(1, remaining())).decode().strip()
     except (AssertionError, subprocess.SubprocessError, OSError, UnicodeError):
-        remaining()  # An expired outer deadline must still fail.
+        rows = None
+    if rows is None:
+        # Check outside the handler so an outer timeout cannot chain the raw sample error.
+        remaining()
         print("Manual device toast: sample unavailable", flush=True)
         return
     seen = set()
