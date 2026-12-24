@@ -1025,3 +1025,53 @@ jobs:
           script: python3 .github/scripts/update_walkthrough.py legacy haoduoyu-android-5.3.3.apk
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/updater/*.png') != ''
+
+  published-in-app-update-540:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify both published APKs before starting the phone
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')" = v5.4.1
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for code in 50400 50401; do
+            version="5.4.${code: -1}"
+            apk="haoduoyu-android-$version.apk"
+            gh release download "v$version" -p "$apk" -p SHA256SUMS.txt -D "$version"
+            (
+              cd "$version"
+              sha256sum "$apk" | grep -Fx -f - SHA256SUMS.txt
+              "$tools/apksigner" verify --print-certs "$apk" > cert.txt
+              test "$(grep 'certificate SHA-256 digest:' cert.txt)" = 'Signer #1 certificate SHA-256 digest: c4f6e41e68f3042912a97a17741dfe38b7348d731fd8abc98986dd896616202c'
+              "$tools/aapt" dump badging "$apk" | grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='$code' versionName='$version'"
+            )
+          done
+          echo '26b26083391769a3a9a13f53afcf7bd90763d1da51a77ae15523bd0f18aeb757  5.4.0/haoduoyu-android-5.4.0.apk' | sha256sum -c -
+          sha256sum 5.4.1/*.apk | cut -d' ' -f1 > target.sha256
+      - name: Isolate the website for this emulator only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y dnsmasq-base
+          sudo dnsmasq --conf-file=/dev/null --no-hosts --bind-interfaces --listen-address=127.0.0.1 \
+            --pid-file="$RUNNER_TEMP/update-dns.pid" --local=/haoduoyu.xyz/hdy-update.test/ \
+            --address=/haoduoyu.xyz/hdy-update.test/127.0.0.1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot -dns-server 127.0.0.1
+          script: python3 .github/scripts/update_walkthrough.py published-540 5.4.0/haoduoyu-android-5.4.0.apk target.sha256
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/updater/*.png') != ''

@@ -130,13 +130,18 @@ def shot(name):
     (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
-def tap(labels, timeout=35):
+def tap(labels, timeout=35, package=None, required=()):
     def find():
         xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
         if not xml.startswith("<"):
             return False
-        for e in ET.fromstring(xml).iter():
-            if e.get("text", "").lower() in labels and e.get("clickable") == "true":
+        nodes = [e for e in ET.fromstring(xml).iter() if not package or e.get("package") == package]
+        if not set(required).issubset({e.get("text") for e in nodes}):
+            return False
+        for e in nodes:
+            # Settings exposes the label inside a clickable preference row.
+            target = e.get("clickable") == "true" or (package == "com.android.settings" and e.get("enabled") == "true")
+            if e.get("text", "").lower() in labels and target:
                 x, y, u, v = map(int, re.findall(r"\d+", e.get("bounds")))
                 shell(f"input tap {(x+u)//2} {(y+v)//2}")
                 return True
@@ -232,9 +237,73 @@ def legacy(path):
     print("Official 5.3.3 to 5.4.1 via legacy in-app download and Android installer passed")
 
 
+def installed(version, code, digest):
+    info = shell(f"dumpsys package {PKG}")
+    assert re.search(rf"versionName={re.escape(version)}\s", info)
+    assert re.search(rf"versionCode={code}\s", info)
+    path = shell(f"pm path {PKG}").removeprefix("package:")
+    assert re.fullmatch(r"/data/app/[a-zA-Z0-9_.~=/+-]+/base.apk", path)
+    assert shell("sha256sum " + path).split()[0] == digest
+    uid = re.search(r"uid:(\d+)", shell(f"pm list packages -U {PKG}"))[1]
+    first = re.search(r"firstInstallTime=([0-9-]+ [0-9:]+)", info)[1]
+    print("Verified installed", version, code, digest, flush=True)
+    return uid, first
+
+
+def published_540(path, checksum):
+    global PKG
+    PKG = "xyz.haoduoyu.personal.livepwa.preview2"
+    OUT.mkdir(parents=True, exist_ok=True)
+    target = Path(checksum).read_text().strip()
+    assert re.fullmatch("[0-9a-f]{64}", target)
+    # 5.4.0 registers the update UI only during normal foreground startup.
+    # Prove the emulator's private resolver is in effect BEFORE installing.
+    assert shell("getprop ro.hardware") in {"ranchu", "goldfish"}
+    shell("svc wifi enable")
+    wait(lambda: re.search(r"Transports: WIFI[^\n]*VALIDATED", shell("dumpsys connectivity")))
+    for host in ("hdy-update.test", "haoduoyu.xyz"):
+        assert "(127.0.0.1)" in shell("ping -c 1 -W 2 " + host).splitlines()[0]
+    assert "Success" in adb("install", path)
+    original = installed("5.4.0", 50400, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    # Reuse the isolated page from the picker test to check WebView storage.
+    import file_chooser_walkthrough as fixture
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), fixture.Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    adb("reverse", "tcp:8797", "tcp:8797")
+
+    def page_storage():
+        mark = fixture.mark()
+        launch()
+        return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
+
+    assert page_storage() is None
+    shot("published-540-source")
+    shell(f"am force-stop {PKG}")
+    shell(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
+          "--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND off")
+    # Only GitHub serves the update. The target APK on the runner is never installed by adb.
+    tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"))
+    tap({"去打开"}, package=PKG)
+    tap({"allow from this source"}, package="com.android.settings")
+    wait(lambda: "REQUEST_INSTALL_PACKAGES: allow" in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES"))
+    shell("input keyevent BACK")
+    tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller")
+    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
+    assert installed("5.4.1", 50401, target) == original
+    assert page_storage() == "first"
+    shot("published-541-target")
+    print("Official 5.4.0 to 5.4.1 via in-app download and Android installer, same uid, first install and page storage")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
         prepare()
+    elif sys.argv[1] == "published-540":
+        try:
+            published_540(sys.argv[2], sys.argv[3])
+        except Exception:
+            shot("published-540-failure")
+            raise
     elif sys.argv[1] == "legacy":
         legacy(sys.argv[2])
     else:
