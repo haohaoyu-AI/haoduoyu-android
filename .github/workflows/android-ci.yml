@@ -7,6 +7,11 @@ on:
         description: Published release tag to verify
         required: true
         type: string
+      route:
+        description: Published upgrade path on the isolated verification branch
+        type: choice
+        default: all
+        options: [all, manual-533, auto-533, auto-540]
 concurrency:
   group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -998,11 +1003,12 @@ jobs:
           if-no-files-found: warn
 
   published-in-app-update:
-    if: github.ref == 'refs/heads/codex/verify-official-541' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1'
+    if: github.ref == 'refs/heads/codex/verify-official-541' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1' && (inputs.route == 'all' || inputs.route == 'manual-533')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     env:
       SOURCE_VERSION: '5.3.3'
+      UPDATE_MODE: manual
     steps: &published-steps
       - uses: actions/checkout@v4
         with:
@@ -1053,14 +1059,24 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot -dns-server 127.0.0.1
-          script: python3 .github/scripts/update_walkthrough.py published ${{ env.SOURCE_VERSION }}/haoduoyu-android-${{ env.SOURCE_VERSION }}.apk target.sha256
+          script: python3 .github/scripts/update_walkthrough.py published ${{ env.SOURCE_VERSION }}/haoduoyu-android-${{ env.SOURCE_VERSION }}.apk target.sha256 ${{ env.UPDATE_MODE }}
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/updater/*.png') != ''
 
+  published-in-app-update-533-auto:
+    if: github.ref == 'refs/heads/codex/verify-official-541' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1' && (inputs.route == 'all' || inputs.route == 'auto-533')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_VERSION: '5.3.3'
+      UPDATE_MODE: auto
+    steps: *published-steps
+
   published-in-app-update-540:
-    if: github.ref == 'refs/heads/codex/verify-official-541' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1'
+    if: github.ref == 'refs/heads/codex/verify-official-541' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.1' && (inputs.route == 'all' || inputs.route == 'auto-540')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       SOURCE_VERSION: '5.4.0'
+      UPDATE_MODE: auto
     steps: *published-steps

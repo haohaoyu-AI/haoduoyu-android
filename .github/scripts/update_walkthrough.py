@@ -1,5 +1,6 @@
 """Update checks. Only the disposable debug pair uses an adapted transport.
 The published mode uses the official release APKs and the real GitHub updater."""
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hashlib
@@ -88,8 +89,36 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+# Only the walkthrough thread drives adb. Nested operations share the earliest
+# absolute cutoff, including screenshots, command execution and the final poll.
+limits = []
+
+
+def remaining():
+    if not limits:
+        return float("inf")
+    end, label = min(limits)
+    left = end - time.monotonic()
+    if left <= 0:
+        raise AssertionError("timeout awaiting " + label)
+    return left
+
+
+@contextmanager
+def within(seconds, label, start=None):
+    limits.append(((time.monotonic() if start is None else start) + seconds, label))
+    try:
+        remaining()
+        yield
+        remaining()
+    finally:
+        limits.pop()
+
+
 def adb(*args):
-    return subprocess.check_output(["adb", *args], timeout=120).decode().strip()
+    output = subprocess.check_output(["adb", *args], timeout=min(120, remaining()))
+    remaining()
+    return output.decode().strip()
 
 
 def shell(command):
@@ -102,13 +131,13 @@ def launch():
 
 
 def wait(test, timeout=90):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = test()
-        if result:
-            return result
-        time.sleep(0.35)
-    raise AssertionError("timeout awaiting " + str(test))
+    with within(timeout, test.__name__):
+        while True:
+            remaining()
+            result = test()
+            if result:
+                return result
+            time.sleep(min(0.35, remaining()))
 
 
 def prefs():
@@ -126,8 +155,10 @@ def state(label):
 
 
 def shot(name):
-    time.sleep(0.65)
-    (OUT / (name + ".png")).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    time.sleep(min(0.65, remaining()))
+    image = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=min(120, remaining()))
+    (OUT / (name + ".png")).write_bytes(image)
+    remaining()
 
 
 def tap(labels, timeout=35, package=None, required=(), evidence=None):
@@ -145,10 +176,12 @@ def tap(labels, timeout=35, package=None, required=(), evidence=None):
                 if evidence:
                     shot(evidence)
                 x, y, u, v = map(int, re.findall(r"\d+", e.get("bounds")))
+                remaining()
+                pressed = time.monotonic()
                 shell(f"input tap {(x+u)//2} {(y+v)//2}")
-                return True
+                return (pressed,)
         return False
-    wait(find, timeout)
+    return wait(find, timeout)[0]
 
 
 def exercise():
@@ -236,7 +269,9 @@ def publish_diagnostics():
     print("Focused package", next((p for p in [PKG, "com.android.settings", "com.android.packageinstaller",
           "com.android.launcher3"] if p + "/" in focus), "other"), flush=True)
     import file_chooser_walkthrough as fixture
-    print("Isolated ready events", sum(e.get("event") == "ready" for e in fixture.since(0)), flush=True)
+    events = fixture.since(0)
+    for name in ("ready", "button-found", "button-clicked", "page-error"):
+        print("Isolated", name, sum(e.get("event") == name for e in events), flush=True)
     headers = subprocess.run(["curl", "-sS", "--max-time", "12", "-D", "-", "-o", "/dev/null",
                               "https://api.github.com/repos/haohaoyu-AI/haoduoyu-android/releases/latest"],
                              capture_output=True, text=True)
@@ -245,12 +280,49 @@ def publish_diagnostics():
             print("Runner public lookup", line)
 
 
-def published(path, checksum):
+# Same settings anchor and click as the original 5.3.3 test. The button and
+# its handler must come from the APK. A native offer is still required.
+MANUAL_PAGE = """<!doctype html><meta charset="utf-8">
+<meta name="haoduoyu-shell-version" content="fixture">
+<meta name="viewport" content="width=device-width">
+<body class="shell" data-user="fixture"><main id="main">
+<section><div id="offline-settings-entry"></div></section></main>
+<script>
+const report = (event, kept) => fetch('/report', {method:'POST',
+    headers:{'content-type':'application/json'}, body:JSON.stringify({event, kept})});
+window.addEventListener('error', () => report('page-error'));
+const kept = localStorage.getItem('installed-by');
+localStorage.setItem('installed-by', kept || 'first');
+report('ready', kept);
+if (kept === null) {
+  const timer = setInterval(() => {
+    const button = document.querySelector('#android-today-settings [data-update]');
+    if (!button || typeof button.onclick !== 'function') return;
+    clearInterval(timer);
+    report('button-found');
+    button.click();
+    report('button-clicked');
+  }, 250);
+}
+</script>"""
+
+
+def allow_source():
+    tap({"allow from this source"}, 35, "com.android.settings")
+    wait(lambda: "REQUEST_INSTALL_PACKAGES: allow" in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES"))
+    shell("input keyevent BACK")
+    print("Source permission confirmed in Android Settings", flush=True)
+
+
+def published(path, checksum, mode="auto"):
     global PKG
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
     OUT.mkdir(parents=True, exist_ok=True)
     source = Path(path).stem.removeprefix("haoduoyu-android-")
     code = {"5.3.3": 50303, "5.4.0": 50400}[source]
+    assert mode == "auto" or (source == "5.3.3" and mode == "manual")
+    manual = mode == "manual"
+    print("Published upgrade", source, mode, flush=True)
     target = Path(checksum).read_text().strip()
     assert re.fullmatch("[0-9a-f]{64}", target)
     # 5.4.0 registers the update UI only during normal foreground startup.
@@ -265,6 +337,16 @@ def published(path, checksum):
     original = installed(source, code, hashlib.sha256(Path(path).read_bytes()).hexdigest())
     # Reuse the isolated page from the picker test to check WebView storage.
     import file_chooser_walkthrough as fixture
+    if manual:
+        # One fresh emulator per job. In loopback mode 5.3.3 does not resume
+        # installation after leaving Settings. Set up the same precondition as
+        # the original manual job, through Android's UI before first launch.
+        assert "REQUEST_INSTALL_PACKAGES: allow" not in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES")
+        opened = shell(f"am start -W -a android.settings.MANAGE_UNKNOWN_APP_SOURCES -d package:{PKG}")
+        assert "Status: ok" in opened
+        allow_source()
+        storage_page = fixture.PAGE
+        fixture.PAGE = MANUAL_PAGE
     server = ThreadingHTTPServer(("127.0.0.1", PORT), fixture.Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("reverse", "tcp:8797", "tcp:8797")
@@ -277,44 +359,75 @@ def published(path, checksum):
         print("Launcher accepted", "isolated page" if backend == ROOT else "normal foreground", flush=True)
 
     def page_storage():
-        mark = fixture.mark()
-        start(ROOT)
-        wait(lambda: PKG + "/" in shell("dumpsys activity activities | grep topResumedActivity || true"), 35)
-        return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
+        with within(90, "launch, foreground and isolated ready"):
+            mark = fixture.mark()
+            start(ROOT)
+            wait(lambda: PKG + "/" in shell("dumpsys activity activities | grep topResumedActivity || true"), 35)
+            return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
 
-    assert page_storage() is None
     assert not replacement_complete(), "unexpected prior replacement"
-    shot("published-source")
-    shell(f"am force-stop {PKG}")
-    # Both official APKs check GitHub on ordinary foreground startup. No APK
-    # is served by the fixture and only the old version was installed via adb.
-    start("off")
+    if not manual:
+        assert page_storage() is None
+        shot("published-source")
+        shell(f"am force-stop {PKG}")
+
+    # The source launch and all evidence collection count against the offer.
+    offer_seconds = 35 if source == "5.3.3" else 300
+    with within(offer_seconds, "first update offer"):
+        if manual:
+            assert page_storage() is None
+            for event in ("button-found", "button-clicked"):
+                wait(lambda: any(e["event"] == event for e in fixture.since(0)))
+                print("5.3.3 manual settings", event, flush=True)
+            # Never inject the update button test again on the target launch.
+            fixture.PAGE = storage_page
+        else:
+            start("off")
+        if source == "5.3.3":
+            accepted = tap({"现在更新"}, 35, PKG, ("有新版本 5.4.1",), "official-offer")
+        else:
+            accepted = tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"), "verified-offer")
+
+    def confirm_installer(timeout):
+        return tap({"update", "install", "更新", "安装"}, timeout, "com.android.packageinstaller",
+                   evidence="system-installer")
+
     if source == "5.3.3":
-        tap({"现在更新"}, 35, PKG, ("有新版本 5.4.1",), "official-offer")
-        print("5.3.3 accepted the official 5.4.1 update prompt", flush=True)
-        shot("legacy-download")
+        # Charge the offer tap itself, download, screenshots, permission flow
+        # and system confirmation to the same original 150 seconds.
+        with within(150, "5.3.3 download through installer", accepted):
+            print("5.3.3 native offer accepted", mode, flush=True)
+            shot("legacy-download")
+            if not manual:
+                tap({"去打开"}, 150, PKG)
+                allow_source()
+            confirmed = confirm_installer(150 if manual else 90)
     else:
-        tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"), "verified-offer")
-        print("5.4.0 offered verified 5.4.1 for installation", flush=True)
-    tap({"去打开"}, 150, PKG)
-    tap({"allow from this source"}, package="com.android.settings")
-    wait(lambda: "REQUEST_INSTALL_PACKAGES: allow" in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES"))
-    shell("input keyevent BACK")
-    print("Source permission confirmed, waiting for Android installer", flush=True)
-    tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller", evidence="system-installer")
-    print("Confirmed in Android system installer", flush=True)
-    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
-    assert installed("5.4.1", 50401, target) == original
-    print("UID and first install time unchanged, waiting for replacement broadcast", flush=True)
-    wait(replacement_complete, 30)
-    shell("input keyevent KEYCODE_HOME")
-    wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
-    shell("am wait-for-broadcast-idle")
-    shell(f"am force-stop {PKG}")
-    print("Replacement complete, relaunching once from Home", flush=True)
-    assert page_storage() == "first"
+        with within(35, "5.4.0 source prompt", accepted):
+            print("5.4.0 offered verified 5.4.1 for installation", flush=True)
+            tap({"去打开"}, 35, PKG)
+        allow_source()
+        confirmed = confirm_installer(90)
+
+    with within(90, "installed version", confirmed):
+        print("Confirmed in Android system installer", flush=True)
+        wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
+
+    # 5.3.3 had only the version budget after confirmation. 5.4.0 also
+    # had a page budget. No separate extension for replacement or Home.
+    reopen_start = confirmed if source == "5.3.3" else time.monotonic()
+    with within(90, "verification, replacement and first reopen", reopen_start):
+        assert installed("5.4.1", 50401, target) == original
+        print("UID and first install time unchanged, waiting for replacement broadcast", flush=True)
+        wait(replacement_complete, 30)
+        shell("input keyevent KEYCODE_HOME")
+        wait(lambda: "com.android.launcher3" in shell("dumpsys activity activities | grep topResumedActivity || true"))
+        shell("am wait-for-broadcast-idle")
+        shell(f"am force-stop {PKG}")
+        print("Replacement complete, relaunching once from Home", flush=True)
+        assert page_storage() == "first"
     shot("published-541-target")
-    print(f"Official {source} to 5.4.1 via in-app download and Android installer, same uid, first install and page storage passed")
+    print(f"Official {source} {mode} to 5.4.1 via in-app download and Android installer, same uid, first install and page storage passed")
 
 
 if __name__ == "__main__":
@@ -322,7 +435,7 @@ if __name__ == "__main__":
         prepare()
     elif sys.argv[1] == "published":
         try:
-            published(sys.argv[2], sys.argv[3])
+            published(sys.argv[2], sys.argv[3], sys.argv[4])
         except Exception:
             for observe in (lambda: shot("published-failure"), publish_diagnostics):
                 try:
