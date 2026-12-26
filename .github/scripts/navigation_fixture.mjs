@@ -3,6 +3,21 @@ import {readFile,writeFile} from 'node:fs/promises';
 if(process.env.GITHUB_ACTIONS!=='true')throw Error('CI only');
 const source=await readFile('.github/scripts/pwa_fixture_server.mjs','utf8');
 const mock=`
+    // Only the book body is a fixture. No real book requests, cloud drive or credentials.
+    if (url.pathname.startsWith('/api/reading/public/')) {
+      if (!syntheticSession || incoming.method!=='GET' || url.pathname!=='/api/reading/public/lib-24264'
+          || !incoming.headers['x-reading-owner'] || incoming.headers['x-reading-layout']!=='local') {
+        outgoing.writeHead(403); outgoing.end(); return;
+      }
+      calls.push({method:'GET',path:url.pathname,synthetic:true});
+      outgoing.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'private, no-store'});
+      outgoing.end([
+        '第一回 湖上来信','合成试读首段。午后风停，白帆绕过长堤。','这里只验证客户端阅读，不是原著正文。',
+        '第二回 长桥相逢','合成续读段落。岸边柳树下，有人提着竹篮。','桥那头的旧书铺亮起了灯。',
+        '第三回 清晨归舟','合成试读末段。一只木舟顺流而下。'
+      ].join('\\n'));
+      return;
+    }
     // Only synthetic read-only model availability, no CLI or model requests.
     if (url.pathname.startsWith('/api/v1/buddy') || url.pathname==='/api/v1/auth/buddy-chat-devices') {
       if (incoming.method!=='GET') { outgoing.writeHead(405); outgoing.end(); return; }
@@ -34,6 +49,13 @@ const mock=`
     }
 `;
 const seed=`
+// Keep fixture traffic on loopback, including any fetch initiated by the in-process Worker.
+const localFetch=globalThis.fetch;
+globalThis.fetch=(input,init)=>{
+  const target=new URL(input.url||input);
+  if (!['127.0.0.1','localhost','[::1]'].includes(target.hostname))throw Error('External request blocked');
+  return localFetch(input,init);
+};
 Object.assign(environment,{RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomUUID()+randomUUID()});
 for(const [id,date,title,body,fingerprint] of [
   ['may-6','2026-05-06','五月漫步','合成五月日记，湖面有风。','b'],
@@ -56,7 +78,8 @@ for(const [week,markdown] of [
 types.webp='image/webp';
 for(const file of await (await import('node:fs/promises')).readdir(assetDir))if(file.endsWith('.webp'))files.add(file);
 `;
-const final=source.replace("    if (url.pathname.startsWith('/api/')) {",mock+"    if (url.pathname.startsWith('/api/')) {")
+// Serve the candidate's packed reading assets (including /reading/) via its compiled Worker.
+const final=source.replace("    if (url.pathname.startsWith('/api/')) {",mock+"    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/reading/')) {")
   .replace('const calls = [];',seed+'const calls = [];')
   .replace('      const result = noteFault','      let result = noteFault')
   .replace('      calls.push({method: incoming.method',`      if(url.pathname==='/api/v1/recordings/enabled' && result.ok){

@@ -2,11 +2,15 @@
 import os,sys,time,json
 from pathlib import Path
 import pwa_parity as p
+reading=sys.argv[2:]==['--reading']
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 assert p.sh('getprop ro.kernel.qemu').strip()=='1' or p.sh('getprop ro.boot.qemu').strip()=='1'
+assert p.sh('getprop ro.hardware').strip() in ('ranchu','goldfish')
+assert p.sh('getprop ro.build.version.sdk').strip()=='34'
 p.OUT.mkdir(parents=True,exist_ok=True)
 p.adb('reverse','tcp:8797','tcp:8797')
 p.adb('install','-r',sys.argv[1],timeout=180)
+assert 'versionName=5.4.1' in p.sh('dumpsys package '+p.PKG)
 p.sh('wm size 1080x2400')
 p.sh('wm density 480')
 p.sh(f'am start-activity -W -n {p.PKG}/{p.LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER --es {p.EXTRA} {p.HOST}')
@@ -18,9 +22,23 @@ def wait(expr):
         except Exception:pass
         time.sleep(.35)
     raise AssertionError(expr)
-def click(sel):
-    wait('document.querySelector('+json.dumps(sel)+')?.getClientRects().length')
-    pt=p.visible_box(sel)
+root="document.querySelector('dialog.reading-room[open] > div:last-child')?.shadowRoot"
+def click(sel,room=False):
+    scope=root if room else 'document'
+    wait(scope+'?.querySelector('+json.dumps(sel)+')?.getClientRects().length')
+    # Resolve the actual hit target in the shadow tree. Dispatch all taps through Android.
+    pt=p.dom("""((root,selector)=>{
+        const el=root.querySelector(selector);
+        if(!el||el.disabled)return null;
+        const center=()=>{
+            const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+            return el.contains(root.elementFromPoint(x,y)) ? [x,y] : null;
+        };
+        const visible=center();
+        if(visible)return visible;
+        el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+        return center();
+    })("""+root+','+json.dumps(sel)+')') if room else p.visible_box(sel)
     assert pt,sel
     x,y,w,h=surface
     scale=(w-x)/p.dom('innerWidth')
@@ -33,6 +51,74 @@ def capture(name):
     import subprocess
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
     print('Screen',name,flush=True)
+def check_reading():
+    entry='.mobile-bar .reading-entry'
+    wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
+    initial=p.dom('[location.href,performance.timeOrigin,innerHeight]')
+    def room_wait(expr):
+        wait('((r)=>r && ('+expr+'))('+root+')')
+    def tap(selector):
+        click(selector,room=True)
+    def back():
+        p.sh('input keyevent KEYCODE_BACK')
+        time.sleep(.8)
+    def book_requests():
+        return sum(c['path']=='/api/reading/public/lib-24264' for c in p.fixture_calls() if c.get('synthetic'))
+    def workbench():
+        wait("!document.querySelector('dialog.reading-room') && document.querySelector('#todo-main')?.getClientRects().length")
+        assert p.dom('[location.href,performance.timeOrigin]')==initial[:2]
+        assert p.visible_box(entry)
+        assert p.PKG in p.sh('dumpsys window | grep mCurrentFocus')
+    def chapter(number,phrase):
+        room_wait("r.querySelector('#reader')?.getClientRects().length && r.querySelector('#current')?.textContent==='红楼梦' && "
+                  f"r.querySelector('#text .kicker')?.textContent==='第 {number} / 3 节' && "
+                  f"r.querySelector('#text p')?.innerText.includes('{phrase}') && r.querySelector('#text p').getClientRects().length")
+    assert p.dom("document.querySelector('.mobile-bar .reading-entry')?.innerText.trim()==='书房'")
+    click(entry)
+    room_wait("r.querySelectorAll('#books .open').length===43 && !r.querySelector('#query').disabled")
+    capture('library')
+    tap('#query')
+    room_wait("r.activeElement===r.querySelector('#query')")
+    p.web_command('Input.insertText',{'text':'石頭記'})
+    room_wait("r.querySelector('#query').value==='石頭記'")
+    tap('#search button')
+    room_wait("r.querySelectorAll('#books .open').length===1 && r.querySelector('#books .open strong').innerText==='红楼梦'")
+    wait('innerHeight>='+str(initial[2]-8))
+    assert book_requests()==0
+    capture('search')
+    print('PASS actual APK 5.4.1, web 330, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
+    tap('#books .open')
+    chapter(1,'合成试读首段')
+    assert book_requests()==1
+    capture('first')
+    tap('#next')
+    chapter(2,'合成续读段落')
+    tap('#toc')
+    room_wait("r.querySelectorAll('#panel[open] .chapters button').length===3")
+    if p.dom('innerHeight') < initial[2]-100:
+        back()  # Hide an IME that opened on the directory search field.
+        room_wait("r.querySelector('#panel').open")
+    capture('directory')
+    back()
+    room_wait("!r.querySelector('#panel').open")
+    chapter(2,'合成续读段落')
+    back()
+    room_wait("r.querySelector('#library')?.getClientRects().length && r.querySelector('#query').value==='石頭記'")
+    back()
+    workbench()
+    capture('returned')
+    print('PASS synthetic body, next chapter, directory, Android Back to reader → library → same workbench',flush=True)
+    click(entry)
+    room_wait("r.querySelector('#resume .resume strong')?.textContent==='红楼梦'")
+    capture('continue')
+    tap('#resume .resume')
+    chapter(2,'合成续读段落')
+    assert book_requests()==2
+    capture('resumed')
+    tap('#back')
+    tap('#return-home')
+    workbench()
+    print('PASS reopened room, resumed chapter 2 on-device, returned by on-screen controls',flush=True)
 def check_week_tag(selector):
     placement=p.dom("""(tag => {
       const cell=tag.closest('.dj-sunday').getBoundingClientRect();
@@ -108,7 +194,8 @@ def check_buddy():
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='329'")
+    build='330' if reading else '329'
+    wait(f"document.querySelector('meta[name=haoduoyu-web-build]')?.content==='{build}'")
     time.sleep(3)
     surface=p.webview_box()
     if not surface:
@@ -130,6 +217,7 @@ def check():
     assert surface,surface
     print('WebView',surface,p.dom('[innerWidth,innerHeight]'),flush=True)
     capture('entry')
+    if reading:return check_reading()
     click('.mobile-nav [data-nav="diary"]')
     click('.dj-top [data-dj=calendar]')
     click('.dj-calendar-title')
@@ -218,6 +306,10 @@ def check():
 try:check()
 except Exception:
     capture('failure')
+    if reading:
+        print('Reading requests',[(c['method'],c['path'].split('?')[0],c.get('status','synthetic'))
+              for c in p.fixture_calls() if c['path'].startswith(('/api/reading/','/reading/'))])
+        raise
     try:print('fixture page controls',p.dom("Array.from(document.querySelectorAll('.mobile-nav button,.mobile-nav a, .dj-calendar button, .rl-kind-tabs button')).filter(x=>x.getClientRects().length).map(x=>[x.className,x.dataset.nav,x.innerText.slice(0,16)]).slice(0,15)"))
     except Exception:pass
     raise

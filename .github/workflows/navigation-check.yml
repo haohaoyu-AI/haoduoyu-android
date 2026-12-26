@@ -1,7 +1,7 @@
-name: Isolated Android 5.4.1 navigation with web 329
+name: Isolated Android 5.4.1 reading with web 330
 on:
   push:
-    branches: [codex/verify-android-319-20261226]
+    branches: [codex/verify-reading-330-android]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 5e8526753efddc08b5eb48e1d9b42a7a10478df0
+          ref: 4387ddea222c6d0a91800dd5dae5980ccd18704e
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,6 +26,7 @@ jobs:
           python-version: '3.12'
       - name: Verify released APK and prepare synthetic site
         run: |
+          test "$(git -C web rev-parse HEAD)" = '4387ddea222c6d0a91800dd5dae5980ccd18704e'
           curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.1/haoduoyu-android-5.4.1.apk
           echo "55716107561a5bc0e2f9ba33098b17355c648ea0f4b32fbce71f1f59994575d0  released.apk" | sha256sum -c -
           python -m pip install -q playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
@@ -36,7 +37,9 @@ jobs:
           export WIDGET_LOGIN_TEST=1
           nohup node ../.github/scripts/navigation_server.mjs "$PWD" "$PWD/public" "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 > "$RUNNER_TEMP/site.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture >/dev/null && break; sleep 1; done
-          curl -sf -X POST http://127.0.0.1:8797/__widget_login || { head -10 "$RUNNER_TEMP/site.log"; exit 1; }
+          curl -sf -X POST http://127.0.0.1:8797/__widget_login
+          curl -fsS http://127.0.0.1:8797/reading/ | grep -q 'id="reading-app"'
+          curl -fsS http://127.0.0.1:8797/api/reading/session -o /dev/null
       - name: Enable the standard project emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -50,6 +53,6 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/verify_navigation.py released.apk
+          script: python .github/scripts/verify_navigation.py released.apk --reading
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
