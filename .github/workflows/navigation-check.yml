@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: de83f148d53ac6e569f84e534a4844a52ff9b7cf
+          ref: ba760f05db9d81e207d638c75e07ccf873662739
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4

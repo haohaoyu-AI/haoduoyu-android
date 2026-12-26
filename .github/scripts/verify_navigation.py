@@ -19,15 +19,28 @@ def wait(expr):
         time.sleep(.35)
     raise AssertionError(expr)
 def click(sel):
-    assert p.tap_web(sel),sel
-    time.sleep(.55)
+    wait('document.querySelector('+json.dumps(sel)+')?.getClientRects().length')
+    pt=p.visible_box(sel)
+    assert pt,sel
+    x,y,w,h=surface
+    scale=(w-x)/p.dom('innerWidth')
+    tx,ty=round(x+pt[0]*scale),round(y+pt[1]*scale)
+    assert x<=tx<w and y<=ty<h,(sel,tx,ty,surface)
+    print('tap',sel,tx,ty,flush=True)
+    p.tap(tx,ty)
+    time.sleep(.85)
 def capture(name):
     import subprocess
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
     print('Screen',name,flush=True)
 def check():
+    global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
     wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='319'")
+    time.sleep(3)
+    surface=p.webview_box()
+    assert surface,surface
+    print('WebView',surface,p.dom('[innerWidth,innerHeight]'),flush=True)
     capture('entry')
     click('.mobile-nav [data-nav="diary"]')
     click('.dj-top [data-dj=calendar]')
