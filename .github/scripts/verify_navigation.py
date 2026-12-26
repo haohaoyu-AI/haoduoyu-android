@@ -108,7 +108,7 @@ def check_buddy():
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='328'")
+    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='329'")
     time.sleep(3)
     surface=p.webview_box()
     if not surface:
@@ -214,7 +214,7 @@ def check():
     capture('history')
     click('.mobile-nav [data-nav="diary"]')
     check_buddy()
-    print('PASS Android 5.4.1 + web 328, date, system back, recording month, summary, transcript')
+    print('PASS Android 5.4.1 + web 329, date, system back, recording month, summary, transcript')
 try:check()
 except Exception:
     capture('failure')
