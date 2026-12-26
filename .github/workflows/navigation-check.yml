@@ -1,4 +1,4 @@
-name: Isolated Android 5.4.1 navigation with web 319
+name: Isolated Android 5.4.1 navigation with web 320
 on:
   push:
     branches: [codex/verify-android-319-20261226]
@@ -53,4 +53,3 @@ jobs:
           script: python .github/scripts/verify_navigation.py released.apk
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
-

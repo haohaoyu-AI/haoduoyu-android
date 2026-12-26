@@ -36,7 +36,7 @@ def capture(name):
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='319'")
+    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='320'")
     time.sleep(3)
     surface=p.webview_box()
     assert surface,surface
@@ -69,7 +69,7 @@ def check():
     wait("document.querySelector('.rl-reading-text')?.innerText==='合成转写'")
     assert p.dom('document.documentElement.scrollWidth<=innerWidth')
     capture('history')
-    print('PASS Android 5.4.1 + web 319, date, system back, recording month, summary, transcript')
+    print('PASS Android 5.4.1 + web 320, date, system back, recording month, summary, transcript')
 try:check()
 except Exception:
     capture('failure')
