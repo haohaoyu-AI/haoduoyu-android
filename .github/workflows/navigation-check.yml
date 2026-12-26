@@ -1,4 +1,4 @@
-name: Isolated Android 5.4.1 navigation with web 326
+name: Isolated Android 5.4.1 navigation with web 327
 on:
   push:
     branches: [codex/verify-android-319-20261226]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 23a654782ec4ab5876747f989502ce212a2b1ce3
+          ref: 89c9d74b40120ec9c83e75d3517beb66c418dbdf
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4

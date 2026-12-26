@@ -33,6 +33,17 @@ def capture(name):
     import subprocess
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
     print('Screen',name,flush=True)
+def check_week_tag(selector):
+    placement=p.dom("""(tag => {
+      const cell=tag.closest('.dj-sunday').getBoundingClientRect();
+      const text=tag.querySelector('span').getBoundingClientRect();
+      const hit=tag.getBoundingClientRect();
+      return [hit.top-cell.top,text.top-cell.top,text.left-cell.right,text.right-cell.right,
+              hit.right<=innerWidth,hit.bottom<=innerHeight];
+    })("""+'document.querySelector('+json.dumps(selector)+'))')
+    hit_y,label_y,left,right,fits_x,fits_y=placement
+    print('Sunday tag top offsets and edges relative to upper right',placement,flush=True)
+    assert abs(hit_y)<=5 and abs(label_y)<=4 and left<0<right and fits_x and fits_y,placement
 def check_week_fullscreen():
     time.sleep(.35)
     bounds=p.dom("""(() => {
@@ -97,7 +108,7 @@ def check_buddy():
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='326'")
+    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='327'")
     time.sleep(3)
     surface=p.webview_box()
     if not surface:
@@ -145,6 +156,7 @@ def check():
     print('May calendar days, columns, top delta, width delta, Sunday tags',row,flush=True)
     assert count==columns==7 and top_delta<=2 and spread<=2 and tags==2,row
     assert p.dom("document.querySelector("+json.dumps(sunday)+").nextElementSibling?.matches("+json.dumps(weekly)+")")
+    check_week_tag(weekly)
     capture('calendar')
     click(weekly)
     wait("document.querySelector('#weekly')?.innerText.includes('五月第一周，沿湖散步')")
@@ -161,6 +173,7 @@ def check():
     wait("document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 4 月')")
     wait("document.querySelector("+json.dumps(crossing)+")?.getClientRects().length")
     assert p.dom("!document.querySelector("+json.dumps(crossing)+").previousElementSibling")
+    check_week_tag(crossing)
     capture('april')
     click(crossing)
     wait("document.querySelector('#weekly')?.innerText.includes('四月末到五月初')")
@@ -201,7 +214,7 @@ def check():
     capture('history')
     click('.mobile-nav [data-nav="diary"]')
     check_buddy()
-    print('PASS Android 5.4.1 + web 326, date, system back, recording month, summary, transcript')
+    print('PASS Android 5.4.1 + web 327, date, system back, recording month, summary, transcript')
 try:check()
 except Exception:
     capture('failure')
