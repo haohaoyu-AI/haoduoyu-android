@@ -1,0 +1,56 @@
+name: Isolated Android 5.4.1 navigation with web 319
+on:
+  push:
+    branches: [codex/verify-android-319-20261226]
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: de83f148d53ac6e569f84e534a4844a52ff9b7cf
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify released APK and prepare synthetic site
+        run: |
+          curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.1/haoduoyu-android-5.4.1.apk
+          echo "55716107561a5bc0e2f9ba33098b17355c648ea0f4b32fbce71f1f59994575d0  released.apk" | sha256sum -c -
+          python -m pip install -q playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
+          node .github/scripts/navigation_fixture.mjs
+          cd web
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/build.mjs
+          export WIDGET_LOGIN_TEST=1
+          nohup node ../.github/scripts/navigation_server.mjs "$PWD" "$PWD/public" "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 > "$RUNNER_TEMP/site.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture >/dev/null && break; sleep 1; done
+          curl -sf -X POST http://127.0.0.1:8797/__widget_login || { head -10 "$RUNNER_TEMP/site.log"; exit 1; }
+      - name: Enable the standard project emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python .github/scripts/verify_navigation.py released.apk
+      - uses: ./.github/actions/private-visuals
+        if: always() && hashFiles('validation/**/*.png') != ''
+
