@@ -33,10 +33,46 @@ def capture(name):
     import subprocess
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
     print('Screen',name,flush=True)
+def check_buddy():
+    click('.mobile-bar .buddy-entry')
+    wait("document.querySelector('#buddy-chat-log')?.innerText.includes('合成阿雅消息')")
+    assert p.dom("document.querySelectorAll('.buddy-chat-tab').length===2")
+    assert p.visible_box('#buddy-direct-select'),'Missing direct model entry'
+    for who, value in [('aya','cli-opus:high'),('erha','cli-neon:high')]:
+        if who=='erha':
+            click('#buddy-chat-tab-erha')
+            wait("document.querySelector('#buddy-chat-log')?.innerText.includes('合成二哈消息')")
+        wait("Array.from(document.querySelectorAll('#buddy-model-select option')).some(o=>o.value==="+json.dumps(value)+")")
+        time.sleep(.4)
+        metrics=p.dom("""(() => {
+          const select = document.querySelector('#buddy-model-select');
+          const r = select.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+          const send = document.querySelector('.buddy-chat-send').getBoundingClientRect();
+          return [x,y,r.right,r.bottom,innerWidth,innerHeight,document.elementFromPoint(x,y)===select,
+                  document.documentElement.scrollWidth<=innerWidth,
+                  r.right<=send.left+1 && send.left-r.right<16 && y>=send.top && y<=send.bottom];
+        })()""")
+        x,y,right,bottom,w,h,tappable,fits,beside_send=metrics
+        print('Buddy synthetic model center, bounds, viewport, tappable, fits, next to send',who,metrics,flush=True)
+        assert x>w/2 and y>h/2 and right<=w+1 and bottom<=h+1 and tappable and fits and beside_send,metrics
+        capture('buddy-'+who)
+        if who=='aya':
+            click('#buddy-model-select')
+            option=next((n for n in p.ui_nodes() if 'Opus' in (n.get('text') or '')),None)
+            assert option is not None,'Missing synthetic Opus option in native selector'
+            left,top,right,bottom=p.bounds(option)
+            assert 0<=left<right<=1080 and 0<=top<bottom<=2400
+            capture('buddy-picker')
+            p.tap((left+right)//2,(top+bottom)//2)
+            wait("document.querySelector('#buddy-model-select')?.value==='cli-opus:high'")
+    click('#buddy-chat-tab-aya')
+    wait("document.querySelector('#buddy-model-select')?.value==='cli-opus:high'")
+    wait("document.querySelector('#buddy-chat-log')?.innerText.includes('合成阿雅消息')")
+    print('PASS two synthetic buddy tabs and model choices in bottom-right',flush=True)
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='321'")
+    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='325'")
     time.sleep(3)
     surface=p.webview_box()
     if not surface:
@@ -64,12 +100,49 @@ def check():
     click('.dj-calendar-title')
     click('.dj-decade [data-value="2026"]')
     click('.dj-months [data-value="5"]')
+    week_tab='.dj-calendar [data-dj=calendar][data-value=weeks]'
+    weekly='.dj-weeks [data-week="2026-05-04"]'
+    wait("document.querySelector("+json.dumps(week_tab)+")?.getClientRects().length")
+    assert p.dom("document.querySelector('.dj-calendar').scrollWidth<=document.querySelector('.dj-calendar').clientWidth")
+    row=p.dom("""(() => {
+      const rect = el => el.getBoundingClientRect();
+      const days = Array.from(document.querySelectorAll('.dj-days [data-value^="2026-05-"]')).slice(3,10).map(rect);
+      const grid = document.querySelector('.dj-days');
+      const cells = grid.querySelectorAll('[data-week], .dj-week-empty, .dj-week-heading');
+      return [days.length,getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+              Math.max(...days.map(d=>d.top))-Math.min(...days.map(d=>d.top)),
+              Math.max(...days.map(d=>d.width))-Math.min(...days.map(d=>d.width)),
+              Array.from(cells).filter(el=>el.getClientRects().length).length];
+    })()""")
+    count,columns,top_delta,spread,inline=row
+    print('May calendar days, columns, top delta, width delta, inline weekly cells',row,flush=True)
+    assert count==columns==7 and top_delta<=2 and spread<=2 and inline==0,row
+    capture('calendar')
+    click(week_tab)
+    wait("document.querySelector("+json.dumps(weekly)+")?.getClientRects().length")
+    assert p.dom("document.querySelector('.dj-calendar').scrollWidth<=document.querySelector('.dj-calendar').clientWidth")
+    capture('weeks')
+    click(weekly)
+    wait("document.querySelector('#weekly')?.innerText.includes('五月第一周，沿湖散步')")
+    capture('weekly')
+    click('.modal-head button')
+    wait("!document.querySelector('#weekly')")
+    click('.dj-calendar [data-dj=calendar][data-value=month]')
+    wait("document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 5 月')")
+    print('PASS synthetic weekly tab, full summary, return to May calendar',flush=True)
     selected='.dj-days [data-value="2026-05-06"]'
+    day_y="document.querySelector("+json.dumps(selected)+").getBoundingClientRect().y"
+    assert p.visible_box(selected)
+    before=p.dom(day_y)
     click(selected)
     wait("document.querySelector('.dj-read')?.innerText.includes('合成五月日记')")
     capture('day')
     p.sh('input keyevent KEYCODE_BACK')
     wait("document.querySelector("+json.dumps(selected)+")?.getAttribute('aria-pressed')==='true'")
+    time.sleep(.4)
+    after=p.dom(day_y)
+    assert abs(before-after)<8,(before,after)
+    print('PASS system back to selected 2026-05-06, positions',before,after,flush=True)
     capture('returned')
     click('.dj-calendar [data-dj=unpick]')
     click('.mobile-nav .library-link')
@@ -85,7 +158,9 @@ def check():
     wait("document.querySelector('.rl-reading-text')?.innerText==='合成转写'")
     assert p.dom('document.documentElement.scrollWidth<=innerWidth')
     capture('history')
-    print('PASS Android 5.4.1 + web 321, date, system back, recording month, summary, transcript')
+    click('.mobile-nav [data-nav="diary"]')
+    check_buddy()
+    print('PASS Android 5.4.1 + web 325, date, system back, recording month, summary, transcript')
 try:check()
 except Exception:
     capture('failure')
