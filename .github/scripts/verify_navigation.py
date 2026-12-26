@@ -1,5 +1,5 @@
 """Isolated Android emulator. Use the released application and project fixture only."""
-import os,sys,time,json
+import os,sys,time,json,subprocess
 from pathlib import Path
 import pwa_parity as p
 reading=sys.argv[2:]==['--reading']
@@ -14,14 +14,55 @@ assert 'versionName=5.4.1' in p.sh('dumpsys package '+p.PKG)
 p.sh('wm size 1080x2400')
 p.sh('wm density 480')
 p.sh(f'am start-activity -W -n {p.PKG}/{p.LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER --es {p.EXTRA} {p.HOST}')
+ready_pid=None
+def probe(stage):
+    # Emit only resource counts and synthetic emulator state, never logcat or page contents.
+    qemu=[row.split() for row in subprocess.check_output(['ps','-eo','comm=,stat=,rss='],text=True).splitlines()
+          if row.strip().startswith(('qemu-system','emulator '))]
+    mem=next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
+    counters=Path('/sys/fs/cgroup/memory.events')
+    oom=[row for row in counters.read_text().splitlines() if row.startswith('oom_kill ')] if counters.exists() else []
+    print('Reading resource',stage,'QEMU state/RSS KiB',qemu,'free KiB',mem,oom,flush=True)
+    try:
+        state=p.adb('get-state',timeout=5).strip()
+        pid=p.sh('pidof '+p.PKG,check=False,timeout=5).strip()
+        focused=p.PKG in p.sh('dumpsys window | grep mCurrentFocus',check=False,timeout=5)
+        keyboard=p.sh('dumpsys input_method | grep mInputShown',check=False,timeout=5)
+        print('Reading device',stage,'adb',state,'pid',pid,'same pid',pid==ready_pid,
+              'foreground',focused,'IME shown','mInputShown=true' in keyboard,flush=True)
+        return state=='device' and bool(pid) and pid==ready_pid
+    except Exception as error:
+        print('Reading device',stage,'adb unavailable',type(error).__name__,flush=True)
+        return False
+
+def input_state():
+    return p.dom("""(r=>{
+        const q=r?.querySelector('#query');
+        if(!q)return {query:false};
+        const b=q.getBoundingClientRect(), x=b.left+b.width/2, y=b.top+b.height/2;
+        return {width:innerWidth,height:innerHeight,cssCenter:[x,y],inView:q.getClientRects().length>0,
+                hit:r.elementFromPoint(x,y)===q,focused:r.activeElement===q,disabled:q.disabled,
+                textLength:q.value.length};
+    })("""+root+')')
+
 def wait(expr):
     until=time.monotonic()+28
+    failures=0
     while time.monotonic()<until:
         try:
             if p.dom("Boolean("+expr+")"):return
-        except Exception:pass
+        except Exception as error:
+            failures+=1
+            print('Reading wait',type(error).__name__,'attempt',failures,'attached',bool(ready_pid),flush=True)
+            # The WebView may still be starting before the first successful connection.
+            # Later a lost control channel must not be reported as a focus timeout.
+            if ready_pid:
+                if not probe('wait') or failures>1 or isinstance(error,RuntimeError):
+                    raise
+                p.test_webview.socket.close()
+                print('Reading CDP reconnect once, same device and package process',flush=True)
         time.sleep(.35)
-    raise AssertionError(expr)
+    raise AssertionError((expr,'connection errors',failures))
 root="document.querySelector('dialog.reading-room[open] > div:last-child')?.shadowRoot"
 def click(sel,room=False):
     scope=root if room else 'document'
@@ -44,14 +85,19 @@ def click(sel,room=False):
     scale=(w-x)/p.dom('innerWidth')
     tx,ty=round(x+pt[0]*scale),round(y+pt[1]*scale)
     assert x<=tx<w and y<=ty<h,(sel,tx,ty,surface)
+    if sel=='#query':
+        print('Reading hit',input_state(),'surface',surface,'scale',scale,flush=True)
     print('tap',sel,tx,ty,flush=True)
-    p.tap(tx,ty)
+    p.sh(f'input tap {tx} {ty}',timeout=12)
+    print('Reading input dispatched',sel,flush=True)
     time.sleep(.85)
 def capture(name):
-    import subprocess
-    Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
+    Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p'],timeout=12))
     print('Screen',name,flush=True)
 def check_reading():
+    global ready_pid
+    ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
+    assert ready_pid==p.test_webview.pid and probe('entry')
     entry='.mobile-bar .reading-entry'
     wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
     print('Reading support',p.dom(r"""({
@@ -92,13 +138,19 @@ def check_reading():
         raise AssertionError('Bookroom bootstrap displayed its failure message')
     room_wait("r.querySelectorAll('#books .open').length===43 && !r.querySelector('#query').disabled")
     capture('library')
+    assert probe('before tap')
     tap('#query')
+    assert probe('after tap')
+    print('Reading input after tap',input_state(),flush=True)
     room_wait("r.activeElement===r.querySelector('#query')")
     p.web_command('Input.insertText',{'text':'石頭記'})
     room_wait("r.querySelector('#query').value==='石頭記'")
+    print('Reading input after text',input_state(),flush=True)
     tap('#search button')
     room_wait("r.querySelectorAll('#books .open').length===1 && r.querySelector('#books .open strong').innerText==='红楼梦'")
     wait('innerHeight>='+str(initial[2]-8))
+    assert probe('search')
+    print('Reading input after submit',input_state(),flush=True)
     assert book_requests()==0
     capture('search')
     print('PASS actual APK 5.4.1, web 330, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
@@ -134,6 +186,7 @@ def check_reading():
     tap('#return-home')
     workbench()
     assert not any(c['path'].startswith('/api/reading/drive') for c in p.fixture_calls())
+    assert probe('resumed and returned')
     print('PASS session.drive=false, no reading drive request',flush=True)
     print('PASS reopened room, resumed chapter 2 on-device, returned by on-screen controls',flush=True)
 def check_week_tag(selector):
@@ -321,12 +374,22 @@ def check():
     check_buddy()
     print('PASS Android 5.4.1 + web 329, date, system back, recording month, summary, transcript')
 try:check()
-except Exception:
-    capture('failure')
+except Exception as error:
     if reading:
-        print('Reading requests',[(c.get('agent','fixture'),c['method'],c['path'].split('?')[0],c.get('status','synthetic'))
-              for c in p.fixture_calls() if c['path'].startswith(('/api/reading/','/reading/'))])
+        print('Reading failure',type(error).__name__,flush=True)
+        try:
+            if probe('failure'):
+                capture('failure')
+                print('Reading state',input_state(),flush=True)
+        except Exception as diag:
+            print('Reading failure while collecting diagnostic',type(diag).__name__,flush=True)
+        try:
+            print('Reading requests',[(c.get('agent','fixture'),c['method'],c['path'].split('?')[0],c.get('status','synthetic'))
+                  for c in p.fixture_calls() if c['path'].startswith(('/api/reading/','/reading/'))])
+        except Exception as diag:
+            print('Reading failure collecting fixture calls',type(diag).__name__,flush=True)
         raise
+    capture('failure')
     try:print('fixture page controls',p.dom("Array.from(document.querySelectorAll('.mobile-nav button,.mobile-nav a, .dj-calendar button, .rl-kind-tabs button')).filter(x=>x.getClientRects().length).map(x=>[x.className,x.dataset.nav,x.innerText.slice(0,16)]).slice(0,15)"))
     except Exception:pass
     raise
