@@ -39,6 +39,22 @@ def check():
     wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='320'")
     time.sleep(3)
     surface=p.webview_box()
+    if not surface:
+        packages={n.get('package') for n in p.ui_nodes()}
+        print('Emulator foreground',packages,flush=True)
+        if any((v or '').endswith('permissioncontroller') for v in packages):
+            p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(2)
+        surface=p.webview_box()
+    if not surface:
+        # Stock WebView sometimes omits its accessibility root. Only use system touch
+        # dispatch in the emulator fixture after confirming the synthetic origin.
+        assert p.dom("location.origin")==p.HOST
+        assert p.PKG in p.sh("dumpsys window | grep mCurrentFocus")
+        width,height=p.dom('[innerWidth,innerHeight]')
+        assert width==360 and 660<height<=800
+        surface=(0,72,1080,72+3*height)
+        print('Using Pixel 6 synthetic 3x viewport',surface,flush=True)
     assert surface,surface
     print('WebView',surface,p.dom('[innerWidth,innerHeight]'),flush=True)
     capture('entry')
