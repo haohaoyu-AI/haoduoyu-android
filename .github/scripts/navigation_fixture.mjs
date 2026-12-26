@@ -3,6 +3,10 @@ import {readFile,writeFile} from 'node:fs/promises';
 if(process.env.GITHUB_ACTIONS!=='true')throw Error('CI only');
 const source=await readFile('.github/scripts/pwa_fixture_server.mjs','utf8');
 const mock=`
+    if (url.pathname.startsWith('/api/reading/drive')) {
+      calls.push({method:incoming.method,path:'/api/reading/drive',status:403});
+      outgoing.writeHead(403); outgoing.end(); return;
+    }
     // Only the book body is a fixture. No real book requests, cloud drive or credentials.
     if (url.pathname.startsWith('/api/reading/public/')) {
       if (!syntheticSession || incoming.method!=='GET' || url.pathname!=='/api/reading/public/lib-24264'

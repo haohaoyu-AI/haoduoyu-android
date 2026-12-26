@@ -133,6 +133,8 @@ def check_reading():
     tap('#back')
     tap('#return-home')
     workbench()
+    assert not any(c['path'].startswith('/api/reading/drive') for c in p.fixture_calls())
+    print('PASS session.drive=false, no reading drive request',flush=True)
     print('PASS reopened room, resumed chapter 2 on-device, returned by on-screen controls',flush=True)
 def check_week_tag(selector):
     placement=p.dom("""(tag => {
