@@ -33,10 +33,35 @@ def capture(name):
     import subprocess
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p']))
     print('Screen',name,flush=True)
+def check_week_fullscreen():
+    time.sleep(.35)
+    bounds=p.dom("""(() => {
+      const modal = document.querySelector('.modal-backdrop:has(#weekly) .modal');
+      const r=modal.getBoundingClientRect();
+      return [r.x,r.y,r.width,r.height,innerWidth,innerHeight,modal.scrollWidth<=modal.clientWidth];
+    })()""")
+    x,y,w,h,vw,vh,fits=bounds
+    print('Weekly modal and viewport, fits',bounds,flush=True)
+    assert max(abs(x),abs(y),abs(w-vw),abs(h-vh))<=2 and fits,bounds
+def image_ready(selector, expected):
+    expression='document.querySelector('+json.dumps(selector)+')'
+    wait(expression+'?.naturalWidth>0')
+    dimensions=p.dom("""(async img => {
+      await img.decode();
+      const r=img.getBoundingClientRect();
+      return [new URL(img.currentSrc).pathname,img.naturalWidth,img.naturalHeight,r.width,r.height,
+              r.top>=0 && r.left>=0 && r.bottom<=innerHeight && r.right<=innerWidth];
+    })("""+expression+")")
+    path,w,h,rw,rh,visible=dimensions
+    assert path==expected and min(w,h,rw,rh)>0 and visible,dimensions
+    print('Decoded visible asset',dimensions,flush=True)
 def check_buddy():
+    image_ready('.mobile-bar .buddy-entry img','/buddy-thumb-2.webp')
     click('.mobile-bar .buddy-entry')
     wait("document.querySelector('#buddy-chat-log')?.innerText.includes('合成阿雅消息')")
     assert p.dom("document.querySelectorAll('.buddy-chat-tab').length===2")
+    for role in ['aya','erha']:
+        image_ready('#buddy-chat-tab-'+role+' img','/buddy-avatar-'+role+'.webp')
     assert p.visible_box('#buddy-direct-select'),'Missing direct model entry'
     for who, value in [('aya','cli-opus:high'),('erha','cli-neon:high')]:
         if who=='erha':
@@ -72,7 +97,7 @@ def check_buddy():
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='325'")
+    wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='326'")
     time.sleep(3)
     surface=p.webview_box()
     if not surface:
@@ -100,36 +125,52 @@ def check():
     click('.dj-calendar-title')
     click('.dj-decade [data-value="2026"]')
     click('.dj-months [data-value="5"]')
-    week_tab='.dj-calendar [data-dj=calendar][data-value=weeks]'
-    weekly='.dj-weeks [data-week="2026-05-04"]'
-    wait("document.querySelector("+json.dumps(week_tab)+")?.getClientRects().length")
+    weekly='.dj-days .dj-week-tag[data-week="2026-05-04"]'
+    crossing='.dj-days .dj-week-tag[data-week="2026-04-27"]'
+    sunday='.dj-days [data-value="2026-05-10"]'
+    wait("document.querySelector("+json.dumps(weekly)+")?.getClientRects().length")
+    assert p.dom("!document.querySelector('.dj-calendar [data-value=weeks],.dj-weeks')")
     assert p.dom("document.querySelector('.dj-calendar').scrollWidth<=document.querySelector('.dj-calendar').clientWidth")
     row=p.dom("""(() => {
       const rect = el => el.getBoundingClientRect();
       const days = Array.from(document.querySelectorAll('.dj-days [data-value^="2026-05-"]')).slice(3,10).map(rect);
       const grid = document.querySelector('.dj-days');
-      const cells = grid.querySelectorAll('[data-week], .dj-week-empty, .dj-week-heading');
+      const cells = grid.querySelectorAll('.dj-week-tag');
       return [days.length,getComputedStyle(grid).gridTemplateColumns.split(' ').length,
               Math.max(...days.map(d=>d.top))-Math.min(...days.map(d=>d.top)),
               Math.max(...days.map(d=>d.width))-Math.min(...days.map(d=>d.width)),
               Array.from(cells).filter(el=>el.getClientRects().length).length];
     })()""")
-    count,columns,top_delta,spread,inline=row
-    print('May calendar days, columns, top delta, width delta, inline weekly cells',row,flush=True)
-    assert count==columns==7 and top_delta<=2 and spread<=2 and inline==0,row
+    count,columns,top_delta,spread,tags=row
+    print('May calendar days, columns, top delta, width delta, Sunday tags',row,flush=True)
+    assert count==columns==7 and top_delta<=2 and spread<=2 and tags==2,row
+    assert p.dom("document.querySelector("+json.dumps(sunday)+").nextElementSibling?.matches("+json.dumps(weekly)+")")
     capture('calendar')
-    click(week_tab)
-    wait("document.querySelector("+json.dumps(weekly)+")?.getClientRects().length")
-    assert p.dom("document.querySelector('.dj-calendar').scrollWidth<=document.querySelector('.dj-calendar').clientWidth")
-    capture('weeks')
     click(weekly)
     wait("document.querySelector('#weekly')?.innerText.includes('五月第一周，沿湖散步')")
+    check_week_fullscreen()
     capture('weekly')
     click('.modal-head button')
     wait("!document.querySelector('#weekly')")
-    click('.dj-calendar [data-dj=calendar][data-value=month]')
+    click(sunday)
+    wait("document.querySelector('.dj-read')?.innerText.includes('合成周日日记')")
+    capture('sunday')
+    click('.dj-back')
+    wait("document.querySelector("+json.dumps(sunday)+")?.getAttribute('aria-pressed')==='true'")
+    click('.dj-calendar [data-value=prev]')
+    wait("document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 4 月')")
+    wait("document.querySelector("+json.dumps(crossing)+")?.getClientRects().length")
+    assert p.dom("!document.querySelector("+json.dumps(crossing)+").previousElementSibling")
+    capture('april')
+    click(crossing)
+    wait("document.querySelector('#weekly')?.innerText.includes('四月末到五月初')")
+    check_week_fullscreen()
+    capture('april-week')
+    click('.modal-head button')
+    click('.dj-calendar [data-value=next]')
     wait("document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 5 月')")
-    print('PASS synthetic weekly tab, full summary, return to May calendar',flush=True)
+    wait("document.querySelector("+json.dumps(weekly)+")?.getClientRects().length")
+    print('PASS Sunday and cross-month weekly tags, distinct Sunday diary, return to May',flush=True)
     selected='.dj-days [data-value="2026-05-06"]'
     day_y="document.querySelector("+json.dumps(selected)+").getBoundingClientRect().y"
     assert p.visible_box(selected)
@@ -160,7 +201,7 @@ def check():
     capture('history')
     click('.mobile-nav [data-nav="diary"]')
     check_buddy()
-    print('PASS Android 5.4.1 + web 325, date, system back, recording month, summary, transcript')
+    print('PASS Android 5.4.1 + web 326, date, system back, recording month, summary, transcript')
 try:check()
 except Exception:
     capture('failure')
