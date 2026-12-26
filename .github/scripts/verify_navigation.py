@@ -14,7 +14,7 @@ def wait(expr):
     until=time.monotonic()+28
     while time.monotonic()<until:
         try:
-            if p.dom(expr):return
+            if p.dom("Boolean("+expr+")"):return
         except Exception:pass
         time.sleep(.35)
     raise AssertionError(expr)
@@ -63,4 +63,3 @@ except Exception:
     try:print('fixture page controls',p.dom("Array.from(document.querySelectorAll('.mobile-nav button,.mobile-nav a, .dj-calendar button, .rl-kind-tabs button')).filter(x=>x.getClientRects().length).map(x=>[x.className,x.dataset.nav,x.innerText.slice(0,16)]).slice(0,15)"))
     except Exception:pass
     raise
-
