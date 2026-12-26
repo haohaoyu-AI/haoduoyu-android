@@ -11,8 +11,9 @@ p.OUT.mkdir(parents=True,exist_ok=True)
 p.adb('reverse','tcp:8797','tcp:8797')
 p.adb('install','-r',sys.argv[1],timeout=180)
 assert 'versionName=5.4.1' in p.sh('dumpsys package '+p.PKG)
-p.sh('wm size 1080x2400')
-p.sh('wm density 480')
+# Same 360 dp width with the repository's lower pixel count from pwa_cold_start.py.
+p.sh('wm size 720x1600' if reading else 'wm size 1080x2400')
+p.sh('wm density 320' if reading else 'wm density 480')
 p.sh(f'am start-activity -W -n {p.PKG}/{p.LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER --es {p.EXTRA} {p.HOST}')
 ready_pid=None
 def probe(stage):
@@ -23,16 +24,20 @@ def probe(stage):
     counters=Path('/sys/fs/cgroup/memory.events')
     oom=[row for row in counters.read_text().splitlines() if row.startswith('oom_kill ')] if counters.exists() else []
     print('Reading resource',stage,'QEMU state/RSS KiB',qemu,'free KiB',mem,oom,flush=True)
+    phase='get-state'
     try:
-        state=p.adb('get-state',timeout=5).strip()
-        pid=p.sh('pidof '+p.PKG,check=False,timeout=5).strip()
-        focused=p.PKG in p.sh('dumpsys window | grep mCurrentFocus',check=False,timeout=5)
-        keyboard=p.sh('dumpsys input_method | grep mInputShown',check=False,timeout=5)
+        state=p.adb('get-state',timeout=10).strip()
+        phase='pidof'
+        pid=p.sh('pidof '+p.PKG,check=False,timeout=10).strip()
+        phase='foreground'
+        focused=p.PKG in p.sh('dumpsys window | grep mCurrentFocus',check=False,timeout=10)
+        phase='keyboard'
+        keyboard=p.sh('dumpsys input_method | grep mInputShown',check=False,timeout=10)
         print('Reading device',stage,'adb',state,'pid',pid,'same pid',pid==ready_pid,
               'foreground',focused,'IME shown','mInputShown=true' in keyboard,flush=True)
         return state=='device' and bool(pid) and pid==ready_pid
     except Exception as error:
-        print('Reading device',stage,'adb unavailable',type(error).__name__,flush=True)
+        print('Reading device',stage,'adb unavailable at',phase,type(error).__name__,flush=True)
         return False
 
 def input_state():
@@ -282,8 +287,10 @@ def check():
         assert p.PKG in p.sh("dumpsys window | grep mCurrentFocus")
         width,height=p.dom('[innerWidth,innerHeight]')
         assert width==360 and 660<height<=800
-        surface=(0,72,1080,72+3*height)
-        print('Using Pixel 6 synthetic 3x viewport',surface,flush=True)
+        dpr=p.dom('devicePixelRatio')
+        assert dpr==(2 if reading else 3)
+        surface=(0,24*dpr,width*dpr,(24+height)*dpr)
+        print('Using Pixel 6 synthetic viewport',surface,flush=True)
     assert surface,surface
     print('WebView',surface,p.dom('[innerWidth,innerHeight]'),flush=True)
     capture('entry')
