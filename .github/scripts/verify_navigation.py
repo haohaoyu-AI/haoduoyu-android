@@ -54,6 +54,12 @@ def capture(name):
 def check_reading():
     entry='.mobile-bar .reading-entry'
     wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
+    print('Reading support',p.dom(r"""({
+      webview:navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],
+      any:typeof AbortSignal.any,timeout:typeof AbortSignal.timeout,
+      throwIfAborted:typeof AbortSignal.prototype.throwIfAborted,
+      indexedDB:typeof indexedDB
+    })"""),flush=True)
     initial=p.dom('[location.href,performance.timeOrigin,innerHeight]')
     def room_wait(expr):
         wait('((r)=>r && ('+expr+'))('+root+')')
@@ -75,6 +81,15 @@ def check_reading():
                   f"r.querySelector('#text p')?.innerText.includes('{phrase}') && r.querySelector('#text p').getClientRects().length")
     assert p.dom("document.querySelector('.mobile-bar .reading-entry')?.innerText.trim()==='书房'")
     click(entry)
+    room_wait("r.querySelector('#books .open') || r.querySelector('#note strong') || r.querySelector('.locked')")
+    print('Reading support after entry',p.dom("""(r=>({
+      titles:r.querySelectorAll('#books .open').length,
+      disabled:r.querySelector('#query')?.disabled,
+      bootstrapFailed:r.querySelector('#note strong')?.innerText==='书房暂时无法打开',
+      locked:!!r.querySelector('.locked')
+    }))("""+root+')'),flush=True)
+    if p.dom(root+"?.querySelector('#note strong')?.innerText==='书房暂时无法打开'"):
+        raise AssertionError('Bookroom bootstrap displayed its failure message')
     room_wait("r.querySelectorAll('#books .open').length===43 && !r.querySelector('#query').disabled")
     capture('library')
     tap('#query')
@@ -307,7 +322,7 @@ try:check()
 except Exception:
     capture('failure')
     if reading:
-        print('Reading requests',[(c['method'],c['path'].split('?')[0],c.get('status','synthetic'))
+        print('Reading requests',[(c.get('agent','fixture'),c['method'],c['path'].split('?')[0],c.get('status','synthetic'))
               for c in p.fixture_calls() if c['path'].startswith(('/api/reading/','/reading/'))])
         raise
     try:print('fixture page controls',p.dom("Array.from(document.querySelectorAll('.mobile-nav button,.mobile-nav a, .dj-calendar button, .rl-kind-tabs button')).filter(x=>x.getClientRects().length).map(x=>[x.className,x.dataset.nav,x.innerText.slice(0,16)]).slice(0,15)"))
