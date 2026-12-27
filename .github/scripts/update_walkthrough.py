@@ -15,8 +15,8 @@ PKG = "xyz.haoduoyu.personal.nativepreview"
 OUT = Path("validation/updater")
 PORT = 8797
 ROOT = "http://127.0.0.1:8797"
-BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.1/"
-NAME = "haoduoyu-android-5.4.1.apk"
+BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.2/"
+NAME = "haoduoyu-android-5.4.2.apk"
 requests = []
 
 
@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/latest"):
             assets = [{"name": n, "browser_download_url": BASE + n, "size": len(apk)}
                       for n in (NAME, "SHA256SUMS.txt")]
-            data = json.dumps({"tag_name": "v5.4.1", "assets": assets,
+            data = json.dumps({"tag_name": "v5.4.2", "assets": assets,
                                "body": "合成更新走查 · 仅限模拟器"}).encode()
         elif self.path.endswith("/SHA256SUMS.txt"):
             data = f"{sha}  {NAME}\n".encode()
@@ -201,7 +201,7 @@ def exercise():
 
     tap({"安装"})
     tap({"update", "install", "更新", "安装"})
-    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
+    wait(lambda: "versionName=5.4.2" in shell(f"dumpsys package {PKG}"))
     print("Real system installer completed", sha, requests, flush=True)
 
 
@@ -233,8 +233,8 @@ def legacy(path):
     tap({"现在更新"})
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
-    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
-    print("Official 5.3.3 to 5.4.1 via legacy in-app download and Android installer passed")
+    wait(lambda: "versionName=5.4.2" in shell(f"dumpsys package {PKG}"))
+    print("Official 5.3.3 to 5.4.2 via legacy in-app download and Android installer passed")
 
 
 def installed(version, code, digest):
@@ -250,13 +250,13 @@ def installed(version, code, digest):
     return uid, first
 
 
-def published_540(path, checksum):
+def published_541(path, checksum):
     global PKG
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
     OUT.mkdir(parents=True, exist_ok=True)
     target = Path(checksum).read_text().strip()
     assert re.fullmatch("[0-9a-f]{64}", target)
-    # 5.4.0 registers the update UI only during normal foreground startup.
+    # 5.4.1 registers the update UI only during normal foreground startup.
     # Prove the emulator's private resolver is in effect BEFORE installing.
     assert shell("getprop ro.hardware") in {"ranchu", "goldfish"}
     shell("svc wifi enable")
@@ -264,7 +264,7 @@ def published_540(path, checksum):
     for host in ("hdy-update.test", "haoduoyu.xyz"):
         assert "(127.0.0.1)" in shell("ping -c 1 -W 2 " + host).splitlines()[0]
     assert "Success" in adb("install", path)
-    original = installed("5.4.0", 50400, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    original = installed("5.4.1", 50401, hashlib.sha256(Path(path).read_bytes()).hexdigest())
     # Reuse the isolated page from the picker test to check WebView storage.
     import file_chooser_walkthrough as fixture
     server = ThreadingHTTPServer(("127.0.0.1", PORT), fixture.Page)
@@ -277,32 +277,32 @@ def published_540(path, checksum):
         return wait(lambda: [e for e in fixture.since(mark) if e["event"] == "ready"])[0]["kept"]
 
     assert page_storage() is None
-    shot("published-540-source")
+    shot("published-541-source")
     shell(f"am force-stop {PKG}")
     shell(f"am start -W -n {PKG}/xyz.haoduoyu.personal.pwa.PwaShellActivity "
           "--es xyz.haoduoyu.personal.SYNTHETIC_BACKEND off")
     # Only GitHub serves the update. The target APK on the runner is never installed by adb.
-    tap({"安装"}, 300, PKG, ("有新版本 5.4.1", "校验通过，可以安装"))
+    tap({"安装"}, 300, PKG, ("有新版本 5.4.2", "校验通过，可以安装"))
     tap({"去打开"}, package=PKG)
     tap({"allow from this source"}, package="com.android.settings")
     wait(lambda: "REQUEST_INSTALL_PACKAGES: allow" in shell(f"appops get {PKG} REQUEST_INSTALL_PACKAGES"))
     shell("input keyevent BACK")
     tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller")
-    wait(lambda: "versionName=5.4.1" in shell(f"dumpsys package {PKG}"))
-    assert installed("5.4.1", 50401, target) == original
+    wait(lambda: "versionName=5.4.2" in shell(f"dumpsys package {PKG}"))
+    assert installed("5.4.2", 50402, target) == original
     assert page_storage() == "first"
-    shot("published-541-target")
-    print("Official 5.4.0 to 5.4.1 via in-app download and Android installer, same uid, first install and page storage")
+    shot("published-542-target")
+    print("Official 5.4.1 to 5.4.2 via in-app download and Android installer, same uid, first install and page storage")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
         prepare()
-    elif sys.argv[1] == "published-540":
+    elif sys.argv[1] == "published-541":
         try:
-            published_540(sys.argv[2], sys.argv[3])
+            published_541(sys.argv[2], sys.argv[3])
         except Exception:
-            shot("published-540-failure")
+            shot("published-541-failure")
             raise
     elif sys.argv[1] == "legacy":
         legacy(sys.argv[2])

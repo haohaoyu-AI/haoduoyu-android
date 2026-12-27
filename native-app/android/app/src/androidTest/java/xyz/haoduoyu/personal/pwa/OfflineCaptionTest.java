@@ -63,26 +63,30 @@ public class OfflineCaptionTest {
         CountDownLatch words = new CountDownLatch(1);
         AtomicBoolean ended = new AtomicBoolean();
         AtomicLong first = new AtomicLong();
+        // Exercise the long-recording protocol (including the real decoder's
+        // packet IDs) after silence. Keep the first two short preview probes.
+        CaptionSignal longTake = silentBlocks > 0 ? new CaptionSignal() : null;
         PhonePreview preview = new PhonePreview(app, main, event -> {
             if (event.optBoolean("end")) ended.set(true);
             if (event.optString("text").matches(".*[一-龥].*")) {
                 first.compareAndSet(0, SystemClock.elapsedRealtime());
                 words.countDown();
             }
-        });
+        }, longTake);
         try {
             test.runOnMainSync(() -> preview.start(id));
             byte[] block = new byte[3200];
             for (int i = 0; i < silentBlocks; i++) {
-                preview.offer(id, block, block.length);
+                preview.offer(id, block, block.length, (long) i * block.length / 2);
                 SystemClock.sleep(100);
                 assertFalse("Decoder stopped during silence", ended.get());
             }
+            if (longTake != null) test.runOnMainSync(() -> assertEquals(0, longTake.resets()));
             assertEquals(1, words.getCount());
             long began = SystemClock.elapsedRealtime();
             for (int i = 0; i < speech.length; i += block.length) {
                 System.arraycopy(speech, i, block, 0, block.length);
-                preview.offer(id, block, block.length);
+                preview.offer(id, block, block.length, ((long) silentBlocks * block.length + i) / 2);
                 SystemClock.sleep(100);
             }
             assertTrue("No Chinese response to synthetic counting", words.await(5, TimeUnit.SECONDS));

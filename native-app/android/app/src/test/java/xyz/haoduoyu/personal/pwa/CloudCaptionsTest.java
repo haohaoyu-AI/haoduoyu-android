@@ -232,6 +232,161 @@ public class CloudCaptionsTest {
         assertEquals("The sentence was not interrupted", resets, phone.resets);
     }
 
+    @Test public void cumulativeFinalCanCarryANewerTailButOldPacketsCannotRollItBack() {
+        tell("watch");
+        String stream = start();
+        speak(5);
+        words(stream, 0, "乙", BLOCK, "甲");
+        words(stream, 0, "乙丙", 2 * BLOCK, "甲");
+        assertEquals("甲\n乙丙", captions.text());
+        words(stream, 0, "乙", BLOCK, "甲");
+        words(stream, 0, "乙", 2 * BLOCK, "甲");
+        words(stream, 1, "乙", 2 * BLOCK);
+        words(stream, 0, "更早", 3 * BLOCK);
+        assertEquals("甲\n乙丙", captions.text());
+        assertEquals("甲", captions.draftText());
+        tell("stop", "stream", stream, "covered", 2 * BLOCK);
+        assertEquals("甲\n乙丙", captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
+    }
+
+    @Test public void repeatedFinalAtTheSameCoverageCanOnlyExtendItsPartial() {
+        tell("watch");
+        String stream = start();
+        speak(5);
+        words(stream, 0, "乙", BLOCK, "甲");
+        // Several text packets can arrive before the next audio chunk.
+        words(stream, 0, "乙丙", BLOCK, "甲");
+        assertEquals("甲\n乙丙", captions.text());
+        words(stream, 0, "乙", BLOCK, "甲");
+        words(stream, 0, "乙旧消息", BLOCK, "甲");
+        words(stream, 0, "乙丙丁", 0, "甲");
+        assertEquals("甲\n乙丙", captions.text());
+        assertEquals("甲", captions.draftText());
+        tell("stop", "stream", stream, "covered", BLOCK);
+        assertEquals("甲\n乙丙", captions.draftText());
+    }
+
+    @Test public void acknowledgedAudioWithoutAFirstWordFallsBackOnlyAfterLocalWords() {
+        tell("watch");
+        String stream = start();
+        speak(500); // 32 s of acknowledged audio, neither side has words.
+        assertTrue(stops.isEmpty());
+        assertFalse(chunks.isEmpty());
+        hear("本机单独听到的一句", true);
+        phone.words = "";
+        speak(500); // No further word is required to release the spare sentence.
+        assertEquals(1, stops.size());
+        assertEquals("stalled", stops.get(0).optString("reason"));
+        assertNull(capture.cloud);
+        assertNotNull(capture.preview);
+        words(stream, 0, "过期", BLOCK);
+        assertEquals("本机单独听到的一句", captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
+    }
+
+    @Test public void noFirstCloudWordCannotAccumulateLocalSentencesIndefinitely() {
+        tell("watch");
+        String stream = start();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 40 && capture.cloud != null; i++) {
+            expected.add("本机" + i);
+            hear("本机" + i, true);
+            phone.words = "";
+            speak(15);
+            words(stream, 0, "", (long) block * BLOCK);
+        }
+        assertTrue(expected.size() >= 28 && expected.size() <= 32);
+        assertNull(capture.cloud);
+        assertEquals(String.join("\n", expected), captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
+    }
+
+    @Test public void lateFirstCutCannotReplayCoveredAudioAcrossStopAndRestart() throws Exception {
+        tell("watch");
+        hear("开头", false);
+        String first = start();
+        phone.hold = true;
+        speak(3); // The first cut is in flight, two covered blocks are queued.
+        assertEquals(1, phone.resets);
+        words(first, 0, "", 3 * BLOCK, "甲");
+        tell("stop", "stream", first, "covered", 3 * BLOCK);
+        assertEquals("开头\n甲", captions.draftText());
+        String next = start();
+        tell("stop", "stream", next, "covered", 0);
+        phone.words = "甲";
+        phone.complete = true;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("开头\n甲", captions.text());
+        hear("乙", true);
+        assertEquals("开头\n甲\n乙", captions.draftText());
+    }
+
+    @Test public void localPartialBetweenStreamsSurvivesADelayedResumeReply() throws Exception {
+        tell("watch");
+        String first = start();
+        speak(25);
+        words(first, 0, "", 25 * BLOCK, "甲");
+        tell("stop", "stream", first, "covered", 25 * BLOCK);
+
+        phone.hold = true;
+        speak(20); // Block 25 is in flight, blocks 26 through 44 are queued.
+        assertEquals(26, phone.frames);
+        String second = start();
+        phone.words = "乙";
+        phone.complete = false;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(45, phone.frames);
+        assertEquals("甲\n乙", captions.text());
+        assertEquals("甲", captions.draftText());
+
+        phone.words = "";
+        speak(1); // Only block 45 belongs to the second stream.
+        assertEquals("甲\n乙", captions.draftText());
+        words(second, 0, "", BLOCK, "丙");
+        tell("stop", "stream", second, "covered", BLOCK);
+        assertEquals("甲\n乙\n丙", captions.text());
+        assertEquals(captions.text(), captions.draftText());
+    }
+
+    @Test public void coveredBlocksThenLocalGapThenNewStreamAreDecodedInOrder() throws Exception {
+        tell("watch");
+        String first = start();
+        phone.hold = true;
+        speak(3);
+        words(first, 0, "", 3 * BLOCK, "甲");
+        tell("stop", "stream", first, "covered", 3 * BLOCK);
+        speak(1); // The only local-only block is still queued behind covered audio.
+        String second = start();
+        speak(1);
+        words(second, 0, "", BLOCK, "丙");
+        phone.words = "乙";
+        phone.complete = true;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Start, resume locally, then start the second stream", 3, phone.resets);
+        tell("stop", "stream", second, "covered", BLOCK);
+        assertEquals("甲\n乙\n丙", captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
+    }
+
+    @Test public void aCutAlreadySentBeforeAnEmptyStreamEndsSealsTheEarlierPartial() throws Exception {
+        tell("watch");
+        hear("之前", false);
+        String stream = start();
+        phone.hold = true;
+        speak(1);
+        tell("stop", "stream", stream, "covered", 0);
+        phone.words = "之后";
+        phone.complete = true;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("之前\n之后", captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
+    }
+
     @Test public void whatTheWebsiteHeardIsNotWrittenTwice() {
         for (boolean heardAll : new boolean[]{false, true}) {
             tell("watch");
@@ -300,6 +455,41 @@ public class CloudCaptionsTest {
         assertTrue(captions.draftText(), captions.draftText().contains("云端44\n"));
         for (int i = 1; i <= after; i++) assertEquals(1, captions.draftText().split("后来说的" + i + "(?!\\d)", -1).length - 1);
         assertTrue(captions.text().endsWith("后来说的" + after));
+    }
+
+    @Test public void repeatedCloudPartialCannotHideOneLongGrowingLocalSentence() {
+        tell("watch");
+        String stream = start();
+        hear("", true);
+        words(stream, 0, "开头。", BLOCK);
+        String sentence = "接下来";
+        for (int i = 0; i < 35 && stops.isEmpty(); i++) {
+            sentence += " go";
+            hear(sentence, false);
+            speak(15);
+            // No new words. A duplicate must not advance coverage or restart the wait.
+            words(stream, 0, "开头。", (long) block * BLOCK);
+        }
+        assertEquals(1, stops.size());
+        assertEquals("stalled", stops.get(0).optString("reason"));
+        assertNull(capture.cloud);
+        assertNotNull(capture.preview);
+        assertEquals("开头。\n" + sentence, captions.text());
+        captions.detach();
+        assertEquals(captions.text(), captions.draftText());
+    }
+
+    @Test public void losingNetworkMidWordPreservesTheWholeUncoveredWordAndPunctuation() {
+        tell("watch");
+        String stream = start();
+        hear("先说 par", false);
+        words(stream, 0, "先说。", BLOCK);
+        speak(45);
+        hear("先说 party, go go!", true);
+        tell("stop", "stream", stream, "covered", BLOCK, "reason", "P1");
+        assertEquals("先说。\nparty, go go!", captions.draftText());
+        words(stream, 0, "迟到的文字", BLOCK);
+        assertEquals(captions.draftText(), captions.text());
     }
 
     @Test public void aSlowPhoneStillPutsItsEarlierWordsFirst() throws Exception {

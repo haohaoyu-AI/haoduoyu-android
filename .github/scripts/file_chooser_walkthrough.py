@@ -342,7 +342,7 @@ def before(apk):
 
 def after(apk, published):
     upgraded = start("this build", apk, False)
-    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.1", 50401, "first"), upgraded
+    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.2", 50402, "first"), upgraded
     assert (upgraded["first"], upgraded["uid"]) == (published["first"], published["uid"]), (published, upgraded)
     say(f"in-place upgrade: {published['name']} ({published['code']}) -> {upgraded['name']} ({upgraded['code']}), "
         "same uid and first install time, page storage kept")
@@ -396,6 +396,22 @@ def after(apk, published):
     assert sum("code=0" in shape and "files=0" in shape for shape in shapes) == 1, shapes
 
 
+def push_fixture(path, dest):
+    # On a cold emulator the directory can pass test -w before Android lets
+    # the media provider create a file. Retry only that setup race. Do not
+    # retry any picker interaction or relax the digest and index checks.
+    deadline = time.monotonic() + 45
+    while True:
+        copy = subprocess.run(["adb", "push", str(path), dest], capture_output=True, text=True, timeout=60)
+        if copy.returncode == 0:
+            return
+        message = copy.stdout + copy.stderr
+        if "remote couldn't create file: Operation not permitted" not in message or time.monotonic() >= deadline:
+            raise RuntimeError(f"Could not stage {path.name}: {message.strip()}")
+        say("Waiting for the emulator's shared storage to accept the synthetic WAV")
+        time.sleep(2)
+
+
 def prepare_downloads():
     """Wait for shared storage, then verify both the device bytes and the Downloads index."""
     wait(lambda: sh("mkdir -p /sdcard/Download && test -w /sdcard/Download && echo ready") == "ready",
@@ -411,7 +427,7 @@ def prepare_downloads():
         files[name] = path.read_bytes()
         dest = "/sdcard/Download/" + name
         try:
-            subprocess.run(["adb", "push", str(path), dest], check=True, timeout=60)
+            push_fixture(path, dest)
         finally:
             path.unlink()
         digest = hashlib.sha256(files[name]).hexdigest()

@@ -104,6 +104,7 @@ public final class OfflineCaptionService extends Service {
     private boolean decode(Message msg) {
         if (closed || msg.replyTo == null) return true;
         Message reply = Message.obtain();
+        reply.arg1 = msg.arg1;
         try {
             if (!msg.replyTo.equals(client)) {
                 release();
@@ -127,7 +128,8 @@ public final class OfflineCaptionService extends Service {
             byte[] pcm = msg.getData().getByteArray("pcm");
             boolean complete = recognizer.acceptWaveForm(pcm, pcm.length);
             String result = complete ? recognizer.getResult() : recognizer.getPartialResult();
-            String text = new JSONObject(result).optString(complete ? "text" : "partial").replace(" ", "");
+            String raw = new JSONObject(result).optString(complete ? "text" : "partial");
+            String text = msg.getData().getBoolean("lecture") ? captionText(raw) : raw.replace(" ", "");
             reply.getData().putString("text", text);
             reply.getData().putBoolean("complete", complete);
         } catch (Exception | LinkageError failure) {
@@ -136,6 +138,28 @@ public final class OfflineCaptionService extends Service {
         }
         try { msg.replyTo.send(reply); } catch (RemoteException gone) { /* client left */ }
         return true;
+    }
+
+    // Vosk separates Chinese tokens with spaces. Keep word boundaries in English,
+    // punctuation, newlines and genuine repetitions, including adjacent identical words.
+    static String captionText(String raw) {
+        String text = raw.trim();
+        if (text.indexOf(' ') < 0) return text;
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length();) {
+            if (text.charAt(i) != ' ') {
+                out.append(text.charAt(i++));
+                continue;
+            }
+            int left = text.codePointBefore(i);
+            while (text.charAt(i) == ' ') i++;
+            int right = text.codePointAt(i);
+            if (Character.isIdeographic(left) && Character.isIdeographic(right)) continue;
+            if ("，。！？、：；…）】》”’.,!?:;)]".indexOf(right) >= 0 ||
+                    "，。！？、：；…（【《“‘([".indexOf(left) >= 0) continue;
+            out.append(' ');
+        }
+        return out.toString();
     }
 
     private void release() {
