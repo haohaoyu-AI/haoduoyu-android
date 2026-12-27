@@ -963,6 +963,46 @@ def check_companion():
     assert js(summary+'.textContent')=='将发送：所在句子和这个问题'
     assert js("!r.querySelector('.companion-preview').open && "+panel+".innerText.includes('不使用 API')")
 
+    # Read-only record of what the page is told about pointers and in which order things happen.
+    def pointers(stage):
+        print('Pointer media',stage,json.dumps(p.dom("""(()=>{
+            const on=q=>matchMedia(q).matches;
+            return {coarse:on('(pointer:coarse)'),fine:on('(pointer:fine)'),anyCoarse:on('(any-pointer:coarse)'),
+                anyFine:on('(any-pointer:fine)'),hoverNone:on('(hover:none)'),maxTouchPoints:navigator.maxTouchPoints};
+        })()""")),flush=True)
+    def input_devices():
+        # Device names and source classes of this disposable emulator, nothing else.
+        found,name=[],None
+        for line in p.sh('dumpsys input',check=False,timeout=15).splitlines():
+            device=re.match(r'\s*Device (-?\d+): (.+)',line)
+            if device:name=device.group(2).strip()
+            sources=re.match(r'\s*Sources: (.+)',line)
+            if sources and name:
+                found.append([name,sources.group(1).strip()])
+                name=None
+        return found
+    js("""((input,panel)=>{
+        const log=window.__keyLog=[],start=performance.now();
+        const note=(name,event)=>{
+            const node=event?.composedPath?.()[0],row={at:Math.round(performance.now()-start),name,
+                on:node===input?'question':node?.nodeName||'window',question:r.activeElement===input,
+                panel:panel.clientHeight,top:panel.scrollTop,view:visualViewport.height,inner:innerHeight};
+            if(event?.pointerType)row.pointer=event.pointerType;
+            if(log.length<60)log.push(row);
+        };
+        const options={capture:true,passive:true};
+        for(const name of ['focus','blur','click','pointerdown','touchstart','touchmove','touchend','wheel','scroll'])
+            panel.addEventListener(name,event=>note(name,event),options);
+        window.addEventListener('resize',()=>{note('window resize');requestAnimationFrame(()=>note('frame after resize'));},options);
+        visualViewport.addEventListener('resize',()=>note('visualViewport resize'),options);
+        return true;
+    })("""+field(question_label)+','+panel+')')
+    def key_events(stage):
+        print('Keyboard events',stage,flush=True)
+        for row in p.dom('window.__keyLog.splice(0)'):print('  ',json.dumps(row,ensure_ascii=False),flush=True)
+    print('Input devices',json.dumps(input_devices(),ensure_ascii=False),flush=True)
+    pointers('before the tap')
+
     tap(field(question_label),question_label)
     wait('visualViewport.height<'+str(height-80))
     assert ime_shown()
@@ -978,21 +1018,41 @@ def check_companion():
         raise AssertionError(('Panel still moving with the keyboard',last))
     shown=with_keyboard()
     print('Question and send with the Android keyboard',shown,flush=True)
+    pointers('with the keyboard')
+    key_events('site code')
     capture('334-keyboard')
     if all(box and box['shown'] for box in shown[:2]):
         print('PASS question field and send button visible and tappable above the Android keyboard',flush=True)
     else:
         # Still a failure, raised at the end of the walkthrough. Collect evidence, then check the later steps.
         problems.append(AssertionError(('Question or send button hidden behind the Android keyboard',shown)))
-        send=named('发送问题')
-        js("(b=>{b.scrollIntoView({block:'nearest'});return true;})("+send+')')
-        print('Diagnostic only, script scroll to the button',with_keyboard(),flush=True)
-        js('(d=>{d.scrollTop='+str(shown[2][0])+';return true;})('+panel+')')
-        x,bottom=js('(b=>[b.left+8,b.bottom-20])('+panel+'.getBoundingClientRect())')
-        start,end=screen([x,bottom]),screen([x,bottom-210])
-        p.sh(f'input swipe {start[0]} {start[1]} {end[0]} {end[1]} 700',timeout=12)
-        print('Diagnostic only, after one real finger swipe',with_keyboard(),'keyboard still shown',ime_shown(),flush=True)
-        capture('334-keyboard-swiped')
+        # Diagnostic only, never a pass. Same start, same real tap, but trusting the actual touch, not media queries.
+        hide_keyboard()
+        js('((d,q)=>{q.blur();d.scrollTop='+str(shown[2][0])+';return true;})('+panel+','+field(question_label)+')')
+        js("""((input,action,panel)=>{
+            const {signal}=window.__keyProbe=new AbortController(),options={signal,passive:true};
+            let touched=false,moved=false;
+            const show=()=>{
+                if(!touched)return;
+                requestAnimationFrame(()=>{
+                    if(signal.aborted||moved||!input.isConnected||input.getRootNode().activeElement!==input)return;
+                    for(const node of [action,input])node.scrollIntoView({block:'nearest'});
+                });
+            };
+            panel.addEventListener('pointerdown',e=>{touched=e.pointerType!=='mouse';},{...options,capture:true});
+            input.addEventListener('focus',()=>{moved=false;show();},options);
+            input.addEventListener('click',()=>{moved=false;},options);
+            for(const type of ['touchmove','wheel'])panel.addEventListener(type,()=>{moved=true;},options);
+            for(const target of [window,visualViewport])target.addEventListener('resize',show,options);
+            return true;
+        })("""+field(question_label)+','+named('发送问题')+','+panel+')')
+        p.dom('(window.__keyLog.length=0,true)')
+        tap(field(question_label),question_label)
+        wait('visualViewport.height<'+str(height-80))
+        print('Diagnostic only, touch based version',with_keyboard(),'keyboard shown',ime_shown(),flush=True)
+        key_events('touch based version')
+        capture('334-keyboard-probe')
+        p.dom('(window.__keyProbe.abort(),true)')
     hide_keyboard()
     assert js(field(question_label)+'.value')==question
 
