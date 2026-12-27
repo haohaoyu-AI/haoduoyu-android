@@ -720,6 +720,7 @@ READER_ASK='/api/v1/buddy/chat/reader'
 
 def check_companion():
     """334: the reading companion, on its own synthetic book, with real Android touches."""
+    problems=[]
     entry='.mobile-bar .reading-entry'
     title,first_chapter='浮生六记','第一回 雨后小院'
     sentence,rest='霁，是雨停以后天色转晴。','檐下的水滴慢慢停了。'
@@ -965,14 +966,35 @@ def check_companion():
     tap(field(question_label),question_label)
     wait('visualViewport.height<'+str(height-80))
     assert ime_shown()
-    time.sleep(.8)
-    shown=[in_view(field(question_label)),in_view(named('发送问题'))]
+    room_wait('r.activeElement==='+field(question_label))
+    def with_keyboard():
+        # Wait until the resized panel stops moving before judging it.
+        last=None
+        for _ in range(12):
+            time.sleep(.5)
+            now=[in_view(field(question_label)),in_view(named('发送问题')),js('(d=>[d.scrollTop,d.clientHeight,d.scrollHeight])('+panel+')')]
+            if now==last:return now
+            last=now
+        raise AssertionError(('Panel still moving with the keyboard',last))
+    shown=with_keyboard()
     print('Question and send with the Android keyboard',shown,flush=True)
     capture('334-keyboard')
-    assert all(box and box['shown'] for box in shown),shown
+    if all(box and box['shown'] for box in shown[:2]):
+        print('PASS question field and send button visible and tappable above the Android keyboard',flush=True)
+    else:
+        # Still a failure, raised at the end of the walkthrough. Collect evidence, then check the later steps.
+        problems.append(AssertionError(('Question or send button hidden behind the Android keyboard',shown)))
+        send=named('发送问题')
+        js("(b=>{b.scrollIntoView({block:'nearest'});return true;})("+send+')')
+        print('Diagnostic only, script scroll to the button',with_keyboard(),flush=True)
+        js('(d=>{d.scrollTop='+str(shown[2][0])+';return true;})('+panel+')')
+        x,bottom=js('(b=>[b.left+8,b.bottom-20])('+panel+'.getBoundingClientRect())')
+        start,end=screen([x,bottom]),screen([x,bottom-210])
+        p.sh(f'input swipe {start[0]} {start[1]} {end[0]} {end[1]} 700',timeout=12)
+        print('Diagnostic only, after one real finger swipe',with_keyboard(),'keyboard still shown',ime_shown(),flush=True)
+        capture('334-keyboard-swiped')
     hide_keyboard()
     assert js(field(question_label)+'.value')==question
-    print('PASS question field and send button visible and tappable above the Android keyboard',flush=True)
 
     tap(summary,'将发送')
     preview=js("r.querySelector('.companion-preview[open] p').textContent")
@@ -1103,6 +1125,21 @@ def check_companion():
     assert [(c['method'],c['path'],c.get('op')) for c in mine]==[('POST',READER_ASK,'ask')],[(c['method'],c['path']) for c in mine]
     assert not any(c['path'].startswith('/api/reading/drive') for c in p.fixture_calls())
     print('PASS one synthetic question is the only companion write',flush=True)
+    return problems
+
+def companion_state():
+    # Synthetic text and positions only, to explain a stopped companion step.
+    try:
+        print('Companion state',json.dumps(p.dom("""(r=>r?{
+            selection:r.getSelection?.()?.toString(),current:r.querySelector('#current')?.textContent,
+            kicker:r.querySelector('#text .kicker')?.textContent,scroll:r.querySelector('#viewport')?.scrollTop,
+            locked:!!r.querySelector('#library.locked'),checking:!!r.querySelector('[data-checking]'),
+            panel:r.querySelector('.companion[open]')?.innerText.slice(0,700),
+            fields:[...r.querySelectorAll('.companion[open] textarea')].map(n=>n.value.slice(0,80)),
+            drafts:Object.keys(localStorage).filter(k=>k.startsWith('hdy-reader-draft:')).length
+        }:'no room')("""+root+')'),ensure_ascii=False),'online',p.dom('navigator.onLine'),flush=True)
+        print('Companion requests',[(c['method'],c['path'].split('?')[0],c.get('status'),c.get('op')) for c in p.fixture_calls()[-14:]],flush=True)
+    except Exception as error:print('Companion state unavailable',type(error).__name__,flush=True)
 
 def check_notes_and_reports():
     # App + real packaged web code, isolated worker. All writes for these samples happened before boot.
@@ -1171,7 +1208,7 @@ def check_331():
     click('.mobile-nav [data-nav="diary"]')
     visible('#diary[data-mode=list]')
     print('PASS entered diary via mobile navigation',flush=True)
-    errors=[]
+    errors,problems=[],[]
     for test in (check_revisit,check_calendar,check_compact_buddy):
         try:
             test()
@@ -1198,7 +1235,10 @@ def check_331():
     if full_331 and not errors:
         check_ai_resources()
         check_home_buddy()
-        check_companion()
+        try:problems=check_companion()
+        except Exception:
+            companion_state()
+            raise
     calls=p.fixture_calls()
     required=['/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha']
     if full_331:required.extend(['/api/v1/ai-providers','/api/v1/buddy/chat','/api/v1/buddy/chat/cli-opus'])
@@ -1231,7 +1271,7 @@ def check_331():
         assert questions==1,('Reader questions',questions)
     assert p.dom('location.origin')==p.HOST and probe('334 finish')
     print('PASS one synthetic reader question, no other buddy, note, authorization, AI, Drive, summary or score writes from device',flush=True)
-    if errors:raise ExceptionGroup('Web 334 Android walkthrough',errors)
+    if errors or problems:raise ExceptionGroup('Web 334 Android walkthrough',errors+problems)
 
 def check():
     global surface
