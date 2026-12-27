@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 27685d903922a3e15ee59079841a3e36653b8803
+          ref: 8f2ed7fb67ecf0575d1fe18a2b58c7ac12597768
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
       - name: Verify released APK and prepare synthetic site
         run: |
-          test "$(git -C web rev-parse HEAD)" = '27685d903922a3e15ee59079841a3e36653b8803'
+          test "$(git -C web rev-parse HEAD)" = '8f2ed7fb67ecf0575d1fe18a2b58c7ac12597768'
           curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.3/haoduoyu-android-5.4.3.apk
           echo "92dc21c0ecf435c15247d44f6b0be7164062c77fa68ee54fe16e644d733e00bb  released.apk" | sha256sum -c -
           tools="$ANDROID_HOME/build-tools/35.0.0"
