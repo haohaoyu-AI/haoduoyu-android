@@ -605,7 +605,12 @@ def check_notes_and_reports():
     capture('332-phrases')
     android_back()
     wait("!document.querySelector('#overlay .nw-sheet')")
-    click('.mobile-nav [data-nav="ai-reports"]')
+    # The native recorder takes a bottom slot. Daily reports are then under More.
+    if p.dom("!!document.querySelector('.mobile-nav [data-nav=ai-reports]')?.getClientRects().length"):
+        click('.mobile-nav [data-nav=ai-reports]')
+    else:
+        click('.mobile-bar .module-menu > summary')
+        click('.mobile-bar .module-menu [data-nav=ai-reports]')
     visible('[data-ai-row] summary')
     assert p.dom("document.querySelectorAll('[data-ai-row]').length===1 && !document.querySelector('[data-ai-row][open]')")
     click('[data-ai-row] summary')
