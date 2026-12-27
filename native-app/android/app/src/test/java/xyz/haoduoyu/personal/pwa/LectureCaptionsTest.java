@@ -42,6 +42,14 @@ public class LectureCaptionsTest {
     static final class FakeService extends ContextWrapper {
         int starts, resets, frames;
         ServiceConnection connection;
+        // Opt in only in short tests. Long-recording cases should retain no PCM.
+        java.util.List<byte[]> packets;
+        void assertPackets(int... indices) {
+            assertEquals(indices.length, packets.size());
+            for (int i = 0; i < indices.length; i++) {
+                assertArrayEquals("packet " + i, CaptionSignalTest.speech(indices[i]), packets.get(i));
+            }
+        }
         boolean hang, complete, neverConnect;
         String words = "";
         // A busy decoder: keep one answer back until release().
@@ -69,6 +77,7 @@ public class LectureCaptionsTest {
                 assertTrue(msg.getData().getBoolean("lecture"));
                 if (msg.getData().getBoolean("restart")) resets++;
                 assertEquals(2048, msg.getData().getByteArray("pcm").length);
+                if (packets != null) packets.add(msg.getData().getByteArray("pcm").clone());
                 frames++;
                 waiting = msg.replyTo;
                 request = msg.arg1;
@@ -297,6 +306,7 @@ public class LectureCaptionsTest {
 
     @Test public void disconnectBetweenPacketsKeepsOnlyNewSpeechWithoutAnotherSnapshot() throws Exception {
         FakeService service = new FakeService();
+        service.packets = new java.util.ArrayList<>();
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
         captions.attach(capture, new Handler(Looper.getMainLooper()));
@@ -322,6 +332,7 @@ public class LectureCaptionsTest {
         service.complete = true;
         speak(capture, 1);
         assertEquals(17, service.frames);
+        service.assertPackets(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
         assertEquals("刚说完\n下一句也说完", captions.draftText());
         assertFalse(capture.stop);
         captions.detach();
@@ -329,6 +340,7 @@ public class LectureCaptionsTest {
 
     @Test public void leavingDuringIdleDisconnectDropsBridgeAndDoesNotBindInBackground() throws Exception {
         FakeService service = new FakeService();
+        service.packets = new java.util.ArrayList<>();
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
         captions.attach(capture, new Handler(Looper.getMainLooper()));
@@ -350,6 +362,7 @@ public class LectureCaptionsTest {
         assertEquals(1, service.frames);
         speak(capture, 1);
         assertEquals("记录\n回来", captions.draftText());
+        service.assertPackets(0, 4);
         assertEquals(2, service.frames);
         assertFalse(capture.stop);
         captions.detach();
@@ -357,6 +370,7 @@ public class LectureCaptionsTest {
 
     @Test public void firstReconnectKeepsQueuedSpeechButManualRetryDropsAnOldQueue() throws Exception {
         FakeService service = new FakeService();
+        service.packets = new java.util.ArrayList<>();
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
         Handler main = new Handler(Looper.getMainLooper());
@@ -386,6 +400,8 @@ public class LectureCaptionsTest {
         pass(60000);
         assertEquals(3, service.starts);
         assertEquals(2 + 5 + 3 + 1 + 1, service.frames);
+        // The unanswered block 1 is replayed once. Manual retry skips 9 through 14.
+        service.assertPackets(0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15);
         captions.detach();
         assertEquals("前一句\n接上了\n手动重试", captions.draftText());
         assertFalse(capture.stop);
