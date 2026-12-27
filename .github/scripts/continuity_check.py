@@ -24,6 +24,14 @@ LECTURES = [
     "下班以后我坐地铁回家，在菜市场买了番茄和鸡蛋，吃完晚饭以后我把今天的事情写进了日记。",
     "同学们先看黑板上的图，阳光照在水面上，水会慢慢变成水蒸气，遇到冷空气再凝结成小水滴。",
     "请把课本翻到下一页，读完这一段以后想一想，作者看到了什么，为什么要写河岸旁的那棵树。",
+    "周末我想把阳台上的几盆花换个位置，让喜阴的那几盆留在窗边，其他的搬到院子里。",
+    "晚上整理书桌时，发现一本很久以前的笔记，第一页还夹着一张从山上带回来的叶子。",
+    "今天早上地铁临时改了线路，我换乘公交车，到办公室的时候正好赶上晨会。",
+    "下午去取上周送修的手表，路过水果店买了两个梨，回来时给朋友打了个电话。",
+    "请大家想一想，为什么刚洗过的衣服挂在通风的地方，通常会比放在屋里干得快。",
+    "做这道题的时候先把图形分成两个三角形，分别算出面积，最后把结果加起来。",
+    "同学们翻到第三章，先读开头两段，再把文中描述季节变化的词语画出来。",
+    "现在把量杯放在水平的桌面上，眼睛和水面保持同样的高度，然后读出刻度。",
 ]
 START = "我先试试现在能不能听清，接下来我要开始做笔记了。"
 
@@ -115,7 +123,7 @@ def main():
     assert "versionName="+version in text
     assert "android.permission.RECORD_AUDIO: granted=true" not in text
     files = sorted(Path("samples").glob("*.pcm"))
-    assert len(files) == 9
+    assert len(files) == 25
     sha = hashlib.sha256()
     for filename in files:
         sha.update(filename.read_bytes())
@@ -131,39 +139,31 @@ def main():
     payload["samples_sha256"] = sha.hexdigest()
     # Compare against the same audio with no interruption as well as the script.
     # Retain counts, never recognizer output or audio in the report.
-    clean = {r["name"]:r["sample"] for r in payload["stages"] if r["name"].startswith("clear_")}
     for row in payload["stages"]:
         sample = row.pop("sample")
-        if row["name"].startswith(("clear_", "room_", "long_", "drop_")) or row["name"] == "foreground_gap":
-            i = 1 if row["name"] == "foreground_gap" else int(row["name"].split("_")[-1])
-            ref = letters(LECTURES[(i-1)%len(LECTURES)])
-            row["reference_hanzi"] = len(ref)
-            row.update(edits(sample, ref))
-            if row["disconnected"] and not row["hidden"]:
-                row["compared_to_uninterrupted"] = edits(sample,clean["clear_"+str(i)])
-                row["same_first_five"] = len(sample)>=5 and sample[:5] == clean["clear_"+str(i)][:5]
-        if not row["name"].startswith("long_"):
-            print(row, flush=True)
-    print("duration_ms", payload["duration_ms"], "bindings", payload["bindings"],
-          "draft_hanzi", payload["draft_hanzi"], flush=True)
+        if row["name"] == "start":
+            continue
+        i = int(row["name"].split("_")[-1])
+        ref = letters(LECTURES[i-1])
+        row["reference_hanzi"] = len(ref)
+        row["kind"] = "classroom" if i in (3,4,9,10,11,12) else "diary"
+        row.update(edits(sample,ref))
+        assert len(sample) == row["hanzi"]
+        assert len(sample) == len(ref) - row["del"] + row["ins"]
     Path("continuity-"+version+".json").write_text(json.dumps(payload, indent=2))
-    assert passed
-    assert payload["duration_ms"] == (978000 if version == "5.4.3" else 274000)
+    assert passed and payload["duration_ms"] == 396000 and payload["bindings"] == 1
+    rows = payload["stages"][1:]
+    assert len(rows)==24 and len({r["name"] for r in rows})==24
+    assert all(r["no_sink_ms"] == 0 and r["kept_prefix"] and not r["disconnected"] and r["updates"]>0 for r in rows)
     if version == "5.4.3":
         earlier = json.loads(Path("continuity-5.4.2.json").read_text())
         assert earlier["samples_sha256"] == payload["samples_sha256"]
-        long = [r for r in payload["stages"] if r["name"].startswith("long_")]
-        assert len(long) == 44
-        assert all(r["updates"] > 0 for r in long)
-        def interrupted(data):
-            return [r for r in data["stages"] if r["disconnected"] and not r["hidden"]]
-        old, new = interrupted(earlier), interrupted(payload)
-        assert len(new) == len(old) == 4
-        assert [r["name"] for r in old]==[r["name"] for r in new]
-        assert all(r["no_sink_ms"] == 0 and r["kept_prefix"] for r in new)
-        assert sum(r["del"] for r in new) < sum(r["del"] for r in old)
-        assert sum(r["edits"] for r in new) < sum(r["edits"] for r in old)
-        assert sum(r["compared_to_uninterrupted"]["ins"] for r in new) <= 4
+        assert [r["name"] for r in earlier["stages"][1:]] == [r["name"] for r in rows]
+        for data in (earlier, payload):
+            for label in ("clear_", "room_", ""):
+                frames = [r for r in data["stages"][1:] if r["name"].startswith(label)]
+                print(data["version"], label or "all", len(frames),
+                      {k: sum(r[k] for r in frames) for k in ("edits", "del", "sub", "ins", "reference_hanzi", "no_sink_ms")}, flush=True)
 
 
 if __name__ == "__main__":

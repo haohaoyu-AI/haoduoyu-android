@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   lecture-walkthrough:
-    if: github.ref == 'refs/heads/codex/verify-217-continuity' && inputs.tag == 'v5.4.3'
+    if: github.ref == 'refs/heads/codex/verify-217-steady' && inputs.tag == 'v5.4.3'
     runs-on: ubuntu-24.04
     timeout-minutes: 43
     steps:
@@ -63,13 +63,13 @@ jobs:
           git diff --exit-code -- app/src/main
       - uses: actions/checkout@v4
         with:
-          ref: 05e6ce3f4788233d7dc1d417ed36ed81688e9399
+          ref: 9ce91eb407f698b046d8d629e6a23b2039b522f2
           path: source-5.4.3
           persist-credentials: false
       - name: Verify 5.4.3 and stage only one synthetic instrumented test
         working-directory: source-5.4.3
         run: |
-          test "$(git rev-parse HEAD)" = "05e6ce3f4788233d7dc1d417ed36ed81688e9399"
+          test "$(git rev-parse HEAD)" = "9ce91eb407f698b046d8d629e6a23b2039b522f2"
           t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
           cp "../$t" "$t"
           test "$(git status --porcelain --untracked-files=all)" = "?? $t"
@@ -79,7 +79,7 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
           git diff --exit-code -- app/src/main
-      - name: Replay identical synthetic PCM on 5.4.2
+      - name: Uninterrupted diary and classroom PCM on 5.4.2
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -90,7 +90,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
           script: python3 .github/scripts/continuity_check.py 5.4.2
-      - name: Replay identical synthetic PCM on 5.4.3
+      - name: Uninterrupted diary and classroom PCM on 5.4.3
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -104,7 +104,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: caption-metrics
+          name: uninterrupted-metrics
           path: continuity-5.*.json
           retention-days: 3
           if-no-files-found: ignore
