@@ -12,31 +12,29 @@ permissions:
 jobs:
   lecture-walkthrough:
     if: github.ref == 'refs/heads/codex/verify-217-continuity' && inputs.tag == 'v5.4.2'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: '5.4.1'
-            source: 328c1eb00da1d73f96864dc916084e70923af158
-          - version: '5.4.2'
-            source: 2203c8ec5b89e24965465fb4c4795c63ff8460a7
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 43
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.source }}
-          path: source
-          persist-credentials: false
-      - name: Verify the source and stage only the synthetic Android test
+      - name: Prepare fixed Mandarin clips once, with offline synthesis
         run: |
-          test "$(git -C source rev-parse HEAD)" = "${{ matrix.source }}"
-          t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
-          cp "$t" "source/$t"
-          test "$(git -C source status --porcelain --untracked-files=all)" = "?? $t"
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg
+          bin=sherpa-onnx-v1.13.8-linux-x64-shared
+          model=vits-melo-tts-zh_en
+          base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          curl -fsSL --retry 3 "$base/v1.13.8/$bin.tar.bz2" -o tools.tar.bz2
+          curl -fsSL --retry 3 "$base/tts-models/$model.tar.bz2" -o voice.tar.bz2
+          echo 'c0bdb7907d3a74bba1d55d22bf4d9fa75586cf1530614ebe88a27b9118e015c4  tools.tar.bz2' | sha256sum -c -
+          echo '826530766943389dad1512371db97997f51676922039268178105d79b5db8217  voice.tar.bz2' | sha256sum -c -
+          tar xjf tools.tar.bz2
+          tar xjf voice.tar.bz2
+          LD_LIBRARY_PATH="$PWD/$bin/lib" PATH="$PWD/$bin/bin:$PATH" python3 .github/scripts/continuity_check.py prepare
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,32 +43,68 @@ jobs:
         with:
           gradle-version: '8.9'
           cache-read-only: true
-      - name: Build the debug app and its instrumented test
-        working-directory: source/native-app/android
+      - uses: actions/checkout@v4
+        with:
+          ref: 328c1eb00da1d73f96864dc916084e70923af158
+          path: source-5.4.1
+          persist-credentials: false
+      - name: Verify 5.4.1 and stage only one synthetic instrumented test
+        working-directory: source-5.4.1
+        run: |
+          test "$(git rev-parse HEAD)" = "328c1eb00da1d73f96864dc916084e70923af158"
+          t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
+          cp "../$t" "$t"
+          test "$(git status --porcelain --untracked-files=all)" = "?? $t"
+      - name: Build debug and instrumentation for 5.4.1
+        working-directory: source-5.4.1/native-app/android
         run: |
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
           git diff --exit-code -- app/src/main
-      - name: Install the repository's offline synthesizer and enable KVM
+      - uses: actions/checkout@v4
+        with:
+          ref: 2203c8ec5b89e24965465fb4c4795c63ff8460a7
+          path: source-5.4.2
+          persist-credentials: false
+      - name: Verify 5.4.2 and stage only one synthetic instrumented test
+        working-directory: source-5.4.2
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ffmpeg espeak-ng
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Pass only synthetic PCM to the local decoder
+          test "$(git rev-parse HEAD)" = "2203c8ec5b89e24965465fb4c4795c63ff8460a7"
+          t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
+          cp "../$t" "$t"
+          test "$(git status --porcelain --untracked-files=all)" = "?? $t"
+      - name: Build debug and instrumentation for 5.4.2
+        working-directory: source-5.4.2/native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+          git diff --exit-code -- app/src/main
+      - name: Replay identical synthetic PCM on 5.4.1
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: default
+          avd-name: caption541
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/continuity_check.py ${{ matrix.version }}
-      - uses: actions/upload-artifact@v4
-        if: always() && hashFiles('continuity.json') != ''
+          script: python3 .github/scripts/continuity_check.py 5.4.1
+      - name: Replay identical synthetic PCM on 5.4.2
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: continuity-${{ matrix.version }}
-          path: continuity.json
+          api-level: 34
+          target: default
+          avd-name: caption542
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/continuity_check.py 5.4.2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caption-metrics
+          path: continuity-5.*.json
           retention-days: 3
+          if-no-files-found: ignore

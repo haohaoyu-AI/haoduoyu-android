@@ -101,7 +101,7 @@ public class CaptionContinuityTest {
             if (cutPage) captions.watch(null);
             if (disconnect) owner.disconnected();
             previous = clean(captions.text());
-            start[0] = previous;
+            start[0] = clean(captions.draftText());
             since = SystemClock.elapsedRealtime();
             firstWordMs = -1;
             newTexts = 0;
@@ -119,7 +119,7 @@ public class CaptionContinuityTest {
             if (wait > 0) SystemClock.sleep(wait);
         }
         test.runOnMainSync(() -> {
-            end[0] = clean(captions.text());
+            end[0] = clean(captions.draftText());
             assertNull(take.cloud);
             assertFalse(take.stop);
         });
@@ -146,14 +146,18 @@ public class CaptionContinuityTest {
         AudioManager audio = app.getSystemService(AudioManager.class);
         assertTrue(audio.getActiveRecordingConfigurations().isEmpty());
         byte[] digits = clip("digits",12), quiet = new byte[34 * HZ * 2];
-        byte[] clear = clip("reading",16), noisy = clip("room",16);
+        byte[][] clear = new byte[4][], noisy = new byte[4][];
+        for (int i=0; i<4; i++) {
+            clear[i] = clip("reading"+(i+1),16);
+            noisy[i] = clip("room"+(i+1),16);
+        }
         JSONObject report = new JSONObject().put("version",version).put("stages",benches);
         try {
             show();
             JSONObject pre = play("start",digits,false,false);
             assertTrue("no initial Chinese",pre.getInt("hanzi")>0);
             // No attach(), retry(), or polling of snapshot during these sixteen seconds.
-            JSONObject gap = play("foreground_gap",clear,true,false);
+            JSONObject gap = play("foreground_gap",clear[0],true,false);
             show();
             int beforeQuiet = owner.starts;
             play("quiet",quiet,false,true);
@@ -162,8 +166,8 @@ public class CaptionContinuityTest {
             JSONObject resume = play("return",digits,false,false);
             assertTrue("silent after 34 seconds",resume.getInt("updates")>0);
             for (int i=1; i<=4; i++) {
-                play("clear_"+i,clear,false,false);
-                play("room_"+i,noisy,false,false);
+                play("clear_"+i,clear[i-1],false,false);
+                play("room_"+i,noisy[i-1],false,false);
             }
             // Same disconnect while nobody is watching. Wait for return.
             JSONObject away = play("screen_away",digits,true,true);
@@ -171,6 +175,14 @@ public class CaptionContinuityTest {
             show();
             JSONObject back = play("after_away",digits,false,false);
             assertTrue("missing after return",back.getInt("updates")>0);
+            assertTrue(audio.getActiveRecordingConfigurations().isEmpty());
+            // The on-screen tail rolls over. Compare only additions to the complete local draft.
+            if (candidate) {
+                for (int i=1; i<=44; i++) {
+                    int k = (i - 1) % 4;
+                    play("long_"+i, (i-1)/4%2 == 0 ? clear[k] : noisy[k], false, false);
+                }
+            }
             assertTrue(audio.getActiveRecordingConfigurations().isEmpty());
             report.put("duration_ms",at/16).put("bindings",owner.starts);
             if (candidate) {
