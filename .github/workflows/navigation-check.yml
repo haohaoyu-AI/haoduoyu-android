@@ -1,4 +1,4 @@
-name: Isolated Android 5.4.3 reading, diary and buddy with web 332
+name: Isolated Android 5.4.3 reading, diary, AI settings and buddy with web 333
 on:
   push:
     branches: [codex/verify-reading-330-android]
@@ -39,7 +39,7 @@ jobs:
           cd web
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build.mjs
-          export WIDGET_LOGIN_TEST=1 NAVIGATION_WEB=332
+          export WIDGET_LOGIN_TEST=1 NAVIGATION_WEB=333
           nohup node ../.github/scripts/navigation_server.mjs "$PWD" "$PWD/public" "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 > "$RUNNER_TEMP/site.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture >/dev/null && break; sleep 1; done
           curl -sf -X POST http://127.0.0.1:8797/__widget_login

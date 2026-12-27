@@ -170,7 +170,7 @@ def check_reading():
     print('Reading input after submit',input_state(),flush=True)
     assert book_requests()==0
     capture('search')
-    print(f'PASS actual APK {apk_version}, web {332 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
+    print(f'PASS actual APK {apk_version}, web {333 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
     tap('#books .open')
     chapter(1,'合成试读首段')
     assert book_requests()==1
@@ -468,11 +468,12 @@ def buddy_layout(stage):
 def ime_shown():
     return 'mInputShown=true' in p.sh('dumpsys input_method | grep mInputShown',timeout=10)
 
+fixed_drafts={'aya':'合成阿雅草稿，留在本机','erha':'合成二哈草稿，明天再读'}
+
 def check_compact_buddy():
     entry='.mobile-bar .buddy-entry'
     field='.buddy-chat-text:not([readonly])'
-    aya='合成阿雅草稿，留在本机'
-    erha='合成二哈草稿，明天再读'
+    aya,erha=fixed_drafts['aya'],fixed_drafts['erha']
     def chat(role,draft):
         message='合成阿雅消息' if role=='aya' else '合成二哈消息'
         visible('#buddy-chat-tab-'+role+'[aria-selected=true]')
@@ -552,7 +553,7 @@ def check_compact_buddy():
     print('PASS chat controls remain visible and hittable with keyboard shown',flush=True)
 
 def check_update_entry():
-    # Last step, after returning to the diary. Verify the actual injected
+    # After returning to the diary, verify the actual injected
     # update controls in the released app, without starting any download.
     trigger='.mobile-bar .mobile-settings-trigger'
     visible(trigger)
@@ -577,6 +578,143 @@ def check_update_entry():
     assert p.visible_box(button)
     capture('about-update-543')
     print('PASS released app Settings, About, app update card, installed version',apk_version,'Check updates reachable without tap',flush=True)
+
+def onscreen_text(selector,expected):
+    # Require rendered, unobscured text at the screenshot position, including on 360 dp screens.
+    wait("""((el,text)=>{
+        if(!el || el.innerText.trim()!==text || (el.clientWidth && el.scrollWidth>el.clientWidth+1))return false;
+        const r=el.getBoundingClientRect();
+        return r.width>0 && r.height>0 && r.top>=0 && r.left>=0 && r.bottom<=innerHeight+1 && r.right<=innerWidth+1 &&
+            el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    })(document.querySelector("""+json.dumps(selector)+"),"+json.dumps(expected)+")")
+
+def check_ai_resources():
+    tab='[data-action="settings-tab"][data-tab="ai"]'
+    click(tab)
+    wait("!!document.querySelector('#page-header[data-settings-tab=ai]')")
+    resources='#ai-key-settings [data-ai-provider=openai] .ai-resources'
+    paused='#ai-feature-settings [data-ai-feature-row=body]'
+    def center(selector):
+        visible(selector)
+        p.dom('document.querySelector('+json.dumps(selector)+").scrollIntoView({block:'center',behavior:'instant'})")
+        time.sleep(.4)
+    center(resources)
+    api=resources+' > div:first-child'
+    cli=resources+' > div:last-child'
+    onscreen_text(api+' > b','API 赠额')
+    onscreen_text(api+' > span:first-of-type','每月参考 $8')
+    onscreen_text(api+' > span:last-child','待核实 · 余额和有效期未知')
+    onscreen_text(cli+' > b','CLI 订阅')
+    onscreen_text(cli+' > span','直聊已连接 · 自动使用待核实')
+    assert p.dom("!(/已核实余额|已确认不会额外扣款/).test(document.querySelector("+json.dumps(resources)+").innerText)")
+    capture('333-ai-unverified')
+    center(paused)
+    onscreen_text(paused+' h3','身体小结')
+    onscreen_text(paused+' .ai-now.is-warn','自动选用已暂停 · CLI 直聊没有自动使用的费用凭据')
+    assert not p.dom('!!document.querySelector('+json.dumps(paused+' .ai-order')+')')
+    capture('333-ai-paused')
+    print('PASS API gift remains unverified, CLI connectivity alone cannot cover cost, automatic mode paused',flush=True)
+
+def pick_conversation(selector,label):
+    # Exercise the actual WebView native picker. Never tap the chat form or a Send control.
+    click(selector)
+    option=p.find_node(p.ui_nodes(),label)
+    assert option is not None,('Missing native conversation option',label)
+    left,top,right,bottom=p.bounds(option)
+    assert 0<=left<right<=720 and 0<=top<bottom<=1600
+    p.tap((left+right)//2,(top+bottom)//2)
+    time.sleep(.85)
+
+def check_home_buddy():
+    entry='.mobile-bar .buddy-entry'
+    names={'aya':'阿雅','erha':'二哈'}
+    samples={
+        'aya':[('Codex','Aster-1','最高','idle','合成提问：花市在哪？','合成近况：花市在南岸。'),
+               ('Codex','Aster-2','高','busy','合成提问：花市几点开？','合成近况：花市八点开。')],
+        'erha':[('Claude','Pine-1','持续','busy','合成提问：书店在哪？','合成近况：书店在北桥。'),
+                ('Claude','Pine-2','中','idle','合成提问：书店几点关？','合成近况：书店六点关。')]}
+    tab='#buddy-chat-tab-'
+    summary='#buddy-model .buddy-home-info > summary'
+    def conversation(who,draft,lines):
+        visible('#buddy-chat-form[data-who="'+who+'"] .buddy-chat-text:not([readonly])')
+        wait("document.querySelector('.buddy-chat-text')?.value==="+json.dumps(draft))
+        wait("document.querySelector('#buddy-chat-log')?.innerText.includes("+json.dumps(lines[-1][1])+")")
+        if ime_shown():
+            android_back()
+            assert not ime_shown()
+        # Compare the full conversation, not just the last bubble. The site and the
+        # sealed sample share one question id, which must appear exactly once.
+        actual=p.dom("""[...document.querySelectorAll('#buddy-chat-log .buddy-chat-msg')].map(row=>
+            [row.classList.contains('me')?'me':'buddy',row.querySelector('.buddy-chat-bubble').innerText.trim()])""")
+        assert actual==lines,('Wrong or duplicate messages',who,len(actual))
+        for role,text in lines:
+            onscreen_text('#buddy-chat-log .buddy-chat-msg.'+role+' .buddy-chat-bubble',text)
+    def fixed(who,shot):
+        conversation('agent-'+who,fixed_drafts[who],[['buddy','合成'+names[who]+'消息']])
+        visible('#buddy-model-select')
+        assert p.dom("document.querySelector('#buddy-model .buddy-model-pick > span').innerText.startsWith('固定 · ')")
+        assert p.visible_box('#buddy-model-select')
+        capture(shot)
+    def home(who,round_no,inspect=True):
+        provider,model,effort,state,question,answer=samples[who][round_no-1]
+        conversation(who,'',[['me',question],['buddy',answer]])
+        selected=tab+who+'[aria-selected=true][data-who='+who+'][data-state='+state+']'
+        onscreen_text(selected+' small','在办' if state=='busy' else '主聊天')
+        onscreen_text(summary+' > span',model)
+        onscreen_text(summary+' > small','· '+effort)
+        assert p.dom("!document.querySelector('#buddy-home-select,#buddy-model-select,#buddy-model select,#buddy-model button')")
+        assert p.visible_box('#buddy-direct-select') and p.visible_box(summary)
+        if not inspect:return
+        shot='333-home-'+who+'-'+str(round_no)
+        capture(shot)
+        click(summary)
+        card='.buddy-home-info[open] .buddy-home-card'
+        onscreen_text(card+' strong',names[who]+' · Orca 主聊天')
+        onscreen_text(card+' p',provider+' · '+model+'\n推理强度 · '+effort)
+        hint='请到 Orca 打开'+names[who]+'的主聊天调整。上方「模型直连」只打开独立对话。'
+        assert p.dom("""((el,hint)=>{
+            const r=el.getBoundingClientRect();
+            return el.innerText.includes(hint) && !el.querySelector('button,select,input,a') &&
+              el.scrollHeight<=el.clientHeight+1 && r.top>=0 && r.left>=0 && r.right<=innerWidth+1 &&
+              r.bottom<=document.querySelector('.buddy-home-info summary').getBoundingClientRect().top+1;
+        })(document.querySelector('.buddy-home-card'),"""+json.dumps(hint)+")")
+        capture(shot+'-orca')
+        click(summary)
+        wait("!document.querySelector('.buddy-home-info[open]')")
+    def leave():
+        click('.buddy-chat-head .site-back')
+        wait("!document.querySelector('#buddy-chat')")
+        visible(entry)
+    click(entry)
+    # Discovery after the original agent-only walkthrough must keep the pinned draft.
+    fixed('aya','333-pinned-draft')
+    for who in names:
+        click(tab+who+'[data-who='+who+']')
+        home(who,1)
+    for who in names:
+        click('#buddy-chat-more')
+        pick_conversation('#buddy-history-select',names[who]+' · 固定助手记录')
+        fixed(who,'333-fixed-'+who)
+    assert p.dom("document.querySelectorAll('#buddy-direct-select option[value^=cli-]').length===6")
+    pick_conversation('#buddy-direct-select','Claude · Opus')
+    conversation('cli-opus','',[['buddy','合成直聊：独立记录']])
+    assert p.dom("document.querySelector('#buddy-direct-select').value==='cli-opus' && !document.querySelector('.buddy-home-info')")
+    capture('333-direct')
+    click(tab+'aya[data-who=aya]')
+    home('aya',1,inspect=False)
+    print('PASS separate fixed drafts, native history and direct chat, both home snapshots and Orca-only guidance',flush=True)
+    leave()
+    click(entry)
+    home('aya',2)
+    click(tab+'erha[data-who=erha]')
+    home('erha',2)
+    click(tab+'aya[data-who=aya]')
+    home('aya',2,inspect=False)
+    leave()
+    assert p.dom("""Object.keys(localStorage).filter(k=>k.startsWith('hdy-buddy-chat:'))
+        .every(k=>!(/合成近况|合成提问|Aster-|Pine-/).test(localStorage.getItem(k)))""")
+    print('PASS reopened with changed models, efforts, activity and sealed messages, no stale or duplicate rows',flush=True)
 
 def check_notes_and_reports():
     # App + real packaged web code, isolated worker. All writes for these samples happened before boot.
@@ -632,12 +770,12 @@ def check_notes_and_reports():
 def check_331():
     global ready_pid
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
-    assert ready_pid==p.test_webview.pid and probe('332')
+    assert ready_pid==p.test_webview.pid and probe('333')
     wait(f"window.HaoduoyuApp?.version==='{apk_version}' && document.querySelector('#todo-main')?.getClientRects().length")
     chrome,width,dpr=p.dom(r"[navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],innerWidth,devicePixelRatio]")
     assert chrome.startswith('Chrome/113.') and width==360 and dpr==2,(chrome,width,dpr)
     assert p.sh('wm size').strip().endswith('720x1600') and p.sh('wm density').strip().endswith('320')
-    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 332 loopback',flush=True)
+    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 333 loopback',flush=True)
     if full_331:
         # Reading returns to this same workbench before the original diary and buddy path.
         check_reading()
@@ -666,21 +804,41 @@ def check_331():
                     if p.dom("!document.querySelector('#weekly,#monthly,.dj-calendar,.dj-back')"):break
                     android_back()
     if full_331 and not errors:check_update_entry()
+    # Keep the original walkthrough strictly GET-only, including both draft checks.
+    assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/buddy','/api/v1/auth/buddy-chat-devices',
+                   '/api/v1/assistant/monthly','/api/v1/assistant/weekly','/api/v1/daily-scores')) for c in p.fixture_calls())
+    if full_331 and not errors:
+        check_ai_resources()
+        check_home_buddy()
     calls=p.fixture_calls()
-    for path in ('/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha'):
+    required=['/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha']
+    if full_331:required.extend(['/api/v1/ai-providers','/api/v1/buddy/chat','/api/v1/buddy/chat/cli-opus'])
+    for path in required:
         reads=[c for c in calls if c['path'].split('?')[0]==path and c['method']=='GET' and c.get('status',200)==200]
         print('Loopback reads',path,len(reads),flush=True)
         if not reads:errors.append(AssertionError('No successful read '+path))
-    assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/buddy','/api/v1/auth/buddy-chat-devices',
-                   '/api/v1/assistant/monthly','/api/v1/assistant/weekly','/api/v1/daily-scores')) for c in calls)
-    assert p.dom('location.origin')==p.HOST and probe('332 finish')
-    print('PASS no buddy, summary or score write requested from device',flush=True)
-    if errors:raise ExceptionGroup('Web 332 Android walkthrough',errors)
+    # Deny every non-GET device API call except validated, single-use synthetic home reads.
+    # This also covers buddy sends, grants, AI settings, scores, summaries and Drive.
+    views={(f'/api/v1/buddy/chat/{who}/home',n):[] for who in ('aya','erha') for n in (1,2)}
+    for c in calls:
+        if c['method']=='GET':continue
+        key=(c['path'],c.get('round'))
+        valid=(full_331 and c['method']=='POST' and key in views and c.get('synthetic') is True and
+               c.get('status')==200 and c.get('op') in ('start','read'))
+        assert valid,('Unexpected device request',c['method'],c['path'].split('?')[0])
+        views[key].append(c['op'])
+    if full_331 and not errors:
+        for key,ops in views.items():
+            assert ops and ops==['start','read']*(len(ops)//2),(key,ops)
+            print('PASS sealed synthetic home round trips',key,len(ops)//2,flush=True)
+    assert p.dom('location.origin')==p.HOST and probe('333 finish')
+    print('PASS no buddy, authorization, AI, Drive, summary or score writes from device',flush=True)
+    if errors:raise ExceptionGroup('Web 333 Android walkthrough',errors)
 
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    build='332' if diary_buddy else '330' if reading else '329'
+    build='333' if diary_buddy else '330' if reading else '329'
     wait(f"document.querySelector('meta[name=haoduoyu-web-build]')?.content==='{build}'")
     time.sleep(3)
     surface=p.webview_box()
@@ -795,7 +953,7 @@ def check():
 try:check()
 except Exception as error:
     if diary_buddy:
-        if probe('332 failure'):capture('failure')
+        if probe('333 failure'):capture('failure')
         raise
     if reading:
         print('Reading failure',type(error).__name__,flush=True)

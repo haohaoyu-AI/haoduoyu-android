@@ -2,7 +2,84 @@
 import {readFile,writeFile} from 'node:fs/promises';
 if(process.env.GITHUB_ACTIONS!=='true')throw Error('CI only');
 const source=await readFile('.github/scripts/pwa_fixture_server.mjs','utf8');
+// Inject into the loopback server only. No dispatcher, real account or service keys.
+const homeFixture=String.raw`
+const {webcrypto}=await import('node:crypto');
+const {subtle}=webcrypto,curve={name:'ECDH',namedCurve:'P-256'};
+const hex=value=>createHash('sha256').update(value).digest('hex');
+const b64=value=>Buffer.from(value).toString('base64');
+const pendingViews=new Map();
+// The first walkthrough retains the original agent-only snapshot. After Settings,
+// two synthetic Orca snapshots straddle leaving and reopening the buddy page.
+let homeRound=0;
+function homeSample(who,round) {
+  const [provider,model,effort,busy,question,answer]={
+    aya:[['Codex','Aster-1','max',false,'合成提问：花市在哪？','合成近况：花市在南岸。'],
+         ['Codex','Aster-2','high',true,'合成提问：花市几点开？','合成近况：花市八点开。']],
+    erha:[['Claude','Pine-1','persistent',true,'合成提问：书店在哪？','合成近况：书店在北桥。'],
+          ['Claude','Pine-2','medium',false,'合成提问：书店几点关？','合成近况：书店六点关。']]
+  }[who][round-1];
+  const version=hex([who,provider,model,effort].join('/')),revision=hex(version+answer);
+  const info={provider,model,effort,busy,version,revision,history:true,options:[]};
+  const messages=[{id:hex(revision+'-me'),role:'me',text:question,at:'2026-05-10T01:00:00Z'},
+                  {id:hex(revision+'-reply'),role:'buddy',text:answer,at:'2026-05-10T01:00:05Z'}];
+  // One overlapping site row exercises the client's merge by id. Only the
+  // encrypted reply can supply the answer.
+  const chat={epoch:0,messages:[{...messages[0],id:'home-'+messages[0].id,epoch:0,state:'done'}]};
+  return {info,messages,chat};
+}
+async function sealHome(who,{id,key,version,revision},{info,messages}) {
+  const remote=await subtle.importKey('raw',Buffer.from(key,'base64'),curve,false,[]);
+  const pair=await subtle.generateKey(curve,false,['deriveKey']);
+  const secret=await subtle.deriveKey({name:'ECDH',public:remote},pair.privateKey,{name:'AES-GCM',length:256},false,['encrypt']);
+  const iv=webcrypto.getRandomValues(new Uint8Array(12));
+  const additionalData=Buffer.from(['buddy-home-1',who,id,version].join('\n'));
+  const plain=Buffer.from(JSON.stringify({who,id,version,revision,busy:info.busy,more:false,messages}));
+  const sealed=await subtle.encrypt({name:'AES-GCM',iv,additionalData},secret,plain);
+  return {key:b64(await subtle.exportKey('raw',pair.publicKey)),iv:b64(iv),data:b64(sealed)};
+}
+async function homeRead(incoming,who,round) {
+  const headers=incoming.headers;
+  if(!round || !syntheticSession || headers.origin!==origin || headers['x-public-business']!=='1' ||
+     headers['x-buddy-chat']!=='1' || headers['x-buddy-grant']!=='synthetic' ||
+     headers['content-type']!=='application/json' || headers.authorization)return;
+  const chunks=[];
+  for await(const chunk of incoming)chunks.push(chunk);
+  const body=JSON.parse(Buffer.concat(chunks)),fields=Object.keys(body).sort().join();
+  const {op,id,key,version,revision}=body,sample=homeSample(who,round);
+  if(typeof id!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) ||
+     version!==sample.info.version || revision!==sample.info.revision)return;
+  if(op==='start' && fields==='id,key,op,revision,version' && typeof key==='string' &&
+     key.length===88 && !pendingViews.has(id)) {
+    const box=await sealHome(who,body,sample);
+    pendingViews.set(id,{who,revision,box,session:syntheticSession});
+    setTimeout(()=>pendingViews.delete(id),45000).unref();
+    return {op,data:{id,pending:true}};
+  }
+  const row=pendingViews.get(id);
+  if(op==='read' && fields==='id,op,revision,version' && row?.who===who &&
+     row.revision===revision && row.session===syntheticSession) {
+    pendingViews.delete(id);
+    return {op,data:{id,pending:false,box:row.box}};
+  }
+}
+`;
 const mock=`
+    // Reject and record every other API write before the in-process Worker.
+    if((url.pathname.startsWith('/api/') || url.pathname.startsWith('/reading/')) && incoming.method!=='GET') {
+      const path=url.pathname,round=homeRound;
+      const call={method:incoming.method,path,synthetic:true,status:405};
+      calls.push(call);
+      const who=path==='/api/v1/buddy/chat/aya/home'?'aya':path==='/api/v1/buddy/chat/erha/home'?'erha':null;
+      let view;
+      if(who && incoming.method==='POST' && incoming.url===path) {
+        try {view=await homeRead(incoming,who,round);} catch { /* reject malformed envelopes without logging their contents */ }
+      }
+      if(!view) {outgoing.writeHead(405);outgoing.end();return;}
+      Object.assign(call,{status:200,op:view.op,round});
+      outgoing.writeHead(200,{'content-type':'application/json','cache-control':'private, no-store'});
+      outgoing.end(JSON.stringify({data:view.data}));return;
+    }
     if (url.pathname.startsWith('/api/reading/drive')) {
       calls.push({method:incoming.method,path:'/api/reading/drive',status:403});
       outgoing.writeHead(403); outgoing.end(); return;
@@ -24,9 +101,9 @@ const mock=`
     }
     // Only synthetic read-only model availability, no CLI or model requests.
     if (url.pathname.startsWith('/api/v1/buddy') || url.pathname==='/api/v1/auth/buddy-chat-devices') {
-      calls.push({method:incoming.method,path:url.pathname,synthetic:true});
+      const call={method:incoming.method,path:url.pathname,synthetic:true,status:403};
+      calls.push(call);
       if (!syntheticSession) { outgoing.writeHead(403); outgoing.end(); return; }
-      if (incoming.method!=='GET') { outgoing.writeHead(405); outgoing.end(); return; }
       const at=new Date().toISOString(), path=url.pathname, name=path.split('/').at(-1);
       const agents={'agent-aya':{'cli-astra':['medium','high'],'cli-opus':['high']},'agent-erha':{'cli-neon':['high'],'cli-carbon':['high']}};
       const base={agentActivity:{'agent-aya':'idle','agent-erha':'idle'},device:'allowed',grant:'synthetic',agents};
@@ -35,11 +112,23 @@ const mock=`
       if (path.endsWith('/buddy')) data={chat:true,tasks:[],now:at,signal:{
         at,desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}};
       else if (name==='buddy-chat-devices') data={state:'allowed',grant:'synthetic',devices:[]};
-      else if (name==='chat') data={...base,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
-        chats:{aya:{epoch:0,messages:[]},erha:{epoch:0,messages:[]}}};
+      else if (name==='chat') {
+        data={...base,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
+          chats:{aya:{epoch:0,messages:[]},erha:{epoch:0,messages:[]}}};
+        if(homeRound) {
+          if(incoming.headers['x-buddy-viewing']==='1' && calls.some(c=>c.path==='/api/v1/buddy/chat/cli-opus' && c.status===200))
+            homeRound=2;
+          const aya=homeSample('aya',homeRound),erha=homeSample('erha',homeRound);
+          data.home={aya:aya.info,erha:erha.info};
+          data.chats={aya:aya.chat,erha:erha.chat};
+        }
+      }
       else if (Object.hasOwn(agents,name)) data={...base,model:name,can:{[name]:''},desk:{on:{[name]:'all'}},
         chats:{[name]:{epoch:1,messages:[row(name==='agent-aya'?'合成阿雅消息':'合成二哈消息')]}}};
-      else { outgoing.writeHead(404); outgoing.end(); return; }
+      else if (path==='/api/v1/buddy/chat/cli-opus') data={device:'allowed',grant:'synthetic',model:name,
+        can:{[name]:''},desk:{on:{[name]:'all'}},chats:{[name]:{epoch:1,messages:[row('合成直聊：独立记录')]}}};
+      else { call.status=404;outgoing.writeHead(404); outgoing.end(); return; }
+      call.status=200;
       outgoing.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
       outgoing.end(JSON.stringify({data}));return;
     }
@@ -64,6 +153,7 @@ globalThis.fetch=(input,init)=>{
 };
 `;
 const seed=`
+${homeFixture}
 Object.assign(environment,{RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomUUID()+randomUUID()});
 for(const [id,date,title,body,fingerprint] of [
   ['may-6','2026-05-06','五月漫步','合成五月日记，湖面有风。','b'],
@@ -83,7 +173,11 @@ for(const [week,markdown] of [
   }),{...environment,LOGIN_REQUIRED:'1'});
   if(!weeklySeed.ok)throw Error('Synthetic weekly seed returned '+weeklySeed.status);
 }
-if(process.env.NAVIGATION_WEB==='332'){
+if(process.env.NAVIGATION_WEB==='333'){
+  // Report connectivity only. Let the actual Worker decide eligibility and the pause reason.
+  environment.aiResourceBridge={async list(context) {
+    return context.owner===owner?[{kind:'cli',owner,provider:'openai',model:'gpt-demo',reported:true,checkedAt:Date.now()}]:[];
+  }};
   await (await load('tests/workbench-navigation-seed.mjs')).seedNavigationExamples(worker,app,environment,session,day);
   // Give the existing Sunday diary an archive score only. Leave May 6 unscored,
   // and let the real local Worker return its normal empty daily score on May 10.
@@ -117,6 +211,16 @@ const final=source.replace("    if (url.pathname.startsWith('/api/')) {",mock+" 
   .replace('      const result = noteFault','      let result = noteFault')
   .replace('      calls.push({method: incoming.method',`      if(url.pathname==='/api/v1/recordings/enabled' && result.ok){
         const flag=await result.clone().json();flag.data.historyRecordings=true;result=Response.json(flag);
+      }
+      if(url.pathname==='/api/v1/ai-providers' && result.ok && syntheticSession && process.env.NAVIGATION_WEB==='333'){
+        // Simulate a previously selected automatic mode in the GET DTO only. Never save settings.
+        const dto=await result.json(),bodyFeature=dto.data.features.find(f=>f.id==='body');
+        if(bodyFeature.automatic.next!==null || bodyFeature.now!==null || !bodyFeature.automatic.reason)
+          throw Error('Expected no eligible source in synthetic workspace');
+        bodyFeature.automatic.enabled=true;
+        dto.data.providers.find(p=>p.id==='openai').account.gift_usd=8;
+        result=Response.json(dto,{headers:{'cache-control':'private, no-store'}});
+        homeRound ||= 1;
       }
       const sundayScore=url.pathname==='/api/v1/daily-scores' && url.searchParams.get('date')==='2026-05-10'
         && incoming.method==='GET' && result.ok ? (await result.clone().json()).data : null;
