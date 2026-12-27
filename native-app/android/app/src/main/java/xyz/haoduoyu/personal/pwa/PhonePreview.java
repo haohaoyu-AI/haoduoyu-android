@@ -73,19 +73,19 @@ final class PhonePreview implements ServiceConnection {
         } catch (RuntimeException unavailable) { stop(); }
     }
 
-    // During the synchronous end event only. Resume at the unanswered packet,
-    // never at the beginning of the sentence. 112 blocks plus the first 1s
-    // retry gap leave half the 256 slots free. Never cross a cloud handover.
+    // After a reply there may be no outstanding packet. Still keep new PCM
+    // during the first 1s retry gap. Only replay unacknowledged blocks, and
+    // leave half of the 256 slots free. Never cross a cloud handover.
     boolean canCatchUp() {
         return answered && !overloaded && quietUntil < 0 && !cutting && cut == null &&
-                decoding != null && waiting.size() < 112;
+                waiting.size() < 112;
     }
 
     boolean discarded() { return closed || overloaded; }
 
     void catchUpFrom(PhonePreview old) {
         bufferedId = old.id;
-        waiting.add(old.decoding);
+        if (old.decoding != null) waiting.add(old.decoding);
         waiting.addAll(old.waiting);
         pending.set(waiting.size());
     }

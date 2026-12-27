@@ -41,6 +41,7 @@ public class LectureCaptionsTest {
 
     static final class FakeService extends ContextWrapper {
         int starts, resets, frames;
+        ServiceConnection connection;
         boolean hang, complete, neverConnect;
         String words = "";
         // A busy decoder: keep one answer back until release().
@@ -62,6 +63,7 @@ public class LectureCaptionsTest {
         @Override public Context getApplicationContext() { return this; }
         @Override public boolean bindService(Intent intent, ServiceConnection conn, int flags) {
             starts++;
+            connection = conn;
             if (neverConnect) return true;
             Handler service = new Handler(Looper.getMainLooper(), msg -> {
                 assertTrue(msg.getData().getBoolean("lecture"));
@@ -289,6 +291,66 @@ public class LectureCaptionsTest {
         pass(3600000);
         assertEquals(LectureCaptions.REOPEN.length + 1, service.starts);
         assertNull(capture.preview);
+        assertFalse(capture.stop);
+        captions.detach();
+    }
+
+    @Test public void disconnectBetweenPacketsKeepsOnlyNewSpeechWithoutAnotherSnapshot() throws Exception {
+        FakeService service = new FakeService();
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        captions.attach(capture, new Handler(Looper.getMainLooper()));
+        captions.watch(() -> {});
+        service.complete = true;
+        service.words = "刚说完";
+        speak(capture, 1);
+        assertEquals("刚说完", captions.draftText());
+        ServiceConnection first = service.connection;
+        first.onServiceDisconnected(new ComponentName(service, OfflineCaptionService.class));
+        assertNotNull(capture.preview);
+        service.complete = false;
+        service.words = "下一句";
+        speak(capture, 15);
+        assertEquals(1, service.frames);
+        assertEquals(1, service.starts);
+        pass(1100);
+        assertEquals(2, service.starts);
+        assertEquals("Do not replay the acknowledged packet", 16, service.frames);
+        assertEquals("刚说完\n下一句", captions.text());
+        first.onBindingDied(new ComponentName(service, OfflineCaptionService.class));
+        service.words = "下一句也说完";
+        service.complete = true;
+        speak(capture, 1);
+        assertEquals(17, service.frames);
+        assertEquals("刚说完\n下一句也说完", captions.draftText());
+        assertFalse(capture.stop);
+        captions.detach();
+    }
+
+    @Test public void leavingDuringIdleDisconnectDropsBridgeAndDoesNotBindInBackground() throws Exception {
+        FakeService service = new FakeService();
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        captions.attach(capture, new Handler(Looper.getMainLooper()));
+        captions.watch(() -> {});
+        service.words = "记录";
+        service.complete = true;
+        speak(capture, 1);
+        service.connection.onServiceDisconnected(new ComponentName(service, OfflineCaptionService.class));
+        assertNotNull(capture.preview);
+        speak(capture, 3);
+        captions.watch(null);
+        assertNull(capture.preview);
+        pass(10000);
+        assertEquals(1, service.starts);
+        service.words = "回来";
+        captions.watch(() -> {});
+        pass(100);
+        assertEquals(2, service.starts);
+        assertEquals(1, service.frames);
+        speak(capture, 1);
+        assertEquals("记录\n回来", captions.draftText());
+        assertEquals(2, service.frames);
         assertFalse(capture.stop);
         captions.detach();
     }
