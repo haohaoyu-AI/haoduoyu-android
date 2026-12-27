@@ -894,10 +894,19 @@ public final class PwaShellActivity extends Activity {
         });
     }
 
+    private void leaveCaptionPage() {
+        if (pendingText != null) handler.removeCallbacks(pendingText);
+        pendingText = null;
+        LectureService.leaveScreen(cloud);
+    }
+
     private void leaveVoiceDocument() {
         playback.stop();
         cloud.forget();
-        LectureService.hideCaptions();
+        // A page reload, renderer loss or Activity recreation can outlast a
+        // network outage. The owner's local decoder belongs to the recording.
+        // Losing the owner still calls LectureService.freeze().
+        leaveCaptionPage();
         if (preview != null) preview.stop();
         lectureScope = lectureAccount = "";
         waitingLecture = null;
@@ -1016,13 +1025,11 @@ public final class PwaShellActivity extends Activity {
         TodaySurfaces.leaving(this);
         cloud.end("background"); // While the page can still hear it. The recording goes on.
         resumed = false;
-        if (pendingText != null) handler.removeCallbacks(pendingText);
-        pendingText = null;
+        leaveCaptionPage();
         stopLevel();
         exitUntil = 0;
         interruptionShown = false;
         if (preview != null) preview.stop();
-        LectureService.leaveScreen();
         voice.pauseDelivery();
         handler.removeCallbacks(retryVoiceDelivery);
         if (!audioPromptOpen && trustedPage())

@@ -35,7 +35,10 @@ public final class LectureService extends Service {
 
     // The page in front, for cloud captions only. Its trouble must never reach the recording.
     private static CloudCaptions page;
-    static void connect(CloudCaptions next) { page = next; }
+    static void connect(CloudCaptions next) {
+        if (page != next && live != null) live.captions.watch(null);
+        page = next;
+    }
     static void disconnect(CloudCaptions old) { if (page == old) page = null; }
 
     private static void endCloud(String reason) {
@@ -69,16 +72,14 @@ public final class LectureService extends Service {
     };
 
     static void retryCaptions(String id) {
-        if (recording(id)) live.captions.retry();
+        if (!recording(id) || live.capture.stop || live.finishing) return;
+        live.captions.retry();
+        live.captions.attach(live.capture, live.main);
     }
 
-    // Locking the screen disconnects the WebView listener, not the local decoder.
-    static void leaveScreen() {
-        if (live != null) live.captions.watch(null);
-    }
-
-    static void hideCaptions() {
-        if (live != null) live.captions.detach();
+    // An old Activity can be destroyed after the new one has already connected.
+    static void leaveScreen(CloudCaptions leaving) {
+        if (page == leaving && live != null) live.captions.watch(null);
     }
 
     private LectureInterruption interruption;
@@ -238,7 +239,7 @@ public final class LectureService extends Service {
 
     static void freeze() {
         if (live == null) return;
-        hideCaptions();
+        live.captions.detach();
         if (live.capture != null) live.capture.stop = true;
         else live.shutdown();
     }

@@ -302,6 +302,41 @@ public class CloudCaptionsTest {
         assertTrue(captions.text().endsWith("后来说的" + after));
     }
 
+    @Test public void repeatedCloudPartialCannotHideOneLongGrowingLocalSentence() {
+        tell("watch");
+        String stream = start();
+        hear("", true);
+        words(stream, 0, "开头。", BLOCK);
+        String sentence = "接下来";
+        for (int i = 0; i < 35 && stops.isEmpty(); i++) {
+            sentence += " go";
+            hear(sentence, false);
+            speak(15);
+            // No new words. A duplicate must not advance coverage or restart the wait.
+            words(stream, 0, "开头。", (long) block * BLOCK);
+        }
+        assertEquals(1, stops.size());
+        assertEquals("stalled", stops.get(0).optString("reason"));
+        assertNull(capture.cloud);
+        assertNotNull(capture.preview);
+        assertEquals("开头。\n" + sentence, captions.text());
+        captions.detach();
+        assertEquals(captions.text(), captions.draftText());
+    }
+
+    @Test public void losingNetworkMidWordPreservesTheWholeUncoveredWordAndPunctuation() {
+        tell("watch");
+        String stream = start();
+        hear("先说 par", false);
+        words(stream, 0, "先说。", BLOCK);
+        speak(45);
+        hear("先说 party, go go!", true);
+        tell("stop", "stream", stream, "covered", BLOCK, "reason", "P1");
+        assertEquals("先说。\nparty, go go!", captions.draftText());
+        words(stream, 0, "迟到的文字", BLOCK);
+        assertEquals(captions.draftText(), captions.text());
+    }
+
     @Test public void aSlowPhoneStillPutsItsEarlierWordsFirst() throws Exception {
         tell("watch");
         phone.hold = true;

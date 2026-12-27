@@ -84,10 +84,10 @@ public class CaptionSignalTest {
         assertEquals("Speech over a fan without a single word", 1, found.size());
     }
 
-    @Test public void fruitlessResetsBecomeRareAndNewWordsRestoreTheShortWait() {
+    @Test public void fruitlessResetsStopUntilNewWordsRestoreTheShortWait() {
         CaptionSignal signal = new CaptionSignal();
         List<Integer> found = stalls(signal, CaptionSignalTest::speech, 0, 10 * MINUTE);
-        assertTrue("" + found, found.size() >= 5 && found.size() < 12);
+        assertEquals("" + found, CaptionSignal.MAX_RESETS, found.size());
         assertTrue("First reset within 15 s", found.get(0) < 15000 / LectureCapture.FRAME_MS);
         for (int i = 1; i < 4; i++) {
             int before = found.get(i - 1) - (i == 1 ? 0 : found.get(i - 2));
@@ -95,6 +95,17 @@ public class CaptionSignalTest {
         }
         assertFalse(signal.stalled(speech(0), "新字", false));
         assertEquals(1, stalls(signal, CaptionSignalTest::speech, 1, 15000 / LectureCapture.FRAME_MS).size());
+    }
+
+    @Test public void quietSyllablesInsideEquallyLoudBlocksStillCountWhileSilenceDoesNot() {
+        CaptionSignal signal = new CaptionSignal();
+        assertTrue(stalls(signal, i -> new byte[BLOCK * 2], 0, MINUTE).isEmpty());
+        // Each 64 ms block has the same level below the old threshold. A much
+        // quieter 16 ms gap is visible only inside the block.
+        Sound soft = index -> pcm(index, i -> (i % BLOCK < BLOCK / 4 ? 5 : 140) * sine(250, i));
+        assertTrue(CaptionSignal.level(soft.block(0), BLOCK * 2) < 100);
+        assertEquals(1, stalls(signal, soft, MINUTE, 15000 / LectureCapture.FRAME_MS).size());
+        assertTrue(stalls(signal, i -> new byte[BLOCK * 2], 0, 3 * MINUTE).isEmpty());
     }
 
     @Test public void wordsThatKeepChangingAreNeverAStall() {
