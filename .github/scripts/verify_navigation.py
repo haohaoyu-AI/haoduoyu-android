@@ -1,5 +1,5 @@
 """Isolated Android emulator. Use the released application and project fixture only."""
-import os,sys,time,json,subprocess
+import os,re,sys,time,json,subprocess
 from datetime import date,timedelta
 from pathlib import Path
 from urllib.request import urlopen
@@ -846,46 +846,101 @@ def check_companion():
     click('#books .open',room=True)
     chapter(1)
 
-    # Real long press on the first character. Its neighbours are the paragraph start and a comma.
+    # Real long presses. Android selects the word at the caret position nearest to the finger, so the
+    # right half of a one-character word already belongs to the comma after it. Record what happens.
     selected="((s)=>s?.rangeCount?s.getRangeAt(0).toString():'')(r.getSelection?.()||window.getSelection())"
+    selections="""(show=>({shadow:r.getSelection?show(r.getSelection()):'unsupported',window:show(getSelection())}))(
+        s=>s&&{type:s.type,count:s.rangeCount,text:s.rangeCount?s.getRangeAt(0).toString().slice(0,40):''})"""
+    p.dom("""(() => {
+        window.__touchLog=[];
+        const start=performance.now();
+        for(const name of ['touchstart','touchend','touchcancel','contextmenu','selectionchange','scroll','resize'])
+            window.addEventListener(name,event=>{
+                const node=event.composedPath()[0],row=[name,Math.round(performance.now()-start),node.nodeName||'window'];
+                if(['touchstart','touchend','contextmenu'].includes(name)){
+                    const at=event.changedTouches?.[0]||event;
+                    row.push(at.clientX,at.clientY);
+                }
+                window.__touchLog.push(row);
+                setTimeout(()=>{if(event.defaultPrevented)row.push('prevented');},0);
+            },{capture:true,passive:true});
+        return true;
+    })()""")
     def letter(paragraph,index):
         return js("""((node,i)=>{
             const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1);
             const b=range.getBoundingClientRect();return [b.left,b.top,b.right,b.bottom];
         })(r.querySelectorAll('#text p')["""+str(paragraph)+'].firstChild,'+str(index)+')')
-    def long_press():
-        left,top,right,bottom=letter(0,0)
-        x,y=screen([(left+right)/2,(top+bottom)/2])
-        p.sh(f'input swipe {x} {y} {x} {y} 900',timeout=12)
-        room_wait(selected+".includes('霁')")
+    def popups():
+        # Selection handles and the floating toolbar are separate system windows. Names and frames only.
+        found=[]
+        for block in p.sh('dumpsys window windows',check=False).split('Window #')[1:]:
+            head=block.split('\n',1)[0]
+            frame=re.search(r'\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]',block)
+            if 'PopupWindow' in head and frame:found.append([int(n) for n in frame.groups()])
+        return found
+    def press(paragraph,index,fraction,hold=900):
+        left,top,right,bottom=letter(paragraph,index)
+        point=[left+(right-left)*fraction,(top+bottom)/2]
+        x,y=screen(point)
+        hit=js("""(el=>el&&[el.nodeName,el.textContent.slice(0,14),getComputedStyle(el).userSelect])(r.elementFromPoint("""+f'{point[0]},{point[1]}))')
+        before=js(selections)
+        scroll=js("r.querySelector('#viewport').scrollTop")
+        p.dom('(window.__touchLog.length=0,true)')
+        began=time.monotonic()
+        p.sh(f'input swipe {x} {y} {x} {y} {hold}',timeout=12)
+        held=round((time.monotonic()-began)*1000)
+        until=time.monotonic()+4
+        text=''
+        while not text and time.monotonic()<until:
+            time.sleep(.3)
+            text=js(selected)
         time.sleep(.6)
         text=js(selected)
-        assert 1<=len(text)<=4 and text in sentence,('Unexpected long press selection',text)
+        print('Long press',json.dumps({'char':[paragraph,index,fraction],'box':[left,top,right,bottom],'css':point,'screen':[x,y],
+            'hit':hit,'hold':hold,'commandMs':held,'before':before,'after':js(selections),
+            'scroll':[scroll,js("r.querySelector('#viewport').scrollTop")],'popups':popups(),
+            'events':p.dom('window.__touchLog.slice(0,24)')},ensure_ascii=False),flush=True)
         return text
+    def clear_selection():
+        left,top,right,bottom=letter(2,8)
+        x,y=screen([(left+right)/2,(top+bottom)/2])
+        p.sh(f'input tap {x} {y}')
+        room_wait('!'+selected)
+        time.sleep(.6)
+    def long_press():
+        text=press(0,0,.25)
+        if '霁' not in text:
+            capture('334-press-failed')
+            for spot in ((0,0,.25,1800),(1,3,.25,900)):press(*spot)
+        assert '霁' in text and len(text)<=4 and text in sentence,('Unexpected long press selection',text)
+        return text
+    # The exact middle is where the first walkthrough pressed. Print it, whichever side it lands on.
+    middle=press(0,0,.5)
+    capture('334-press-middle')
+    clear_selection()
     word=long_press()
-    popups=[line for line in p.sh('dumpsys window windows',check=False).splitlines() if 'Window #' in line and 'PopupWindow' in line]
-    print('Long press selected',word,'system popups for handles and toolbar',len(popups),flush=True)
+    print('Long press in the middle selected',middle or 'nothing','and in the left part',word,flush=True)
     capture('334-long-press')
-    # Drag the end handle by three characters. The handle hangs below and right of the selection.
+    # Drag the end handle by three characters. Aim at its real window, else just below the selection.
+    left,top,right,bottom=letter(0,len(word)-1)
+    end=screen([right,bottom])
+    handles=[f for f in popups() if f[2]-f[0]<160 and f[3]-f[1]<160 and f[0]-8<=end[0]<=f[2]+8 and abs(f[1]-end[1])<40]
+    spots=[((f[0]+f[2])//2,(f[1]+f[3])//2) for f in sorted(handles,key=lambda f:-f[0])[:1]]
+    spots+=[screen([right+dx,bottom+dy]) for dx,dy in ((11,11),(6,16))]
+    distance=round(3*(right-left)*(surface[2]-surface[0])/p.dom('innerWidth'))
     longer=word
-    for offset in ((11,11),(6,16)):
-        left,top,right,bottom=letter(0,len(longer)-1)
-        x,y=screen([right+offset[0],bottom+offset[1]])
-        distance=round(3*(right-left)*(surface[2]-surface[0])/p.dom('innerWidth'))
+    for x,y in spots:
         p.sh(f'input swipe {x} {y} {x+distance} {y} 800',timeout=12)
         time.sleep(.8)
         longer=js(selected)
-        print('Handle drag from',(x,y),'by',distance,'selected',longer,flush=True)
-        if len(longer)>len(word):break
+        print('Handle drag from',(x,y),'by',distance,'end of selection',end,'selected',longer,'handle windows',handles,flush=True)
+        if longer!=word:break
     assert longer.startswith(word) and len(longer)>len(word) and (sentence+rest).startswith(longer),('Selection handle did not extend',longer)
     chapter(1)
     capture('334-handle')
     # Clear it by touching another paragraph, then select the one character again.
-    left,top,right,bottom=letter(2,8)
-    x,y=screen([(left+right)/2,(top+bottom)/2])
-    p.sh(f'input tap {x} {y}')
-    room_wait('!'+selected)
-    time.sleep(.6)
+    clear_selection()
     word=long_press()
     click('#reader-companion',room=True)
     room_wait(field(quote_label)+'?.value==='+json.dumps(word))
