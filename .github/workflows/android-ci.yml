@@ -11,7 +11,7 @@ on:
         description: Published upgrade path on the isolated verification branch
         type: choice
         default: all
-        options: [all, manual-533, auto-533, auto-541, auto-542]
+        options: [all, manual-533, auto-533, auto-541, auto-542, auto-535]
 concurrency:
   group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -1023,6 +1023,7 @@ jobs:
           for version in "$SOURCE_VERSION" 5.4.3; do
             case "$version" in
               5.3.3) code=50303; sha=bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0 ;;
+              5.3.5) code=50305; sha=59318c888c904184e8030f265bedbe2eda692871628db7a8691ca725c698b803 ;;
               5.4.1) code=50401; sha=55716107561a5bc0e2f9ba33098b17355c648ea0f4b32fbce71f1f59994575d0 ;;
               5.4.2) code=50402; sha=520a2da785f8181022b91f85e67cb9e3731afaf27a963d4ded202760b07a95b7 ;;
               5.4.3) code=50403; sha=92dc21c0ecf435c15247d44f6b0be7164062c77fa68ee54fe16e644d733e00bb ;;
@@ -1088,5 +1089,14 @@ jobs:
     timeout-minutes: 15
     env:
       SOURCE_VERSION: '5.4.2'
+      UPDATE_MODE: auto
+    steps: *published-steps
+
+  published-in-app-update-535:
+    if: github.ref == 'refs/heads/codex/verify-official-542' && github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.3' && (inputs.route == 'all' || inputs.route == 'auto-535')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_VERSION: '5.3.5'
       UPDATE_MODE: auto
     steps: *published-steps

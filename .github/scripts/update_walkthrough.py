@@ -435,13 +435,13 @@ def published(path, checksum, mode="auto"):
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
     OUT.mkdir(parents=True, exist_ok=True)
     source = Path(path).stem.removeprefix("haoduoyu-android-")
-    code = {"5.3.3": 50303, "5.4.1": 50401, "5.4.2": 50402}[source]
+    code = {"5.3.3": 50303, "5.3.5": 50305, "5.4.1": 50401, "5.4.2": 50402}[source]
     assert mode == "auto" or (source == "5.3.3" and mode == "manual")
     manual = mode == "manual"
     print("Published upgrade", source, mode, flush=True)
     target = Path(checksum).read_text().strip()
     assert re.fullmatch("[0-9a-f]{64}", target)
-    # 5.4.1 and 5.4.2 register the update UI only during normal foreground startup.
+    # 5.3.5, 5.4.1 and 5.4.2 register the update UI only during normal foreground startup.
     # Prove the emulator's private resolver is in effect BEFORE installing.
     assert shell("getprop ro.hardware") in {"ranchu", "goldfish"}
     shell("svc wifi enable")
