@@ -64,6 +64,43 @@ async function homeRead(incoming,who,round) {
   }
 }
 `;
+// The reader companion may send one question. A fixed synthetic desk answers it here.
+const readerFixture=String.raw`
+const {readingQuestion}=process.env.NAVIGATION_WEB==='334'?await load('reading/question.mjs'):{};
+const readerSample={title:'浮生六记',chapterTitle:'第一回 雨后小院',quote:'霁，是雨停以后天色转晴。',
+  answer:'「霁」读 jì，指雨雪停止、天空放晴。这是合成回答，只供走查。'};
+let readerAsked;
+async function readerAsk(incoming) {
+  const headers=incoming.headers;
+  if(readerAsked || !readingQuestion || !syntheticSession || headers.origin!==origin || headers['x-public-business']!=='1' ||
+     headers['x-buddy-chat']!=='1' || headers['x-buddy-grant']!=='synthetic' ||
+     headers['content-type']!=='application/json' || headers.authorization)return;
+  const chunks=[];
+  for await(const chunk of incoming)chunks.push(chunk);
+  const body=JSON.parse(Buffer.concat(chunks)),{id,model,title,chapterTitle,quote,question}=body;
+  // Only the selected sentence, its location and the lookup question. No thoughts, notes or history.
+  if(Object.keys(body).sort().join()!=='chapterTitle,id,model,question,quote,title' ||
+     typeof id!=='string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || model!=='cli-astra' ||
+     title!==readerSample.title || chapterTitle!==readerSample.chapterTitle || quote!==readerSample.quote)return;
+  const word=/^「(.{1,4})」怎么读、什么意思、在这句里怎么讲？$/u.exec(question)?.[1];
+  if(!word?.includes('霁') || !quote.includes(word))return;
+  const text=readingQuestion(body);
+  if(!text)return;
+  readerAsked={id,model,session:syntheticSession,reads:0};
+  return {op:'ask',text,data:{message:{id,model,role:'me',state:'queued',text}}};
+}
+function readerReply(headers,query) {
+  if(headers['x-public-business']!=='1' || headers['x-buddy-chat']!=='1')return;
+  if(!query.size)return {grant:'synthetic',models:['cli-astra','cli-opus']};
+  if([...query.keys()].join()!=='id' || headers['x-buddy-grant']!=='synthetic')return;
+  const id=query.get('id');
+  if(readerAsked?.id!==id || readerAsked.session!==syntheticSession)return {id,found:false};
+  const {model}=readerAsked;
+  // The first receipt is still being worked on. The page must ask again for the answer.
+  return readerAsked.reads++?{id,found:true,model,state:'done',answer:readerSample.answer,at:new Date().toISOString()}
+    :{id,found:true,model,state:'taken'};
+}
+`;
 const mock=`
     // Reject and record every other API write before the in-process Worker.
     if((url.pathname.startsWith('/api/') || url.pathname.startsWith('/reading/')) && incoming.method!=='GET') {
@@ -74,9 +111,11 @@ const mock=`
       let view;
       if(who && incoming.method==='POST' && incoming.url===path) {
         try {view=await homeRead(incoming,who,round);} catch { /* reject malformed envelopes without logging their contents */ }
+      } else if(path==='/api/v1/buddy/chat/reader' && incoming.method==='POST' && incoming.url===path) {
+        try {view=await readerAsk(incoming);} catch { /* same rule for a malformed question */ }
       }
       if(!view) {outgoing.writeHead(405);outgoing.end();return;}
-      Object.assign(call,{status:200,op:view.op,round});
+      Object.assign(call,{status:200,op:view.op,round,text:view.text});
       outgoing.writeHead(200,{'content-type':'application/json','cache-control':'private, no-store'});
       outgoing.end(JSON.stringify({data:view.data}));return;
     }
@@ -86,12 +125,21 @@ const mock=`
     }
     // Only the book body is a fixture. No real book requests, cloud drive or credentials.
     if (url.pathname.startsWith('/api/reading/public/')) {
-      if (!syntheticSession || incoming.method!=='GET' || url.pathname!=='/api/reading/public/lib-24264'
+      const companionBook=url.pathname==='/api/reading/public/lib-25192';
+      if (!syntheticSession || incoming.method!=='GET' || !(companionBook || url.pathname==='/api/reading/public/lib-24264')
           || !incoming.headers['x-reading-owner'] || incoming.headers['x-reading-layout']!=='local') {
         outgoing.writeHead(403); outgoing.end(); return;
       }
       calls.push({method:'GET',path:url.pathname,synthetic:true});
       outgoing.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'private, no-store'});
+      // A separate, longer book for the companion. The original three short chapters stay unchanged.
+      if (companionBook) {
+        outgoing.end(['第一回 雨后小院','霁，是雨停以后天色转晴。檐下的水滴慢慢停了。',
+          '院里的猫踩着湿石板走来，又在窗台边坐下。','这里只验证客户端阅读，不是原著正文。','第二回 山路来信',
+          ...Array.from({length:20},(_,i)=>'合成随笔第 '+(i+1)+' 段。山路绕过竹林，溪水在石头间慢慢流过，远处有人推着小车往桥边走去。'),
+          '第三回 灯下','合成试读末段。灯下只剩翻书的声音。'].join('\\n'));
+        return;
+      }
       outgoing.end([
         '第一回 湖上来信','合成试读首段。午后风停，白帆绕过长堤。','这里只验证客户端阅读，不是原著正文。',
         '第二回 长桥相逢','合成续读段落。岸边柳树下，有人提着竹篮。','桥那头的旧书铺亮起了灯。',
@@ -123,6 +171,10 @@ const mock=`
           data.chats={aya:aya.chat,erha:erha.chat};
         }
       }
+      else if (path==='/api/v1/buddy/chat/reader') {
+        data=readerReply(incoming.headers,url.searchParams);
+        if(!data) { outgoing.writeHead(403);outgoing.end();return; }
+      }
       else if (Object.hasOwn(agents,name)) data={...base,model:name,can:{[name]:''},desk:{on:{[name]:'all'}},
         chats:{[name]:{epoch:1,messages:[row(name==='agent-aya'?'合成阿雅消息':'合成二哈消息')]}}};
       else if (path==='/api/v1/buddy/chat/cli-opus') data={device:'allowed',grant:'synthetic',model:name,
@@ -153,7 +205,7 @@ globalThis.fetch=(input,init)=>{
 };
 `;
 const seed=`
-${homeFixture}
+${homeFixture}${readerFixture}
 Object.assign(environment,{RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomUUID()+randomUUID()});
 for(const [id,date,title,body,fingerprint] of [
   ['may-6','2026-05-06','五月漫步','合成五月日记，湖面有风。','b'],
@@ -173,7 +225,7 @@ for(const [week,markdown] of [
   }),{...environment,LOGIN_REQUIRED:'1'});
   if(!weeklySeed.ok)throw Error('Synthetic weekly seed returned '+weeklySeed.status);
 }
-if(process.env.NAVIGATION_WEB==='333'){
+if(process.env.NAVIGATION_WEB==='334'){
   // Report connectivity only. Let the actual Worker decide eligibility and the pause reason.
   environment.aiResourceBridge={async list(context) {
     return context.owner===owner?[{kind:'cli',owner,provider:'openai',model:'gpt-demo',reported:true,checkedAt:Date.now()}]:[];
@@ -212,7 +264,7 @@ const final=source.replace("    if (url.pathname.startsWith('/api/')) {",mock+" 
   .replace('      calls.push({method: incoming.method',`      if(url.pathname==='/api/v1/recordings/enabled' && result.ok){
         const flag=await result.clone().json();flag.data.historyRecordings=true;result=Response.json(flag);
       }
-      if(url.pathname==='/api/v1/ai-providers' && result.ok && syntheticSession && process.env.NAVIGATION_WEB==='333'){
+      if(url.pathname==='/api/v1/ai-providers' && result.ok && syntheticSession && process.env.NAVIGATION_WEB==='334'){
         // Simulate a previously selected automatic mode in the GET DTO only. Never save settings.
         const dto=await result.json(),bodyFeature=dto.data.features.find(f=>f.id==='body');
         if(bodyFeature.automatic.next!==null || bodyFeature.now!==null || !bodyFeature.automatic.reason)

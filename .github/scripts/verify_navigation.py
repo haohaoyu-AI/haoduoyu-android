@@ -140,7 +140,7 @@ def check_reading():
         assert p.PKG in p.sh('dumpsys window | grep mCurrentFocus')
     def chapter(number,phrase):
         room_wait("r.querySelector('#reader')?.getClientRects().length && r.querySelector('#current')?.textContent==='红楼梦' && "
-                  f"r.querySelector('#text .kicker')?.textContent==='第 {number} / 3 节' && "
+                  f"r.querySelector('#text .kicker')?.textContent.split(' · 选字后')[0]==='第 {number} / 3 节' && "
                   f"r.querySelector('#text p')?.innerText.includes('{phrase}') && r.querySelector('#text p').getClientRects().length")
     assert p.dom("document.querySelector('.mobile-bar .reading-entry')?.innerText.trim()==='书房'")
     click(entry)
@@ -170,7 +170,7 @@ def check_reading():
     print('Reading input after submit',input_state(),flush=True)
     assert book_requests()==0
     capture('search')
-    print(f'PASS actual APK {apk_version}, web {333 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
+    print(f'PASS actual APK {apk_version}, web {334 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
     tap('#books .open')
     chapter(1,'合成试读首段')
     assert book_requests()==1
@@ -716,6 +716,339 @@ def check_home_buddy():
         .every(k=>!(/合成近况|合成提问|Aster-|Pine-/).test(localStorage.getItem(k)))""")
     print('PASS reopened with changed models, efforts, activity and sealed messages, no stale or duplicate rows',flush=True)
 
+READER_ASK='/api/v1/buddy/chat/reader'
+
+def check_companion():
+    """334: the reading companion, on its own synthetic book, with real Android touches."""
+    entry='.mobile-bar .reading-entry'
+    title,first_chapter='浮生六记','第一回 雨后小院'
+    sentence,rest='霁，是雨停以后天色转晴。','檐下的水滴慢慢停了。'
+    thought='雨停了，心里也亮起来。合成感悟，还没保存'
+    quote_label,question_label,thought_label='书中原文','我的问题','我的感悟'
+    panel="r.querySelector('.companion[open]')"
+    def js(expr):
+        return p.dom('(r=>'+expr+')('+root+')')
+    def room_wait(expr):
+        wait('((r)=>r && ('+expr+'))('+root+')')
+    def named(label,within='.companion[open]'):
+        return "[...r.querySelectorAll("+json.dumps(within+' button')+")].find(n=>n.textContent==="+json.dumps(label)+" && n.getClientRects().length)"
+    def field(label):
+        return "[...r.querySelectorAll('.companion[open] label')].find(n=>n.firstChild?.textContent==="+json.dumps(label)+")?.querySelector('textarea')"
+    def screen(pt):
+        x,y,w,h=surface
+        scale=(w-x)/p.dom('innerWidth')
+        spot=round(x+pt[0]*scale),round(y+pt[1]*scale)
+        assert x<=spot[0]<w and y<=spot[1]<h,(pt,spot,surface)
+        return spot
+    def tap(expr,name):
+        # Controls in the panel have no ids. Find them by label, then touch their real hit target.
+        until=time.monotonic()+12
+        pt=None
+        while not pt and time.monotonic()<until:
+            pt=js("""(el=>{
+                if(!el || el.disabled || !el.getClientRects().length)return null;
+                const center=()=>{
+                    const b=el.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+                    return el.contains(r.elementFromPoint(x,y)) ? [x,y] : null;
+                };
+                const now=center();
+                if(now)return now;
+                el.scrollIntoView({block:'center',behavior:'instant'});
+                return center();
+            })("""+expr+')')
+            if not pt:time.sleep(.3)
+        assert pt,('No reachable control',name)
+        x,y=screen(pt)
+        print('tap',name,x,y,flush=True)
+        p.sh(f'input tap {x} {y}',timeout=12)
+        time.sleep(.85)
+    def in_view(expr):
+        # Fully inside both the panel and the visible page, and hittable, without scrolling to it.
+        return js("""(el=>{
+            const d=el?.closest('dialog').getBoundingClientRect(),b=el?.getBoundingClientRect();
+            if(!b?.height)return null;
+            const inside=b.top>=Math.max(d.top,0)-1 && b.bottom<=Math.min(d.bottom,visualViewport.height)+1 && b.left>=-1 && b.right<=innerWidth+1;
+            return {top:b.top,bottom:b.bottom,panel:[d.top,d.bottom],viewport:visualViewport.height,
+                shown:inside && el.contains(r.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+        })("""+expr+')')
+    def writes():
+        return [c for c in p.fixture_calls() if c['method']!='GET' and c['path']!='/api/v1/todo-carry']
+    def session_checks():
+        return sum(c['path']=='/api/reading/session' for c in p.fixture_calls())
+    def chapter(number):
+        room_wait("!r.querySelector('#reader').hidden && r.querySelector('#current').textContent==="+json.dumps(title)+
+                  " && !r.querySelector('#reader-companion').disabled && "
+                  f"r.querySelector('#text .kicker')?.textContent.split(' · 选字后')[0]==='第 {number} / 3 节'")
+    def place():
+        # Wait for the fling and the page's own delayed progress save to finish.
+        time.sleep(1.2)
+        read="[r.querySelector('#text .kicker').textContent.split(' · 选字后')[0],r.querySelector('#percent').textContent,r.querySelector('#viewport').scrollTop]"
+        before=js(read)
+        until=time.monotonic()+8
+        while time.monotonic()<until:
+            time.sleep(.4)
+            now=js(read)
+            if now==before:return now
+            before=now
+        raise AssertionError(('Reader still scrolling',before))
+    def same_place(expected,stage):
+        actual=place()
+        print('Reading place',stage,expected,actual,flush=True)
+        assert actual[:2]==expected[:2] and abs(actual[2]-expected[2])<4,(stage,expected,actual)
+    def drafts():
+        return p.dom("Object.keys(localStorage).filter(k=>k.startsWith('hdy-reader-draft:')).length")
+    def hide_keyboard():
+        assert ime_shown()
+        android_back()
+        wait('visualViewport.height>='+str(height-4))
+        assert not ime_shown()
+    def write_thought():
+        tap(field(thought_label),thought_label)
+        wait('visualViewport.height<'+str(height-80))
+        room_wait('r.activeElement==='+field(thought_label))
+        p.web_command('Input.insertText',{'text':thought})
+        room_wait(field(thought_label)+'?.value==='+json.dumps(thought))
+        hide_keyboard()
+    def thought_kept():
+        room_wait("!r.querySelector('[data-checking]') && "+field(thought_label)+'?.value==='+json.dumps(thought))
+        assert js(panel+'.getClientRects().length>0')
+    def leave_app():
+        p.sh('input keyevent KEYCODE_HOME')
+        until=time.monotonic()+15
+        while p.PKG in p.sh('dumpsys window | grep mCurrentFocus',check=False):
+            assert time.monotonic()<until,'Application stayed in the foreground'
+            time.sleep(.4)
+        time.sleep(2)
+    def return_to_app():
+        # The launcher icon intent, without the fixture extra, so the page is not reloaded.
+        p.sh(f'am start-activity -W -n {p.PKG}/{p.LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER')
+        until=time.monotonic()+15
+        while p.PKG not in p.sh('dumpsys window | grep mCurrentFocus',check=False):
+            assert time.monotonic()<until,'Application did not return to the foreground'
+            time.sleep(.4)
+        time.sleep(1.2)
+        assert p.sh('pidof '+p.PKG).strip()==ready_pid
+        assert p.dom('performance.timeOrigin')==document
+
+    click('.mobile-nav [data-nav="todos"]')
+    visible('#todo-main')
+    height,document=p.dom('[visualViewport.height,performance.timeOrigin]')
+    assert not any(c['path']==READER_ASK for c in p.fixture_calls())
+    before=len(writes())
+    click(entry)
+    room_wait("r.querySelectorAll('#books .open').length===43 && !r.querySelector('#query').disabled")
+    click('#query',room=True)
+    room_wait("r.activeElement===r.querySelector('#query')")
+    p.web_command('Input.insertText',{'text':title})
+    click('#search button',room=True)
+    room_wait("r.querySelectorAll('#books .open').length===1 && r.querySelector('#books .open strong').innerText==="+json.dumps(title))
+    wait('visualViewport.height>='+str(height-4))
+    click('#books .open',room=True)
+    chapter(1)
+
+    # Real long press on the first character. Its neighbours are the paragraph start and a comma.
+    selected="((s)=>s?.rangeCount?s.getRangeAt(0).toString():'')(r.getSelection?.()||window.getSelection())"
+    def letter(paragraph,index):
+        return js("""((node,i)=>{
+            const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1);
+            const b=range.getBoundingClientRect();return [b.left,b.top,b.right,b.bottom];
+        })(r.querySelectorAll('#text p')["""+str(paragraph)+'].firstChild,'+str(index)+')')
+    def long_press():
+        left,top,right,bottom=letter(0,0)
+        x,y=screen([(left+right)/2,(top+bottom)/2])
+        p.sh(f'input swipe {x} {y} {x} {y} 900',timeout=12)
+        room_wait(selected+".includes('霁')")
+        time.sleep(.6)
+        text=js(selected)
+        assert 1<=len(text)<=4 and text in sentence,('Unexpected long press selection',text)
+        return text
+    word=long_press()
+    popups=[line for line in p.sh('dumpsys window windows',check=False).splitlines() if 'Window #' in line and 'PopupWindow' in line]
+    print('Long press selected',word,'system popups for handles and toolbar',len(popups),flush=True)
+    capture('334-long-press')
+    # Drag the end handle by three characters. The handle hangs below and right of the selection.
+    longer=word
+    for offset in ((11,11),(6,16)):
+        left,top,right,bottom=letter(0,len(longer)-1)
+        x,y=screen([right+offset[0],bottom+offset[1]])
+        distance=round(3*(right-left)*(surface[2]-surface[0])/p.dom('innerWidth'))
+        p.sh(f'input swipe {x} {y} {x+distance} {y} 800',timeout=12)
+        time.sleep(.8)
+        longer=js(selected)
+        print('Handle drag from',(x,y),'by',distance,'selected',longer,flush=True)
+        if len(longer)>len(word):break
+    assert longer.startswith(word) and len(longer)>len(word) and (sentence+rest).startswith(longer),('Selection handle did not extend',longer)
+    chapter(1)
+    capture('334-handle')
+    # Clear it by touching another paragraph, then select the one character again.
+    left,top,right,bottom=letter(2,8)
+    x,y=screen([(left+right)/2,(top+bottom)/2])
+    p.sh(f'input tap {x} {y}')
+    room_wait('!'+selected)
+    time.sleep(.6)
+    word=long_press()
+    click('#reader-companion',room=True)
+    room_wait(field(quote_label)+'?.value==='+json.dumps(word))
+    assert js(field(quote_label)+'.readOnly') and js(field(thought_label)+".value===''")
+    assert js(panel+'.scrollWidth<='+panel+'.clientWidth')
+    capture('334-panel')
+    print('PASS real long press, end handle extends the selection, companion button takes the selected text',word,flush=True)
+
+    question='「'+word+'」怎么读、什么意思、在这句里怎么讲？'
+    tap(named('查字'),'查字')
+    room_wait(field(question_label)+'?.value==='+json.dumps(question)+' && !'+named('发送问题')+'?.disabled')
+    send=in_view(named('发送问题'))
+    print('Send button after lookup',send,flush=True)
+    capture('334-lookup')
+    assert send and send['shown'],send
+    model="r.querySelector('.companion-ask select')"
+    assert js(model+".value==='cli-astra' && "+model+'.options.length===2')
+    summary="r.querySelector('.companion-preview summary')"
+    assert js(summary+'.textContent')=='将发送：所在句子和这个问题'
+    assert js("!r.querySelector('.companion-preview').open && "+panel+".innerText.includes('不使用 API')")
+
+    tap(field(question_label),question_label)
+    wait('visualViewport.height<'+str(height-80))
+    assert ime_shown()
+    time.sleep(.8)
+    shown=[in_view(field(question_label)),in_view(named('发送问题'))]
+    print('Question and send with the Android keyboard',shown,flush=True)
+    capture('334-keyboard')
+    assert all(box and box['shown'] for box in shown),shown
+    hide_keyboard()
+    assert js(field(question_label)+'.value')==question
+    print('PASS question field and send button visible and tappable above the Android keyboard',flush=True)
+
+    tap(summary,'将发送')
+    preview=js("r.querySelector('.companion-preview[open] p').textContent")
+    for part in ('书名：'+title,'章节：'+first_chapter,sentence,'问题：'+question):
+        assert part in preview,('Missing from preview',part)
+    assert rest not in preview and '合成随笔' not in preview and '\\n' not in preview
+    capture('334-preview')
+    assert not any(c['path']==READER_ASK and c['method']!='GET' for c in p.fixture_calls()),'Sent before the owner tapped send'
+    tap(named('发送问题'),'发送问题')
+    answer="r.querySelector('.companion-answer')"
+    room_wait(answer+"?.textContent.includes('这是合成回答，只供走查。')")
+    time.sleep(.5)
+    text=js(answer+'.textContent')
+    assert text.startswith('AI 整理 · Codex · GPT-6.3 Astra · ') and '（北京时间）\n「霁」读 jì' in text,text
+    sent=[c for c in p.fixture_calls() if c['path']==READER_ASK and c['method']!='GET']
+    assert len(sent)==1 and sent[0].get('op')=='ask' and sent[0]['text']==preview,('Preview differs from the sent text',len(sent))
+    assert js(field(quote_label)+'.value')==word and js(field(thought_label)+'.value')==''
+    shown=in_view(answer)
+    print('Answer position',shown,flush=True)
+    capture('334-answer')
+    assert shown and shown['shown'],shown
+    print('PASS lookup, exact preview, one send by the owner, answer after a pending receipt',flush=True)
+
+    tap(named('存为笔记'),'存为笔记')
+    room_wait("r.querySelectorAll('.companion[open] article').length===1")
+    note=js("[r.querySelector('article blockquote').textContent,...[...r.querySelectorAll('.companion[open] article p')].map(n=>n.textContent)]")
+    assert note==[word,'我的问题 · '+question,text],note
+    source="r.querySelector('.companion[open] .companion-source')"
+    assert js(source+'.textContent')=='《'+title+'》 · 沈复 · '+first_chapter
+    assert drafts()==0
+    capture('334-note')
+    print('PASS answer saved as one local note with its question, source and model time',flush=True)
+
+    # Tick the shared-notes box, review, then cancel. Nothing may leave the device.
+    count=len(writes())
+    agree="r.querySelector('.companion[open] article input[type=checkbox]')"
+    assert js('!'+agree+'.checked && '+named('预览入库')+'.disabled')
+    tap(agree,'选入生活碎碎念')
+    room_wait(agree+'.checked && !'+named('预览入库')+'.disabled')
+    tap(named('预览入库'),'预览入库')
+    confirm="r.querySelector('.companion-confirm')"
+    room_wait(confirm+"?.innerText.includes('确认将以下内容存进生活碎碎念？')")
+    assert js(confirm+".innerText.includes('《"+title+"》')")
+    capture('334-confirm')
+    tap(named('取消','.companion-confirm'),'取消')
+    room_wait('!'+confirm)
+    time.sleep(1.5)
+    assert len(writes())==count and not any('/note-entries' in c['path'] for c in writes()),'Cancelled note still wrote'
+    assert js(agree+'.checked && !'+panel+".innerText.includes('已入库')")
+    print('PASS ticking, reviewing and cancelling leaves no write request',flush=True)
+    android_back()
+    room_wait('!'+panel)
+    chapter(1)
+
+    # Read on, jump to the note's source, then return to the same place.
+    click('#next',room=True)
+    chapter(2)
+    p.sh('input swipe 360 1150 360 750 700')
+    here=place()
+    room_wait("r.querySelector('#viewport').scrollTop>60 && r.querySelector('#viewport').scrollTop<r.querySelector('#viewport').scrollHeight-r.querySelector('#viewport').clientHeight-20")
+    capture('334-before-source')
+    click('#reader-companion',room=True)
+    room_wait(field(quote_label)+"?.value===''")
+    tap(named('本书笔记'),'本书笔记')
+    tap(source,'笔记出处')
+    chapter(1)
+    located="r.querySelector('#text p[data-located]')"
+    room_wait('!'+panel+' && '+located+'?.textContent.startsWith('+json.dumps(sentence)+") && r.querySelector('#return-position')?.getClientRects().length && r.querySelector('#continue-here')?.getClientRects().length")
+    capture('334-source')
+    click('#return-position',room=True)
+    chapter(2)
+    room_wait("r.querySelector('#review-location').hidden")
+    same_place(here,'after the source')
+    capture('334-source-return')
+    click('#back',room=True)
+    room_wait("r.querySelectorAll('#books .open').length===1 && r.querySelector('#books .open').getClientRects().length")
+    click('#books .open',room=True)
+    chapter(2)
+    same_place(here,'reopened from saved progress')
+    print('PASS note source opens the original paragraph, return button and saved progress unchanged',flush=True)
+
+    # An unsaved thought survives the background, then an offline return that locks the room.
+    click('#reader-companion',room=True)
+    room_wait(field(quote_label)+"?.value===''")
+    write_thought()
+    assert drafts()==1
+    capture('334-draft')
+    checks=session_checks()
+    leave_app()
+    return_to_app()
+    thought_kept()
+    assert session_checks()>checks,'The page never noticed the background'
+    capture('334-draft-foreground')
+    print('PASS unsaved thought intact after Home and return, same document',flush=True)
+    leave_app()
+    p.set_network(False)
+    try:
+        return_to_app()
+        # The room cannot confirm the sign-in offline, so it covers all book and note text.
+        room_wait("r.querySelector('#library.locked')?.innerText.includes('请先登录好多鱼，再打开书房')")
+        assert js('!'+panel+" && !r.querySelector('#reading-app').textContent.includes("+json.dumps(thought)+')')
+        assert drafts()==1
+        capture('334-draft-offline')
+    finally:
+        p.set_network(True)
+    click('#library.locked button',room=True)
+    wait("!document.querySelector('dialog.reading-room') && document.querySelector('#todo-main')?.getClientRects().length")
+    assert p.dom('performance.timeOrigin')==document
+    click(entry)
+    room_wait("r.querySelector('#resume .resume strong')?.textContent==="+json.dumps(title)+" && !r.querySelector('#shelf-companion').disabled")
+    click('#resume .resume',room=True)
+    chapter(2)
+    same_place(here,'after the offline return')
+    click('#reader-companion',room=True)
+    thought_kept()
+    assert js(panel+".innerText.includes('已恢复本机草稿')")
+    capture('334-draft-restored')
+    print('PASS offline return locks the room, the same unsaved thought is restored after reconnecting',flush=True)
+    # Discard only this synthetic draft before leaving.
+    android_back()
+    tap(named('放弃修改','.companion-confirm'),'放弃修改')
+    room_wait('!'+panel)
+    assert drafts()==0
+    click('#back',room=True)
+    click('#return-home',room=True)
+    wait("!document.querySelector('dialog.reading-room') && document.querySelector('#todo-main')?.getClientRects().length")
+    mine=writes()[before:]
+    assert [(c['method'],c['path'],c.get('op')) for c in mine]==[('POST',READER_ASK,'ask')],[(c['method'],c['path']) for c in mine]
+    assert not any(c['path'].startswith('/api/reading/drive') for c in p.fixture_calls())
+    print('PASS one synthetic question is the only companion write',flush=True)
+
 def check_notes_and_reports():
     # App + real packaged web code, isolated worker. All writes for these samples happened before boot.
     visible('#tp-list-priority .tp-timer[aria-label="开始专注：花市挑一束花"]')
@@ -770,12 +1103,12 @@ def check_notes_and_reports():
 def check_331():
     global ready_pid
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
-    assert ready_pid==p.test_webview.pid and probe('333')
+    assert ready_pid==p.test_webview.pid and probe('334')
     wait(f"window.HaoduoyuApp?.version==='{apk_version}' && document.querySelector('#todo-main')?.getClientRects().length")
     chrome,width,dpr=p.dom(r"[navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],innerWidth,devicePixelRatio]")
     assert chrome.startswith('Chrome/113.') and width==360 and dpr==2,(chrome,width,dpr)
     assert p.sh('wm size').strip().endswith('720x1600') and p.sh('wm density').strip().endswith('320')
-    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 333 loopback',flush=True)
+    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 334 loopback',flush=True)
     if full_331:
         # Reading returns to this same workbench before the original diary and buddy path.
         check_reading()
@@ -810,6 +1143,7 @@ def check_331():
     if full_331 and not errors:
         check_ai_resources()
         check_home_buddy()
+        check_companion()
     calls=p.fixture_calls()
     required=['/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha']
     if full_331:required.extend(['/api/v1/ai-providers','/api/v1/buddy/chat','/api/v1/buddy/chat/cli-opus'])
@@ -820,10 +1154,16 @@ def check_331():
     # Deny every non-GET device API call except validated, single-use synthetic home reads.
     # This also covers buddy sends, grants, AI settings, scores, summaries and Drive.
     views={(f'/api/v1/buddy/chat/{who}/home',n):[] for who in ('aya','erha') for n in (1,2)}
+    questions=0
     for c in calls:
         if c['method']=='GET':continue
         # The todo page has carried unfinished items forward on its own for months. The fixture denies that write.
         if c['method']=='POST' and c['path']=='/api/v1/todo-carry' and c.get('status')==405:continue
+        # The single reader question is the only synthetic send. The fixture accepted its exact fields.
+        if (full_331 and c['method']=='POST' and c['path']==READER_ASK and c.get('synthetic') is True and
+                c.get('status')==200 and c.get('op')=='ask'):
+            questions+=1
+            continue
         key=(c['path'],c.get('round'))
         valid=(full_331 and c['method']=='POST' and key in views and c.get('synthetic') is True and
                c.get('status')==200 and c.get('op') in ('start','read'))
@@ -833,14 +1173,15 @@ def check_331():
         for key,ops in views.items():
             assert ops and ops==['start','read']*(len(ops)//2),(key,ops)
             print('PASS sealed synthetic home round trips',key,len(ops)//2,flush=True)
-    assert p.dom('location.origin')==p.HOST and probe('333 finish')
-    print('PASS no buddy, authorization, AI, Drive, summary or score writes from device',flush=True)
-    if errors:raise ExceptionGroup('Web 333 Android walkthrough',errors)
+        assert questions==1,('Reader questions',questions)
+    assert p.dom('location.origin')==p.HOST and probe('334 finish')
+    print('PASS one synthetic reader question, no other buddy, note, authorization, AI, Drive, summary or score writes from device',flush=True)
+    if errors:raise ExceptionGroup('Web 334 Android walkthrough',errors)
 
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    build='333' if diary_buddy else '330' if reading else '329'
+    build='334' if diary_buddy else '330' if reading else '329'
     wait(f"document.querySelector('meta[name=haoduoyu-web-build]')?.content==='{build}'")
     time.sleep(3)
     surface=p.webview_box()
@@ -955,7 +1296,7 @@ def check():
 try:check()
 except Exception as error:
     if diary_buddy:
-        if probe('333 failure'):capture('failure')
+        if probe('334 failure'):capture('failure')
         raise
     if reading:
         print('Reading failure',type(error).__name__,flush=True)
