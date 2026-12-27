@@ -342,7 +342,7 @@ def before(apk):
 
 def after(apk, published):
     upgraded = start("this build", apk, False)
-    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.1", 50401, "first"), upgraded
+    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.2", 50402, "first"), upgraded
     assert (upgraded["first"], upgraded["uid"]) == (published["first"], published["uid"]), (published, upgraded)
     say(f"in-place upgrade: {published['name']} ({published['code']}) -> {upgraded['name']} ({upgraded['code']}), "
         "same uid and first install time, page storage kept")
