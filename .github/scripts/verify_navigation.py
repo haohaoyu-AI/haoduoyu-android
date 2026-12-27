@@ -76,7 +76,7 @@ def wait(expr):
                 print('CDP reconnect once, same device and package process',flush=True)
         time.sleep(.35)
     raise AssertionError((expr,'connection errors',failures))
-root="document.querySelector('dialog.reading-room[open] > div:last-child')?.shadowRoot"
+root="document.querySelector('dialog.reading-room[open] > .reading-host')?.shadowRoot"
 def click(sel,room=False):
     scope=root if room else 'document'
     wait(scope+'?.querySelector('+json.dumps(sel)+')?.getClientRects().length')
@@ -170,7 +170,7 @@ def check_reading():
     print('Reading input after submit',input_state(),flush=True)
     assert book_requests()==0
     capture('search')
-    print(f'PASS actual APK {apk_version}, web {331 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
+    print(f'PASS actual APK {apk_version}, web {332 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
     tap('#books .open')
     chapter(1,'合成试读首段')
     assert book_requests()==1
@@ -578,18 +578,65 @@ def check_update_entry():
     capture('about-update-543')
     print('PASS released app Settings, About, app update card, installed version',apk_version,'Check updates reachable without tap',flush=True)
 
+def check_notes_and_reports():
+    # App + real packaged web code, isolated worker. All writes for these samples happened before boot.
+    visible('#tp-list-priority .tp-timer[aria-label="开始专注：花市挑一束花"]')
+    visible('#tp-list-priority .tp-star[aria-pressed="true"]')
+    link='#tp-list-priority [data-note-origin-for] button'
+    visible(link)
+    capture('332-star')
+    click(link)
+    wait("document.querySelector('.nw-sheet .nw-original mark')?.textContent==='今天去花市挑一束花。'")
+    capture('332-original')
+    android_back()
+    wait("!document.querySelector('#overlay .nw-sheet')")
+    click('.mobile-nav [data-nav="notes"]')
+    progress='#notes-entry-list [data-nw-progress]'
+    visible(progress)
+    wait("document.querySelector('#notes-entry-list [data-nw-progress]')?.innerText==='待办 0/2'")
+    click(progress)
+    wait("document.querySelectorAll('#notes-entry-list .nw-inline .nw-task').length===2")
+    assert p.dom("document.querySelector('#notes-entry-list .nw-inline').innerText.includes('给朋友寄书')")
+    capture('332-note')
+    click(progress)
+    click('#notes-entry-list [data-note-actions-for]:has([data-nw-progress]) button[data-nw-source]:not([data-nw-mode])')
+    visible('#overlay [data-nw-doc] [data-nw-select]')
+    assert p.dom("!document.querySelector('#overlay [data-nw-check]:checked')")
+    capture('332-phrases')
+    android_back()
+    wait("!document.querySelector('#overlay .nw-sheet')")
+    click('.mobile-nav [data-nav="ai-reports"]')
+    visible('[data-ai-row] summary')
+    assert p.dom("document.querySelectorAll('[data-ai-row]').length===1 && !document.querySelector('[data-ai-row][open]')")
+    click('[data-ai-row] summary')
+    wait("document.querySelector('[data-ai-row][open] .ai-report-markdown')?.innerText.includes('整理了三条阅读心得')")
+    capture('332-report')
+    click('[data-ai-range]')
+    wait("document.querySelectorAll('[data-ai-row]').length===2 && document.querySelector('#ai-reports').innerText.includes('上月书店走访')")
+    capture('332-months')
+    click('[data-ai-daily-tab="weekly"]')
+    visible('.ai-weekly-note')
+    assert p.dom("document.querySelector('.ai-weekly-note').innerText.includes('二哈')")
+    capture('332-weekly')
+    click('.mobile-nav [data-nav="todos"]')
+    visible('#todo-main')
+    assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/ideas/organize','/api/v1/todos/plan',
+        '/api/v1/ai-reports','/api/v1/review/reports','/api/v1/note-entries')) for c in p.fixture_calls())
+    print('PASS 332 focus shortcut, two tasks, exact quote, note picker, daily read, submission across months and weekly note',flush=True)
+
 def check_331():
     global ready_pid
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
-    assert ready_pid==p.test_webview.pid and probe('331')
+    assert ready_pid==p.test_webview.pid and probe('332')
     wait(f"window.HaoduoyuApp?.version==='{apk_version}' && document.querySelector('#todo-main')?.getClientRects().length")
     chrome,width,dpr=p.dom(r"[navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],innerWidth,devicePixelRatio]")
     assert chrome.startswith('Chrome/113.') and width==360 and dpr==2,(chrome,width,dpr)
     assert p.sh('wm size').strip().endswith('720x1600') and p.sh('wm density').strip().endswith('320')
-    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 331 loopback',flush=True)
+    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 332 loopback',flush=True)
     if full_331:
         # Reading returns to this same workbench before the original diary and buddy path.
         check_reading()
+        check_notes_and_reports()
     click('.mobile-nav [data-nav="diary"]')
     visible('#diary[data-mode=list]')
     print('PASS entered diary via mobile navigation',flush=True)
@@ -621,14 +668,14 @@ def check_331():
         if not reads:errors.append(AssertionError('No successful read '+path))
     assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/buddy','/api/v1/auth/buddy-chat-devices',
                    '/api/v1/assistant/monthly','/api/v1/assistant/weekly','/api/v1/daily-scores')) for c in calls)
-    assert p.dom('location.origin')==p.HOST and probe('331 finish')
+    assert p.dom('location.origin')==p.HOST and probe('332 finish')
     print('PASS no buddy, summary or score write requested from device',flush=True)
-    if errors:raise ExceptionGroup('Web 331 Android walkthrough',errors)
+    if errors:raise ExceptionGroup('Web 332 Android walkthrough',errors)
 
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    build='331' if diary_buddy else '330' if reading else '329'
+    build='332' if diary_buddy else '330' if reading else '329'
     wait(f"document.querySelector('meta[name=haoduoyu-web-build]')?.content==='{build}'")
     time.sleep(3)
     surface=p.webview_box()
@@ -743,7 +790,7 @@ def check():
 try:check()
 except Exception as error:
     if diary_buddy:
-        if probe('331 failure'):capture('failure')
+        if probe('332 failure'):capture('failure')
         raise
     if reading:
         print('Reading failure',type(error).__name__,flush=True)

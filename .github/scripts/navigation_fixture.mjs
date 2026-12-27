@@ -83,7 +83,8 @@ for(const [week,markdown] of [
   }),{...environment,LOGIN_REQUIRED:'1'});
   if(!weeklySeed.ok)throw Error('Synthetic weekly seed returned '+weeklySeed.status);
 }
-if(process.env.NAVIGATION_WEB==='331'){
+if(process.env.NAVIGATION_WEB==='332'){
+  await (await load('tests/workbench-navigation-seed.mjs')).seedNavigationExamples(worker,app,environment,session,day);
   // Give the existing Sunday diary an archive score only. Leave May 6 unscored,
   // and let the real local Worker return its normal empty daily score on May 10.
   await app.db.prepare("UPDATE matrix_drive_archive SET score=8 WHERE id='may-10' AND date='2026-05-10'").run();
