@@ -1,8 +1,12 @@
 """Isolated Android emulator. Use the released application and project fixture only."""
 import os,sys,time,json,subprocess
+from datetime import date,timedelta
 from pathlib import Path
+from urllib.request import urlopen
 import pwa_parity as p
 reading=sys.argv[2:]==['--reading']
+diary_buddy=sys.argv[2:]==['--diary-buddy']
+cold_screen=reading or diary_buddy
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 assert p.sh('getprop ro.kernel.qemu').strip()=='1' or p.sh('getprop ro.boot.qemu').strip()=='1'
 assert p.sh('getprop ro.hardware').strip() in ('ranchu','goldfish')
@@ -12,8 +16,8 @@ p.adb('reverse','tcp:8797','tcp:8797')
 p.adb('install','-r',sys.argv[1],timeout=180)
 assert 'versionName=5.4.1' in p.sh('dumpsys package '+p.PKG)
 # Same 360 dp width with the repository's lower pixel count from pwa_cold_start.py.
-p.sh('wm size 720x1600' if reading else 'wm size 1080x2400')
-p.sh('wm density 320' if reading else 'wm density 480')
+p.sh('wm size 720x1600' if cold_screen else 'wm size 1080x2400')
+p.sh('wm density 320' if cold_screen else 'wm density 480')
 p.sh(f'am start-activity -W -n {p.PKG}/{p.LAUNCHER} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER --es {p.EXTRA} {p.HOST}')
 ready_pid=None
 def probe(stage):
@@ -23,7 +27,7 @@ def probe(stage):
     mem=next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     counters=Path('/sys/fs/cgroup/memory.events')
     oom=[row for row in counters.read_text().splitlines() if row.startswith('oom_kill ')] if counters.exists() else []
-    print('Reading resource',stage,'QEMU state/RSS KiB',qemu,'free KiB',mem,oom,flush=True)
+    print('Emulator resource',stage,'QEMU state/RSS KiB',qemu,'free KiB',mem,oom,flush=True)
     phase='get-state'
     try:
         state=p.adb('get-state',timeout=10).strip()
@@ -33,11 +37,11 @@ def probe(stage):
         focused=p.PKG in p.sh('dumpsys window | grep mCurrentFocus',check=False,timeout=10)
         phase='keyboard'
         keyboard=p.sh('dumpsys input_method | grep mInputShown',check=False,timeout=10)
-        print('Reading device',stage,'adb',state,'pid',pid,'same pid',pid==ready_pid,
+        print('Emulator device',stage,'adb',state,'pid',pid,'same pid',pid==ready_pid,
               'foreground',focused,'IME shown','mInputShown=true' in keyboard,flush=True)
         return state=='device' and bool(pid) and pid==ready_pid
     except Exception as error:
-        print('Reading device',stage,'adb unavailable at',phase,type(error).__name__,flush=True)
+        print('Emulator device',stage,'adb unavailable at',phase,type(error).__name__,flush=True)
         return False
 
 def input_state():
@@ -58,14 +62,14 @@ def wait(expr):
             if p.dom("Boolean("+expr+")"):return
         except Exception as error:
             failures+=1
-            print('Reading wait',type(error).__name__,'attempt',failures,'attached',bool(ready_pid),flush=True)
+            print('WebView wait',type(error).__name__,'attempt',failures,'attached',bool(ready_pid),flush=True)
             # The WebView may still be starting before the first successful connection.
             # Later a lost control channel must not be reported as a focus timeout.
             if ready_pid:
                 if not probe('wait') or failures>1 or isinstance(error,RuntimeError):
                     raise
                 p.test_webview.socket.close()
-                print('Reading CDP reconnect once, same device and package process',flush=True)
+                print('CDP reconnect once, same device and package process',flush=True)
         time.sleep(.35)
     raise AssertionError((expr,'connection errors',failures))
 root="document.querySelector('dialog.reading-room[open] > div:last-child')?.shadowRoot"
@@ -85,6 +89,10 @@ def click(sel,room=False):
         el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
         return center();
     })("""+root+','+json.dumps(sel)+')') if room else p.visible_box(sel)
+    if diary_buddy and not pt:
+        # Allow an outgoing calendar body or a delayed layout pass to settle.
+        time.sleep(.4)
+        pt=p.visible_box(sel)
     assert pt,sel
     x,y,w,h=surface
     scale=(w-x)/p.dom('innerWidth')
@@ -94,7 +102,7 @@ def click(sel,room=False):
         print('Reading hit',input_state(),'surface',surface,'scale',scale,flush=True)
     print('tap',sel,tx,ty,flush=True)
     p.sh(f'input tap {tx} {ty}',timeout=12)
-    print('Reading input dispatched',sel,flush=True)
+    print('Android input dispatched',sel,flush=True)
     time.sleep(.85)
 def capture(name):
     Path('validation/pwa-parity/'+name+'.png').write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p'],timeout=12))
@@ -205,15 +213,15 @@ def check_week_tag(selector):
     hit_y,label_y,left,right,fits_x,fits_y=placement
     print('Sunday tag top offsets and edges relative to upper right',placement,flush=True)
     assert abs(hit_y)<=5 and abs(label_y)<=4 and left<0<right and fits_x and fits_y,placement
-def check_week_fullscreen():
+def check_summary_fullscreen():
     time.sleep(.35)
     bounds=p.dom("""(() => {
-      const modal = document.querySelector('.modal-backdrop:has(#weekly) .modal');
+      const modal = document.querySelector('.modal-backdrop:has(#weekly,#monthly) .modal');
       const r=modal.getBoundingClientRect();
       return [r.x,r.y,r.width,r.height,innerWidth,innerHeight,modal.scrollWidth<=modal.clientWidth];
     })()""")
     x,y,w,h,vw,vh,fits=bounds
-    print('Weekly modal and viewport, fits',bounds,flush=True)
+    print('Summary modal and viewport, fits',bounds,flush=True)
     assert max(abs(x),abs(y),abs(w-vw),abs(h-vh))<=2 and fits,bounds
 def image_ready(selector, expected):
     expression='document.querySelector('+json.dumps(selector)+')'
@@ -266,10 +274,298 @@ def check_buddy():
     wait("document.querySelector('#buddy-model-select')?.value==='cli-opus:high'")
     wait("document.querySelector('#buddy-chat-log')?.innerText.includes('合成阿雅消息')")
     print('PASS two synthetic buddy tabs and model choices in bottom-right',flush=True)
+
+# 331: keep the reading walkthrough available separately. Use the installed shell's
+# Back dispatcher, not a direct call to the web router or to history.back().
+def android_back():
+    p.sh('input keyevent KEYCODE_BACK',timeout=12)
+    time.sleep(.85)
+
+def visible(selector):
+    wait('document.querySelector('+json.dumps(selector)+')?.getClientRects().length')
+
+def check_revisit():
+    with urlopen(p.HOST+'/__fixture',timeout=5) as response:
+        fixture=json.load(response)
+    assert fixture['synthetic'] and fixture['origin']==p.HOST
+    last_week=str(date.fromisoformat(fixture['day'])-timedelta(days=7))
+    older=fixture['anniversary']
+    assert older[4:]==fixture['day'][4:] and older<last_week
+    visible('.dj-memory-head[aria-expanded=false]')
+    visible('.dj-day.is-today')
+    assert p.dom("!document.querySelector('.dj-memory-story')")
+    def read_older():
+        return any('/drive-archive/diaries/texts?' in c['path'] and 'revisit-'+older in c['path']
+                   and c['status']==200 for c in p.fixture_calls())
+    assert not read_older()
+    capture('diary-collapsed')
+    click('.dj-memory-head')
+    def preview(day,phrase):
+        visible('.dj-memory-head[aria-expanded=true]')
+        visible('.dj-memory-points [aria-pressed=true][data-date="'+day+'"]')
+        selector='.dj-memory-story[data-date="'+day+'"] .dj-memory-preview'
+        wait("document.querySelector("+json.dumps(selector)+")?.innerText.includes("+json.dumps(phrase)+")")
+    preview(last_week,'合成上周日记')
+    assert p.dom("document.querySelector('.dj-memory-points [aria-pressed=true]').innerText.trim()==='上周'")
+    capture('diary-last-week')
+    click('.dj-memory-points [data-date="'+older+'"]')
+    preview(older,'桥边的白鹭')
+    assert read_older()
+    # Move off the top with an actual drag when the month contains enough rows.
+    if p.dom('document.scrollingElement.scrollHeight-innerHeight>100'):
+        p.sh('input swipe 330 1030 330 890 620')
+        time.sleep(.8)
+        assert p.dom('scrollY>0')
+    position="[scrollY,document.querySelector('.dj-memory-story').getBoundingClientRect().top]"
+    before=p.dom(position)
+    capture('diary-anniversary')
+    click('.dj-memory-story')
+    visible('.dj-back')
+    wait("document.querySelector('.dj-read')?.innerText.includes('桥边的白鹭飞走了')")
+    capture('diary-detail')
+    android_back()
+    preview(older,'桥边的白鹭')
+    time.sleep(.4)
+    after=p.dom(position)
+    print('Diary scroll and story top before/after Back',before,after,flush=True)
+    assert all(abs(a-b)<8 for a,b in zip(before,after))
+    capture('diary-return')
+    click('.dj-memory-head')
+    visible('.dj-memory-head[aria-expanded=false]')
+    assert p.dom("!document.querySelector('.dj-memory-story')")
+    print('PASS collapsed → last week → anniversary → full diary → Back to same selection and position → collapse',flush=True)
+
+def summary(selector,kind,phrase,shot):
+    visible(selector+' .dj-bookmark')
+    assert p.dom('document.querySelectorAll('+json.dumps(selector+' .dj-bookmark path')+').length')==(2 if kind=='monthly' else 1)
+    click(selector)
+    visible('#'+kind)
+    wait("document.querySelector('#"+kind+"')?.innerText.includes("+json.dumps(phrase)+")")
+    if kind=='monthly':
+        assert p.dom("!document.querySelector('#monthly').innerText.includes('五月旧稿') && !document.querySelector('#monthly button,#monthly textarea')")
+    check_summary_fullscreen()
+    capture(shot)
+    android_back()
+    wait("!document.querySelector('#"+kind+"')")
+    visible(selector)
+    print('PASS',shot,'correct full-screen content and Android Back',flush=True)
+
+def check_calendar():
+    click('.dj-top [data-dj=calendar]')
+    click('.dj-calendar-title')
+    click('.dj-calendar-title')
+    click('.dj-decade [data-value="2026"]')
+    may='.dj-months [data-value="5"]'
+    month_tag='.dj-month-tag[data-month="2026-05"]'
+    month_text='这个月学会了折纸船'
+    week_tag='.dj-week-tag[data-week="2026-05-04"]'
+    week_text='五月第一周，沿湖散步'
+    sunday='.dj-days [data-value="2026-05-10"]'
+    click(may)
+    def may_visible():
+        wait("!document.querySelector('.dj-calendar-body[inert]') && document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 5 月')")
+        visible(sunday)
+        visible('.dj-period '+month_tag)
+        visible('.dj-days '+week_tag)
+    may_visible()
+    # A week tag now sits inside its Sunday cell. Verify both hit regions independently.
+    hit=p.dom("""(() => {
+        const grid=document.querySelector('.dj-days'), day=grid.querySelector('[data-value="2026-05-10"]');
+        const tag=day.nextElementSibling, cell=day.getBoundingClientRect(), mark=tag.getBoundingClientRect();
+        const label=day.querySelector('span').getBoundingClientRect();
+        const widths=Array.from(grid.querySelectorAll('button[data-value]'),b=>b.getBoundingClientRect().width);
+        return {columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,spread:Math.max(...widths)-Math.min(...widths),
+          week:tag.dataset.week,inside:mark.x>=cell.x && mark.y>=cell.y && mark.right<=cell.right+.5 && mark.bottom<cell.bottom,
+          target:Math.min(mark.width,mark.height),date:[label.left+1,label.right-1,label.left+label.width/2].every(x=>
+            document.elementFromPoint(x,label.top+label.height/2)?.closest('button')===day),
+          overflow:grid.closest('.dj-calendar').scrollWidth-grid.closest('.dj-calendar').clientWidth};
+    })()""")
+    print('May Sunday hit test',hit,flush=True)
+    assert hit['columns']==7 and hit['spread']<1 and hit['overflow']<=1
+    assert hit['week']=='2026-05-04' and hit['target']>=24 and hit['inside'] and hit['date']
+    capture('may-calendar')
+    summary('.dj-days '+week_tag,'weekly',week_text,'sunday-week')
+    summary('.dj-period '+month_tag,'monthly',month_text,'month-tag')
+    click('.dj-calendar-title')
+    wait("!document.querySelector('.dj-calendar-body[inert]') && document.querySelectorAll('.dj-months button[data-value]').length===12")
+    capture('year')
+    summary('.dj-month-cell '+month_tag,'monthly',month_text,'year-tag')
+    click(may)
+    may_visible()
+    print('PASS month → year → May with both bookmarks',flush=True)
+    click('.dj-period [data-value=prev]')
+    wait("document.querySelector('.dj-calendar-title')?.innerText.includes('2026 年 4 月')")
+    crossing='.dj-days .dj-week-tag[data-week="2026-04-27"]'
+    visible(crossing)
+    assert p.dom("!document.querySelector('.dj-calendar .dj-month-tag')")
+    summary(crossing,'weekly','四月末到五月初','april-crossing')
+    click('.dj-period [data-value=next]')
+    may_visible()
+    day_y='document.querySelector('+json.dumps(sunday)+').getBoundingClientRect().y'
+    before=p.dom(day_y)
+    click(sunday+' span')
+    wait("document.querySelector('.dj-read')?.innerText.includes('合成周日日记')")
+    capture('sunday-diary')
+    android_back()
+    may_visible()
+    visible(sunday+'[aria-pressed=true]')
+    after=p.dom(day_y)
+    assert abs(before-after)<8,(before,after)
+    capture('sunday-return')
+    android_back()
+    wait("!document.querySelector('.dj-calendar')")
+    visible('.dj-picked[data-date="2026-05-10"]')
+    print('PASS Sunday date opens distinct diary, Back → selected calendar day → list',before,after,flush=True)
+    summary('.dj-tl [data-dj=monthly][data-month="2026-05"]','monthly',month_text,'list-month')
+    summary('.dj-tl [data-dj=weekly][data-week="2026-05-04"]','weekly',week_text,'list-week')
+
+
+def buddy_layout(stage):
+    metrics=p.dom("""(() => {
+        const rect=s=>{
+            const el=document.querySelector(s),b=el.getBoundingClientRect();
+            return {x:b.x,y:b.y,right:b.right,bottom:b.bottom,height:b.height,
+                    hit:el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),overflow:el.scrollWidth-el.clientWidth};
+        };
+        const top=['.buddy-chat-head .site-back','#buddy-chat-tab-aya','#buddy-chat-tab-erha','#buddy-direct-select','#buddy-chat-more'].map(rect);
+        const head=rect('.buddy-chat-head'),log=rect('#buddy-chat-log'),form=rect('#buddy-chat-form'),nav=rect('.mobile-nav');
+        const row=['.buddy-chat-text','.buddy-chat-mic','#buddy-model-select','.buddy-chat-send'].map(rect);
+        const visible=s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length).length;
+        return {viewport:visualViewport.height,nav:nav.height,head:head.height,chat:log.height,scroll:scrollY,
+          overflow:Math.max(head.overflow,form.overflow,document.documentElement.scrollWidth-innerWidth,rect('#buddy-direct > label > span').overflow),
+          single:visible('.site-back')===1 && !visible('.mobile-bar,#page-header,.buddy-hero,.buddy-entry'),
+          controls:top.every((b,i)=>b.hit && b.height>=34 && b.y>=head.y && b.bottom<=head.bottom && (!i || b.x>=top[i-1].right)),
+          tappable:row.map(b=>b.hit),fits:log.y>=head.bottom && log.bottom<=row[0].y+1 && (!nav.height || form.bottom<=nav.y+1)
+            && row[3].bottom<=visualViewport.height+visualViewport.offsetTop+1};
+    })()""")
+    print('Buddy layout',stage,metrics,flush=True)
+    return (metrics['single'] and metrics['controls'] and metrics['head']<=64 and
+            metrics['chat']>=36 and metrics['fits'] and all(metrics['tappable']) and
+            metrics['overflow']<=1 and not metrics['scroll'])
+
+def ime_shown():
+    return 'mInputShown=true' in p.sh('dumpsys input_method | grep mInputShown',timeout=10)
+
+def check_compact_buddy():
+    entry='.mobile-bar .buddy-entry'
+    field='.buddy-chat-text:not([readonly])'
+    aya='合成阿雅草稿，留在本机'
+    erha='合成二哈草稿，明天再读'
+    def chat(role,draft):
+        message='合成阿雅消息' if role=='aya' else '合成二哈消息'
+        visible('#buddy-chat-tab-'+role+'[aria-selected=true]')
+        visible('#buddy-chat-form[data-who="agent-'+role+'"] '+field)
+        wait("document.querySelector('#buddy-chat-log')?.innerText.includes("+json.dumps(message)+")")
+        visible('#buddy-chat-form .buddy-chat-send:enabled')
+        wait("document.querySelector('.buddy-chat-text')?.value==="+json.dumps(draft))
+    def return_to_diary():
+        visible('#diary[data-mode=list]')
+        visible(entry)
+        assert p.dom("!document.querySelector('#buddy-chat')")
+    visible(entry)
+    image_ready(entry+' img','/buddy-thumb-2.webp')
+    click(entry)
+    chat('aya','')
+    for role in ('aya','erha'):
+        image_ready('#buddy-chat-tab-'+role+' img','/buddy-avatar-'+role+'.webp')
+    compact=buddy_layout('open')
+    capture('buddy-compact')
+    if compact:print('PASS real buddy entry, single compact header and hit targets',flush=True)
+    height=p.dom('visualViewport.height')
+    click(field)
+    wait("document.activeElement.matches('.buddy-chat-text') && visualViewport.height<"+str(height-80))
+    assert ime_shown()
+    # The emulator IME has no Chinese dictionary. Insert only into the Android-focused
+    # textarea through the existing loopback WebView test bridge. Never press Send.
+    p.web_command('Input.insertText',{'text':aya})
+    chat('aya',aya)
+    keyboard=buddy_layout('keyboard')
+    capture('buddy-keyboard')
+    android_back()
+    wait('visualViewport.height>='+str(height-4))
+    assert not ime_shown()
+    chat('aya',aya)
+    print('PASS actual Android keyboard opened, draft entered, Back hid only the keyboard',flush=True)
+    click('#buddy-chat-tab-erha')
+    chat('erha','')
+    if not p.dom("document.activeElement.matches('.buddy-chat-text')"):
+        click(field)
+    wait("document.activeElement.matches('.buddy-chat-text')")
+    p.web_command('Input.insertText',{'text':erha})
+    chat('erha',erha)
+    capture('buddy-erha')
+    for role,draft in [('aya',aya),('erha',erha),('aya',aya)]:
+        click('#buddy-chat-tab-'+role)
+        chat(role,draft)
+    if ime_shown():
+        android_back()
+        wait('visualViewport.height>='+str(height-4))
+    chat('aya',aya)
+    print('PASS distinct Aya and Erha messages and unsent drafts survive repeated tab switches',flush=True)
+    click('#buddy-chat-more')
+    visible('#buddy-chat-menu:not([hidden]) .reading-entry')
+    capture('buddy-menu')
+    android_back()
+    wait("document.querySelector('#buddy-chat-menu')?.hidden")
+    chat('aya',aya)
+    android_back()
+    return_to_diary()
+    click(entry)
+    chat('aya',aya)
+    capture('buddy-reentered')
+    click('.buddy-chat-head .site-back')
+    return_to_diary()
+    print('PASS Back dismisses menu → chat → diary, reopening restores draft, header Back returns to diary',flush=True)
+    assert compact and keyboard,('Buddy layout with IME hidden, shown',compact,keyboard)
+    print('PASS chat controls remain visible and hittable with keyboard shown',flush=True)
+
+def check_331():
+    global ready_pid
+    ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
+    assert ready_pid==p.test_webview.pid and probe('331')
+    wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
+    chrome,width,dpr=p.dom(r"[navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],innerWidth,devicePixelRatio]")
+    assert chrome.startswith('Chrome/113.') and width==360 and dpr==2,(chrome,width,dpr)
+    assert p.sh('wm size').strip().endswith('720x1600') and p.sh('wm density').strip().endswith('320')
+    print('PASS Android 5.4.1 API 34 WebView',chrome,'720x1600 360dp web 331 loopback',flush=True)
+    click('.mobile-nav [data-nav="diary"]')
+    visible('#diary[data-mode=list]')
+    print('PASS entered diary via mobile navigation',flush=True)
+    errors=[]
+    for test in (check_revisit,check_calendar,check_compact_buddy):
+        try:
+            test()
+        except Exception as error:
+            errors.append(error)
+            print('FAIL',test.__name__,type(error).__name__,flush=True)
+            if not probe(test.__name__):raise
+            capture('failure-'+test.__name__)
+            print('Controls at failure',p.dom("""(() => ({
+                mode:document.querySelector('#diary')?.dataset.mode, memory:document.querySelector('.dj-memory-head')?.ariaExpanded,
+                calendar:!!document.querySelector('.dj-calendar'),weekly:!!document.querySelector('#weekly'),monthly:!!document.querySelector('#monthly'),
+                buddy:document.querySelector('#buddy-chat')?.dataset.who,menu:document.querySelector('#buddy-chat-menu')?.hidden,
+                input:document.activeElement.matches('.buddy-chat-text'),viewport:[innerWidth,innerHeight,visualViewport.height]
+            }))()"""),flush=True)
+            # A diary assertion must not prevent collecting independent chat evidence.
+            if test!=check_compact_buddy:
+                for _ in range(3):
+                    if p.dom("!document.querySelector('#weekly,#monthly,.dj-calendar,.dj-back')"):break
+                    android_back()
+    calls=p.fixture_calls()
+    for path in ('/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha'):
+        reads=[c for c in calls if c['path'].split('?')[0]==path and c['method']=='GET' and c.get('status',200)==200]
+        print('Loopback reads',path,len(reads),flush=True)
+        if not reads:errors.append(AssertionError('No successful read '+path))
+    assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/buddy','/api/v1/auth/buddy-chat-devices',
+                   '/api/v1/assistant/monthly','/api/v1/assistant/weekly')) for c in calls)
+    assert p.dom('location.origin')==p.HOST and probe('331 finish')
+    print('PASS no buddy or summary write requested from device',flush=True)
+    if errors:raise ExceptionGroup('Web 331 Android walkthrough',errors)
+
 def check():
     global surface
     wait("location.origin==='http://127.0.0.1:8797' && document.querySelector('.mobile-nav .library-link')")
-    build='330' if reading else '329'
+    build='331' if diary_buddy else '330' if reading else '329'
     wait(f"document.querySelector('meta[name=haoduoyu-web-build]')?.content==='{build}'")
     time.sleep(3)
     surface=p.webview_box()
@@ -288,13 +584,14 @@ def check():
         width,height=p.dom('[innerWidth,innerHeight]')
         assert width==360 and 660<height<=800
         dpr=p.dom('devicePixelRatio')
-        assert dpr==(2 if reading else 3)
+        assert dpr==(2 if cold_screen else 3)
         surface=(0,24*dpr,width*dpr,(24+height)*dpr)
         print('Using Pixel 6 synthetic viewport',surface,flush=True)
     assert surface,surface
     print('WebView',surface,p.dom('[innerWidth,innerHeight]'),flush=True)
     capture('entry')
     if reading:return check_reading()
+    if diary_buddy:return check_331()
     click('.mobile-nav [data-nav="diary"]')
     click('.dj-top [data-dj=calendar]')
     click('.dj-calendar-title')
@@ -325,7 +622,7 @@ def check():
     capture('calendar')
     click(weekly)
     wait("document.querySelector('#weekly')?.innerText.includes('五月第一周，沿湖散步')")
-    check_week_fullscreen()
+    check_summary_fullscreen()
     capture('weekly')
     click('.modal-head button')
     wait("!document.querySelector('#weekly')")
@@ -342,7 +639,7 @@ def check():
     capture('april')
     click(crossing)
     wait("document.querySelector('#weekly')?.innerText.includes('四月末到五月初')")
-    check_week_fullscreen()
+    check_summary_fullscreen()
     capture('april-week')
     click('.modal-head button')
     click('.dj-calendar [data-value=next]')
@@ -382,6 +679,9 @@ def check():
     print('PASS Android 5.4.1 + web 329, date, system back, recording month, summary, transcript')
 try:check()
 except Exception as error:
+    if diary_buddy:
+        if probe('331 failure'):capture('failure')
+        raise
     if reading:
         print('Reading failure',type(error).__name__,flush=True)
         try:

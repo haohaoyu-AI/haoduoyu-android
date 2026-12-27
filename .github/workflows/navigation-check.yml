@@ -1,4 +1,4 @@
-name: Isolated Android 5.4.1 reading with web 330
+name: Isolated Android 5.4.1 diary and buddy with web 331
 on:
   push:
     branches: [codex/verify-reading-330-android]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 7f52ae157f70e75ee2f132b2001d7888c9694764
+          ref: fa2c711ecf95650b7e5e98c18060026f3759e9b2
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,15 +26,20 @@ jobs:
           python-version: '3.12'
       - name: Verify released APK and prepare synthetic site
         run: |
-          test "$(git -C web rev-parse HEAD)" = '7f52ae157f70e75ee2f132b2001d7888c9694764'
+          test "$(git -C web rev-parse HEAD)" = 'fa2c711ecf95650b7e5e98c18060026f3759e9b2'
           curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.1/haoduoyu-android-5.4.1.apk
           echo "55716107561a5bc0e2f9ba33098b17355c648ea0f4b32fbce71f1f59994575d0  released.apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs released.apk > "$RUNNER_TEMP/released-cert.txt"
+          test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/released-cert.txt")" = 'Signer #1 certificate SHA-256 digest: c4f6e41e68f3042912a97a17741dfe38b7348d731fd8abc98986dd896616202c'
+          "$tools/aapt" dump badging released.apk | grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50401' versionName='5.4.1'"
+          echo "PASS fixed certificate, release digest and manifest, web $(git -C web rev-parse HEAD)"
           python -m pip install -q playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
           node .github/scripts/navigation_fixture.mjs
           cd web
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build.mjs
-          export WIDGET_LOGIN_TEST=1
+          export WIDGET_LOGIN_TEST=1 NAVIGATION_WEB=331
           nohup node ../.github/scripts/navigation_server.mjs "$PWD" "$PWD/public" "$GITHUB_WORKSPACE/.github/pwa-parity/dataset.json" 8797 > "$RUNNER_TEMP/site.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8797/__fixture >/dev/null && break; sleep 1; done
           curl -sf -X POST http://127.0.0.1:8797/__widget_login
@@ -54,6 +59,6 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python .github/scripts/verify_navigation.py released.apk --reading
+          script: python .github/scripts/verify_navigation.py released.apk --diary-buddy
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/**/*.png') != ''
