@@ -176,7 +176,7 @@ final class LectureCaptions {
         covered = news = 0;
         // Begin a new sentence at the same sample, so that either side can stand in for the other.
         settling = preview != null;
-        if (settling) preview.cut(tap::base, false);
+        if (settling) preview.cut(tap::base);
         active.cloud = tap;
     }
 
@@ -185,7 +185,11 @@ final class LectureCaptions {
         // A cumulative packet can repeat every final and still carry a newer tail.
         long end = (long) first + lines.size();
         if (end < nextLine || heard < covered) return;
-        if (first < nextLine && end == nextLine && heard == covered) return;
+        String next = tail.trim();
+        // Several updates may share an audio chunk. With identical final and
+        // sample positions, only a strict extension proves this tail is newer.
+        if (first < nextLine && end == nextLine && heard == covered
+                && (next.length() <= cloudPartial.length() || !next.startsWith(cloudPartial))) return;
         boolean advanced = false;
         for (int i = 0; i < lines.size(); i++) {
             if (first + i < nextLine) continue;
@@ -195,7 +199,6 @@ final class LectureCaptions {
             advanced = true;
             if (settling) held.add(line); else commit(line);
         }
-        String next = tail.trim();
         if (!advanced && (next.isEmpty() || next.equals(cloudPartial)
                 || (heard == covered && cloudPartial.startsWith(next)))) return;
         if (!shown) cancelFirstWordTimeout();
@@ -239,7 +242,7 @@ final class LectureCaptions {
                 String missed = partial.isEmpty() ? "" : after(limit, partial, partialStart, marks);
                 if (!missed.isEmpty()) commit(missed);
                 partial = "";
-                if (preview != null) preview.cut(() -> limit, true);
+                if (preview != null) preview.skipCovered(limit);
             }
         }
         spare.clear();

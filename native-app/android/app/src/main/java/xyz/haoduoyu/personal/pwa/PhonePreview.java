@@ -32,7 +32,10 @@ final class PhonePreview implements ServiceConnection {
     // Where the current sentence began. The decoder needs about half a second to give the first word.
     private static final int LEAD = LectureCapture.RATE / 2;
     private long sentence = -1, spoken = -1, decoded = -1;
-    private LongSupplier cut, quietCut;
+    // Previous cloud coverage and the next stream's start can be many blocks
+    // apart. Only the latter should tell the composer to settle held lines.
+    private long quietUntil = -1;
+    private LongSupplier cut;
     private boolean cutting;
     private Messenger remote;
     private String id, bufferedId;
@@ -74,7 +77,7 @@ final class PhonePreview implements ServiceConnection {
     // never at the beginning of the sentence. 112 blocks plus the first 1s
     // retry gap leave half the 256 slots free. Never cross a cloud handover.
     boolean canCatchUp() {
-        return answered && !overloaded && quietCut == null && !cutting && cut == null &&
+        return answered && !overloaded && quietUntil < 0 && !cutting && cut == null &&
                 decoding != null && waiting.size() < 112;
     }
 
@@ -108,21 +111,22 @@ final class PhonePreview implements ServiceConnection {
         });
     }
 
-    /**
-     * Start a new sentence at the first block from this position on, and say so with "cut". A negative
-     * position is not known yet. With quiet, words from earlier blocks are no longer wanted.
-     */
-    void cut(LongSupplier from, boolean quiet) {
-        // A previous restart can still be in flight. Its reply must not settle
-        // the new stream or lift the mute for audio the website already covered.
+    /** Wait for the first block of this stream. Its position is initially unknown. */
+    void cut(LongSupplier from) {
         cutting = false;
         cut = from;
-        if (quiet) quietCut = from;
+    }
+
+    /** Supersede any in-flight stream cut and suppress replies up to the covered boundary. */
+    void skipCovered(long until) {
+        cutting = false;
+        cut = null;
+        quietUntil = Math.max(quietUntil, until);
     }
 
     /** An already sent restart cannot be withdrawn: the old sentence must be sealed. */
     boolean uncut() {
-        cut = cutting ? null : quietCut;
+        cut = null;
         return !cutting;
     }
 
@@ -167,13 +171,20 @@ final class PhonePreview implements ServiceConnection {
             // No reply is owed while waiting for PCM (e.g. during a slow file seal).
             main.postDelayed(timeout, answered ? 6000 : 15000);
         }
-        if (cut != null) {
+        // The first uncovered block starts a fresh local sentence. Admit its
+        // reply even if another stream starts before the decoder answers.
+        boolean resumeLocal = quietUntil >= 0 && decoding.at >= quietUntil;
+        if (resumeLocal) quietUntil = -1;
+        if (cut != null && quietUntil < 0) {
             long from = cut.getAsLong();
             if (from >= 0 && decoding.at >= from) {
                 cut = null;
-                restart = cutting = true;
-                if (signal != null) signal.boundary();
+                cutting = true;
             }
+        }
+        if (resumeLocal || cutting) {
+            restart = true;
+            if (signal != null) signal.boundary();
         }
         if (restart) {
             message.getData().putBoolean("restart", true);
@@ -206,10 +217,9 @@ final class PhonePreview implements ServiceConnection {
             decoded = current.at;
             if (cutting) {
                 cutting = false;
-                quietCut = null;
                 emit.accept(LectureStore.obj("id", id, "cut", true));
                 if (closed) return true;
-            } else if (quietCut != null) {
+            } else if (quietUntil >= 0) {
                 drain();
                 return true;
             }

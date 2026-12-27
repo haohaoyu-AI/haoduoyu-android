@@ -250,6 +250,23 @@ public class CloudCaptionsTest {
         assertEquals(captions.draftText(), captions.text());
     }
 
+    @Test public void repeatedFinalAtTheSameCoverageCanOnlyExtendItsPartial() {
+        tell("watch");
+        String stream = start();
+        speak(5);
+        words(stream, 0, "乙", BLOCK, "甲");
+        // Several text packets can arrive before the next audio chunk.
+        words(stream, 0, "乙丙", BLOCK, "甲");
+        assertEquals("甲\n乙丙", captions.text());
+        words(stream, 0, "乙", BLOCK, "甲");
+        words(stream, 0, "乙旧消息", BLOCK, "甲");
+        words(stream, 0, "乙丙丁", 0, "甲");
+        assertEquals("甲\n乙丙", captions.text());
+        assertEquals("甲", captions.draftText());
+        tell("stop", "stream", stream, "covered", BLOCK);
+        assertEquals("甲\n乙丙", captions.draftText());
+    }
+
     @Test public void acknowledgedAudioWithoutAFirstWordFallsBackOnlyAfterLocalWords() {
         tell("watch");
         String stream = start();
@@ -304,6 +321,55 @@ public class CloudCaptionsTest {
         assertEquals("开头\n甲", captions.text());
         hear("乙", true);
         assertEquals("开头\n甲\n乙", captions.draftText());
+    }
+
+    @Test public void localPartialBetweenStreamsSurvivesADelayedResumeReply() throws Exception {
+        tell("watch");
+        String first = start();
+        speak(25);
+        words(first, 0, "", 25 * BLOCK, "甲");
+        tell("stop", "stream", first, "covered", 25 * BLOCK);
+
+        phone.hold = true;
+        speak(20); // Block 25 is in flight, blocks 26 through 44 are queued.
+        assertEquals(26, phone.frames);
+        String second = start();
+        phone.words = "乙";
+        phone.complete = false;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(45, phone.frames);
+        assertEquals("甲\n乙", captions.text());
+        assertEquals("甲", captions.draftText());
+
+        phone.words = "";
+        speak(1); // Only block 45 belongs to the second stream.
+        assertEquals("甲\n乙", captions.draftText());
+        words(second, 0, "", BLOCK, "丙");
+        tell("stop", "stream", second, "covered", BLOCK);
+        assertEquals("甲\n乙\n丙", captions.text());
+        assertEquals(captions.text(), captions.draftText());
+    }
+
+    @Test public void coveredBlocksThenLocalGapThenNewStreamAreDecodedInOrder() throws Exception {
+        tell("watch");
+        String first = start();
+        phone.hold = true;
+        speak(3);
+        words(first, 0, "", 3 * BLOCK, "甲");
+        tell("stop", "stream", first, "covered", 3 * BLOCK);
+        speak(1); // The only local-only block is still queued behind covered audio.
+        String second = start();
+        speak(1);
+        words(second, 0, "", BLOCK, "丙");
+        phone.words = "乙";
+        phone.complete = true;
+        phone.release();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Start, resume locally, then start the second stream", 3, phone.resets);
+        tell("stop", "stream", second, "covered", BLOCK);
+        assertEquals("甲\n乙\n丙", captions.draftText());
+        assertEquals(captions.draftText(), captions.text());
     }
 
     @Test public void aCutAlreadySentBeforeAnEmptyStreamEndsSealsTheEarlierPartial() throws Exception {
