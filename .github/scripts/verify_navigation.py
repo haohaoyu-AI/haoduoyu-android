@@ -5,7 +5,9 @@ from pathlib import Path
 from urllib.request import urlopen
 import pwa_parity as p
 reading=sys.argv[2:]==['--reading']
-diary_buddy=sys.argv[2:]==['--diary-buddy']
+full_331=sys.argv[2:]==['--reading-diary-buddy']
+diary_buddy=full_331 or sys.argv[2:]==['--diary-buddy']
+apk_version='5.4.2' if full_331 else '5.4.1'
 cold_screen=reading or diary_buddy
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 assert p.sh('getprop ro.kernel.qemu').strip()=='1' or p.sh('getprop ro.boot.qemu').strip()=='1'
@@ -14,7 +16,9 @@ assert p.sh('getprop ro.build.version.sdk').strip()=='34'
 p.OUT.mkdir(parents=True,exist_ok=True)
 p.adb('reverse','tcp:8797','tcp:8797')
 p.adb('install','-r',sys.argv[1],timeout=180)
-assert 'versionName=5.4.1' in p.sh('dumpsys package '+p.PKG)
+package=p.sh('dumpsys package '+p.PKG)
+assert 'versionName='+apk_version in package
+if full_331:assert 'versionCode=50402 ' in package
 # Same 360 dp width with the repository's lower pixel count from pwa_cold_start.py.
 p.sh('wm size 720x1600' if cold_screen else 'wm size 1080x2400')
 p.sh('wm density 320' if cold_screen else 'wm density 480')
@@ -89,7 +93,7 @@ def click(sel,room=False):
         el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
         return center();
     })("""+root+','+json.dumps(sel)+')') if room else p.visible_box(sel)
-    if diary_buddy and not pt:
+    if diary_buddy and not room and not pt:
         # Allow an outgoing calendar body or a delayed layout pass to settle.
         time.sleep(.4)
         pt=p.visible_box(sel)
@@ -112,7 +116,7 @@ def check_reading():
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
     assert ready_pid==p.test_webview.pid and probe('entry')
     entry='.mobile-bar .reading-entry'
-    wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
+    wait(f"window.HaoduoyuApp?.version==='{apk_version}' && document.querySelector('#todo-main')?.getClientRects().length")
     print('Reading support',p.dom(r"""({
       webview:navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],
       any:typeof AbortSignal.any,timeout:typeof AbortSignal.timeout,
@@ -166,7 +170,7 @@ def check_reading():
     print('Reading input after submit',input_state(),flush=True)
     assert book_requests()==0
     capture('search')
-    print('PASS actual APK 5.4.1, web 330, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
+    print(f'PASS actual APK {apk_version}, web {331 if full_331 else 330}, 43 titles, 石頭記 → 红楼梦, no body prefetch',flush=True)
     tap('#books .open')
     chapter(1,'合成试读首段')
     assert book_requests()==1
@@ -533,11 +537,14 @@ def check_331():
     global ready_pid
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
     assert ready_pid==p.test_webview.pid and probe('331')
-    wait("window.HaoduoyuApp?.version==='5.4.1' && document.querySelector('#todo-main')?.getClientRects().length")
+    wait(f"window.HaoduoyuApp?.version==='{apk_version}' && document.querySelector('#todo-main')?.getClientRects().length")
     chrome,width,dpr=p.dom(r"[navigator.userAgent.match(/Chrome\/[0-9.]+/)?.[0],innerWidth,devicePixelRatio]")
     assert chrome.startswith('Chrome/113.') and width==360 and dpr==2,(chrome,width,dpr)
     assert p.sh('wm size').strip().endswith('720x1600') and p.sh('wm density').strip().endswith('320')
-    print('PASS Android 5.4.1 API 34 WebView',chrome,'720x1600 360dp web 331 loopback',flush=True)
+    print('PASS Android',apk_version,'API 34 WebView',chrome,'720x1600 360dp web 331 loopback',flush=True)
+    if full_331:
+        # Reading returns to this same workbench before the original diary and buddy path.
+        check_reading()
     click('.mobile-nav [data-nav="diary"]')
     visible('#diary[data-mode=list]')
     print('PASS entered diary via mobile navigation',flush=True)
