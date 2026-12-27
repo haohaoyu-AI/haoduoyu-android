@@ -32,8 +32,8 @@ final class PhonePreview implements ServiceConnection {
     // Where the current sentence began. The decoder needs about half a second to give the first word.
     private static final int LEAD = LectureCapture.RATE / 2;
     private long sentence = -1, spoken = -1, decoded = -1;
-    private LongSupplier cut;
-    private boolean cutting, muted;
+    private LongSupplier cut, quietCut;
+    private boolean cutting;
     private Messenger remote;
     private String id, bufferedId;
     private boolean bound, sending;
@@ -74,7 +74,7 @@ final class PhonePreview implements ServiceConnection {
     // never at the beginning of the sentence. 112 blocks plus the first 1s
     // retry gap leave half the 256 slots free. Never cross a cloud handover.
     boolean canCatchUp() {
-        return answered && !overloaded && !muted && !cutting && cut == null &&
+        return answered && !overloaded && quietCut == null && !cutting && cut == null &&
                 decoding != null && waiting.size() < 112;
     }
 
@@ -113,12 +113,18 @@ final class PhonePreview implements ServiceConnection {
      * position is not known yet. With quiet, words from earlier blocks are no longer wanted.
      */
     void cut(LongSupplier from, boolean quiet) {
+        // A previous restart can still be in flight. Its reply must not settle
+        // the new stream or lift the mute for audio the website already covered.
+        cutting = false;
         cut = from;
-        muted |= quiet;
+        if (quiet) quietCut = from;
     }
 
-    /** No cut after all, unless an earlier one already gave words up. Then start afresh right away. */
-    void uncut() { cut = muted ? () -> 0 : null; }
+    /** An already sent restart cannot be withdrawn: the old sentence must be sealed. */
+    boolean uncut() {
+        cut = cutting ? null : quietCut;
+        return !cutting;
+    }
 
     /** Whether sound before this position is still waiting to be decoded. */
     boolean behind(long position) { return decoded < position; }
@@ -166,6 +172,7 @@ final class PhonePreview implements ServiceConnection {
             if (from >= 0 && decoding.at >= from) {
                 cut = null;
                 restart = cutting = true;
+                if (signal != null) signal.boundary();
             }
         }
         if (restart) {
@@ -198,10 +205,13 @@ final class PhonePreview implements ServiceConnection {
         } else {
             decoded = current.at;
             if (cutting) {
-                cutting = muted = false;
-                signal.boundary();
+                cutting = false;
+                quietCut = null;
                 emit.accept(LectureStore.obj("id", id, "cut", true));
                 if (closed) return true;
+            } else if (quietCut != null) {
+                drain();
+                return true;
             }
             if (sentence < 0) sentence = current.at;
             if (spoken < 0 && !words.isEmpty()) spoken = Math.max(sentence, current.at - LEAD);
@@ -211,7 +221,7 @@ final class PhonePreview implements ServiceConnection {
             if (signal.stalled(current.pcm, words, complete)) {
                 restart = true;
                 emit.accept(LectureStore.obj("id", id, "stalled", true));
-            } else if ((complete || changed) && !muted) {
+            } else if (complete || changed) {
                 emit.accept(LectureStore.obj("id", id, "text", words, "complete", complete, "start", start,
                         "until", current.at + current.pcm.length / 2));
             }

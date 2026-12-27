@@ -395,7 +395,8 @@ public class LectureCaptionsTest {
         FakeService service = new FakeService();
         LectureCapture capture = service.capture();
         LectureCaptions captions = new LectureCaptions();
-        captions.attach(capture, new Handler(Looper.getMainLooper()));
+        Handler main = new Handler(Looper.getMainLooper());
+        captions.attach(capture, main);
         captions.watch(null);
         speak(capture, 8 * CaptionSignalTest.MINUTE);
         assertEquals(CaptionSignal.MAX_RESETS, service.resets);
@@ -407,6 +408,39 @@ public class LectureCaptionsTest {
         speak(capture, 1);
         assertEquals("终于听清", captions.text());
         assertFalse(captions.snapshot().optBoolean("unheard"));
+        captions.attach(capture, main);
+        captions.watch(() -> {});
+        pass(1100);
+        assertEquals("Words in the background cancel the deferred reload", 1, service.starts);
+        captions.detach();
+    }
+
+    @Test public void lastReloadDeferredByScreenLockRunsOnlyOnceOnReturn() throws Exception {
+        FakeService service = new FakeService();
+        LectureCapture capture = service.capture();
+        LectureCaptions captions = new LectureCaptions();
+        Handler main = new Handler(Looper.getMainLooper());
+        captions.attach(capture, main);
+        captions.watch(null);
+        speak(capture, 8 * CaptionSignalTest.MINUTE);
+        assertEquals(CaptionSignal.MAX_RESETS, service.resets);
+        pass(1100);
+        assertEquals(1, service.starts);
+        for (int i = 0; i < 3; i++) {
+            // Same order as LectureService.captions on return to the page.
+            captions.attach(capture, main);
+            captions.watch(() -> {});
+            pass(1100);
+            assertEquals(2, service.starts);
+            assertNotNull(capture.preview);
+            assertTrue(captions.snapshot().optBoolean("unheard"));
+            captions.watch(null);
+            speak(capture, 15);
+        }
+        service.words = "接上了";
+        speak(capture, 1);
+        assertEquals("接上了", captions.text());
+        assertFalse(capture.stop);
         captions.detach();
     }
 

@@ -43,7 +43,7 @@ final class LectureCaptions {
     static final long[] REOPEN = {1000, 3000, 10000, 30000, 60000};
     private static final int SAVE_AFTER = 3;
     private String committed = "", partial = "";
-    private boolean unavailable, ready;
+    private boolean unavailable, ready, reloadOnReturn;
     private int failures, generation;
     private long reconnectAt, restoringUntil;
     private CaptionSignal signal = new CaptionSignal();
@@ -81,11 +81,19 @@ final class LectureCaptions {
     // One delayed attempt, independent of the WebView snapshot timer. Leaving the
     // screen cancels it, but an already running local decoder keeps working.
     private void scheduleReopen() {
-        if (onText == null || take == null || take.stop || preview != null || unavailable || reopen != null) return;
+        if (onText == null || take == null || take.stop || unavailable || reopen != null) return;
+        if (preview != null && !reloadOnReturn) return;
         LectureCapture active = take;
         reopen = () -> {
             reopen = null;
-            if (active == take && onText != null) attach(active, main);
+            if (active != take || active.stop || onText == null) return;
+            if (reloadOnReturn) {
+                reloadOnReturn = false;
+                if (signal.resets() < CaptionSignal.MAX_RESETS) return;
+                release();
+                restoringUntil = SystemClock.elapsedRealtime() + 3000;
+            }
+            attach(active, main);
         };
         main.postDelayed(reopen, Math.max(0, reconnectAt - SystemClock.elapsedRealtime()));
     }
@@ -124,13 +132,26 @@ final class LectureCaptions {
 
     // A long, continuously growing partial is evidence too. Waiting for three
     // *final* sentences can leave a frozen website covering up all local progress.
-    private static final int FROZEN_SAMPLES = 30 * LectureCapture.RATE;
+    private static final int FROZEN_SECONDS = 30;
+    private Runnable firstWordTimeout;
+    private void cancelFirstWordTimeout() {
+        if (firstWordTimeout != null) main.removeCallbacks(firstWordTimeout);
+        firstWordTimeout = null;
+    }
     private long news, firstChange;
     private int changes;
     private void localProgress(long until) {
-        if (!shown || settling || cloud.closed() || until <= news) return;
-        if (++changes == 1) firstChange = until;
-        if (changes >= 3 && until - firstChange >= FROZEN_SAMPLES) cloud.close();
+        if (cloud == null || settling || cloud.closed() || until <= news) return;
+        if (++changes == 1) {
+            firstChange = until;
+            // Acknowledging audio is not a first word. Start the one-shot wait
+            // only when there is local text to keep, even if it is just one line.
+            if (!shown) {
+                firstWordTimeout = cloud::close;
+                main.postDelayed(firstWordTimeout, FROZEN_SECONDS * 1000L);
+            }
+        }
+        if (changes >= 3 && until - firstChange >= FROZEN_SECONDS * LectureCapture.RATE) cloud.close();
     }
     private final List<Spare> spare = new ArrayList<>();
     // Finished website lines, held back while this phone still works on sound from before the stream.
@@ -161,7 +182,10 @@ final class LectureCaptions {
 
     void cloudWords(CloudTap from, int first, List<String> lines, String tail, long heard) {
         if (from == null || cloud != from || from.closed() || first < 0) return;
-        if (first < nextLine && first + lines.size() <= nextLine) return;
+        // A cumulative packet can repeat every final and still carry a newer tail.
+        long end = (long) first + lines.size();
+        if (end < nextLine || heard < covered) return;
+        if (first < nextLine && end == nextLine && heard == covered) return;
         boolean advanced = false;
         for (int i = 0; i < lines.size(); i++) {
             if (first + i < nextLine) continue;
@@ -172,7 +196,9 @@ final class LectureCaptions {
             if (settling) held.add(line); else commit(line);
         }
         String next = tail.trim();
-        if (!advanced && (next.isEmpty() || next.equals(cloudPartial) || heard < covered)) return;
+        if (!advanced && (next.isEmpty() || next.equals(cloudPartial)
+                || (heard == covered && cloudPartial.startsWith(next)))) return;
+        if (!shown) cancelFirstWordTimeout();
         shown = true;
         cloudPartial = next;
         covered = Math.max(covered, heard);
@@ -189,6 +215,7 @@ final class LectureCaptions {
     /** One end for every cause. This phone's recognizer is what the owner sees again at once. */
     void endCloud(CloudTap ending, long heard) {
         if (ending == null || cloud != ending) return;
+        cancelFirstWordTimeout();
         ending.close();
         if (lender.cloud == ending) lender.cloud = null;
         lender = null;
@@ -197,8 +224,8 @@ final class LectureCaptions {
         boolean early = settling;
         if (!shown) {
             // The website never answered. This phone's words were on screen all along.
+            if (early && !preview.uncut()) settle();
             settling = false;
-            if (early) preview.uncut();
             for (Spare one : spare) commit(one.text);
         } else {
             settle();
@@ -321,10 +348,13 @@ final class LectureCaptions {
             restoringUntil = now + 3000;
             // On the last attempt reload once if visible. The signal budget follows
             // the recording across binds, so even a noisy room cannot loop here.
-            if (signal.resets() == CaptionSignal.MAX_RESETS && onText != null && !active.stop) {
-                release();
+            if (signal.resets() == CaptionSignal.MAX_RESETS && !active.stop) {
                 reconnectAt = now + REOPEN[0];
-                scheduleReopen();
+                if (onText == null) reloadOnReturn = true;
+                else {
+                    release();
+                    scheduleReopen();
+                }
             }
             notifyPage();
         } else {
@@ -335,6 +365,10 @@ final class LectureCaptions {
                 // partial silently replaces the words that were already on screen.
                 if (complete && !partial.isEmpty()) finish(partial, partialStart);
                 return;
+            }
+            if (reloadOnReturn) {
+                reloadOnReturn = false;
+                cancelReopen();
             }
             failures = 0;
             reconnectAt = restoringUntil = 0;
@@ -435,6 +469,8 @@ final class LectureCaptions {
     /** Let go of this phone's recognizer alone. The website may still be listening. */
     private void release() {
         if (preview == null) return;
+        reloadOnReturn = false;
+        cancelReopen();
         PhonePreview sink = preview;
         preview = null;
         ready = false;
