@@ -136,8 +136,8 @@ public class CaptionContinuityTest {
     @Test public void losingTheServiceWithNoPagePolls() throws Exception {
         Context app = test.getTargetContext();
         String version = app.getPackageManager().getPackageInfo(app.getPackageName(),0).versionName;
-        boolean candidate = version.startsWith("5.4.2");
-        assertTrue(candidate || version.startsWith("5.4.1"));
+        boolean candidate = version.startsWith("5.4.3");
+        assertTrue(candidate || version.startsWith("5.4.2"));
         owner = new BindingContext(app);
         LectureStore store = new LectureStore(owner);
         assertTrue(store.bind("synthetic", id, false));
@@ -176,6 +176,11 @@ public class CaptionContinuityTest {
             JSONObject back = play("after_away",digits,false,false);
             assertTrue("missing after return",back.getInt("updates")>0);
             assertTrue(audio.getActiveRecordingConfigurations().isEmpty());
+            // Exercise each original clean sample with an idle disconnect, in both builds.
+            // The first one's disconnected counterpart was captured in foreground_gap.
+            for (int i=2; i<=4; i++) {
+                play("drop_"+i,clear[i-1],true,false);
+            }
             // The on-screen tail rolls over. Compare only additions to the complete local draft.
             if (candidate) {
                 for (int i=1; i<=44; i++) {
@@ -189,6 +194,15 @@ public class CaptionContinuityTest {
                 assertEquals("one reconnect",1,gap.getInt("new_binds"));
                 assertTrue("still waiting for new words",gap.getInt("updates")>0);
                 assertTrue("lost pre-gap words",gap.getBoolean("kept_prefix"));
+                for (int i=0; i<benches.length(); i++) {
+                    JSONObject stage = benches.getJSONObject(i);
+                    if (stage.getBoolean("disconnected") && !stage.getBoolean("hidden")) {
+                        assertTrue(stage.getBoolean("kept_prefix"));
+                        assertEquals(stage.getString("name"),1,stage.getInt("new_binds"));
+                        assertEquals(stage.getString("name"),0,stage.getInt("no_sink_ms"));
+                        assertTrue(stage.getString("name"),stage.getInt("updates")>0);
+                    }
+                }
             }
         } finally {
             test.runOnMainSync(captions::detach);

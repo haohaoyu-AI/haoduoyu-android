@@ -1,17 +1,17 @@
 name: Android CI
-# Manual test branch only. Each arm uses an unmodified release tree plus one instrumentation test.
+# Manual test branch only. Each arm uses an unmodified product tree plus one instrumentation test.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release tag to verify
+        description: Target version for the pinned sources
         required: true
         type: string
 permissions:
   contents: read
 jobs:
   lecture-walkthrough:
-    if: github.ref == 'refs/heads/codex/verify-217-continuity' && inputs.tag == 'v5.4.2'
+    if: github.ref == 'refs/heads/codex/verify-217-continuity' && inputs.tag == 'v5.4.3'
     runs-on: ubuntu-24.04
     timeout-minutes: 43
     steps:
@@ -45,24 +45,6 @@ jobs:
           cache-read-only: true
       - uses: actions/checkout@v4
         with:
-          ref: 328c1eb00da1d73f96864dc916084e70923af158
-          path: source-5.4.1
-          persist-credentials: false
-      - name: Verify 5.4.1 and stage only one synthetic instrumented test
-        working-directory: source-5.4.1
-        run: |
-          test "$(git rev-parse HEAD)" = "328c1eb00da1d73f96864dc916084e70923af158"
-          t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
-          cp "../$t" "$t"
-          test "$(git status --porcelain --untracked-files=all)" = "?? $t"
-      - name: Build debug and instrumentation for 5.4.1
-        working-directory: source-5.4.1/native-app/android
-        run: |
-          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
-          gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
-          git diff --exit-code -- app/src/main
-      - uses: actions/checkout@v4
-        with:
           ref: 2203c8ec5b89e24965465fb4c4795c63ff8460a7
           path: source-5.4.2
           persist-credentials: false
@@ -79,17 +61,24 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
           git diff --exit-code -- app/src/main
-      - name: Replay identical synthetic PCM on 5.4.1
-        uses: reactivecircus/android-emulator-runner@v2
+      - uses: actions/checkout@v4
         with:
-          api-level: 34
-          target: default
-          avd-name: caption541
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
-          script: python3 .github/scripts/continuity_check.py 5.4.1
+          ref: 05e6ce3f4788233d7dc1d417ed36ed81688e9399
+          path: source-5.4.3
+          persist-credentials: false
+      - name: Verify 5.4.3 and stage only one synthetic instrumented test
+        working-directory: source-5.4.3
+        run: |
+          test "$(git rev-parse HEAD)" = "05e6ce3f4788233d7dc1d417ed36ed81688e9399"
+          t=native-app/android/app/src/androidTest/java/xyz/haoduoyu/personal/pwa/CaptionContinuityTest.java
+          cp "../$t" "$t"
+          test "$(git status --porcelain --untracked-files=all)" = "?? $t"
+      - name: Build debug and instrumentation for 5.4.3
+        working-directory: source-5.4.3/native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+          gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+          git diff --exit-code -- app/src/main
       - name: Replay identical synthetic PCM on 5.4.2
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -101,6 +90,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
           script: python3 .github/scripts/continuity_check.py 5.4.2
+      - name: Replay identical synthetic PCM on 5.4.3
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          avd-name: caption543
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-audio -no-boot-anim -camera-back none -no-snapshot
+          script: python3 .github/scripts/continuity_check.py 5.4.3
       - uses: actions/upload-artifact@v4
         if: always()
         with:

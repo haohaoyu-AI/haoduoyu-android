@@ -102,7 +102,7 @@ def main():
     if version == "prepare":
         prepare()
         return
-    assert version in ("5.4.1","5.4.2")
+    assert version in ("5.4.2","5.4.3")
     assert shell("getprop","ro.hardware") in ("ranchu","goldfish")
     package = "xyz.haoduoyu.personal.nativepreview"
     shell("svc", "wifi", "disable")
@@ -129,26 +129,41 @@ def main():
     payload = json.loads(run("adb","exec-out","run-as",package,"cat","files/continuity.json"))
     assert payload["version"].startswith(version)
     payload["samples_sha256"] = sha.hexdigest()
+    # Compare against the same audio with no interruption as well as the script.
+    # Retain counts, never recognizer output or audio in the report.
+    clean = {r["name"]:r["sample"] for r in payload["stages"] if r["name"].startswith("clear_")}
     for row in payload["stages"]:
         sample = row.pop("sample")
-        if row["name"].startswith(("clear_", "room_", "long_")) or row["name"] == "foreground_gap":
+        if row["name"].startswith(("clear_", "room_", "long_", "drop_")) or row["name"] == "foreground_gap":
             i = 1 if row["name"] == "foreground_gap" else int(row["name"].split("_")[-1])
             ref = letters(LECTURES[(i-1)%len(LECTURES)])
             row["reference_hanzi"] = len(ref)
             row.update(edits(sample, ref))
+            if row["disconnected"] and not row["hidden"]:
+                row["compared_to_uninterrupted"] = edits(sample,clean["clear_"+str(i)])
+                row["same_first_five"] = len(sample)>=5 and sample[:5] == clean["clear_"+str(i)][:5]
         if not row["name"].startswith("long_"):
             print(row, flush=True)
     print("duration_ms", payload["duration_ms"], "bindings", payload["bindings"],
           "draft_hanzi", payload["draft_hanzi"], flush=True)
     Path("continuity-"+version+".json").write_text(json.dumps(payload, indent=2))
     assert passed
-    assert payload["duration_ms"] == (930000 if version == "5.4.2" else 226000)
-    if version == "5.4.2":
-        earlier = json.loads(Path("continuity-5.4.1.json").read_text())
+    assert payload["duration_ms"] == (978000 if version == "5.4.3" else 274000)
+    if version == "5.4.3":
+        earlier = json.loads(Path("continuity-5.4.2.json").read_text())
         assert earlier["samples_sha256"] == payload["samples_sha256"]
         long = [r for r in payload["stages"] if r["name"].startswith("long_")]
         assert len(long) == 44
         assert all(r["updates"] > 0 for r in long)
+        def interrupted(data):
+            return [r for r in data["stages"] if r["disconnected"] and not r["hidden"]]
+        old, new = interrupted(earlier), interrupted(payload)
+        assert len(new) == len(old) == 4
+        assert [r["name"] for r in old]==[r["name"] for r in new]
+        assert all(r["no_sink_ms"] == 0 and r["kept_prefix"] for r in new)
+        assert sum(r["del"] for r in new) < sum(r["del"] for r in old)
+        assert sum(r["edits"] for r in new) < sum(r["edits"] for r in old)
+        assert sum(r["compared_to_uninterrupted"]["ins"] for r in new) <= 4
 
 
 if __name__ == "__main__":
