@@ -462,9 +462,19 @@ def check_compact_buddy():
         visible('#diary[data-mode=list]')
         visible(entry)
         assert p.dom("!document.querySelector('#buddy-chat')")
-    visible(entry)
-    image_ready(entry+' img','/buddy-thumb-2.webp')
-    click(entry)
+    def enter_chat():
+        # The diary centers its selected day. Its top bar scrolls with the list.
+        visible(entry)
+        position="[scrollY,document.querySelector('.mobile-bar .buddy-entry img').getBoundingClientRect().top]"
+        print('Diary scroll and buddy icon top before positioning',p.dom(position),flush=True)
+        for _ in range(3):
+            if p.dom('scrollY<=1'):break
+            p.sh('input swipe 330 540 330 1160 460')
+            time.sleep(.8)
+        print('Diary scroll and buddy icon top at entry',p.dom(position),flush=True)
+        image_ready(entry+' img','/buddy-thumb-2.webp')
+        click(entry)
+    enter_chat()
     chat('aya','')
     for role in ('aya','erha'):
         image_ready('#buddy-chat-tab-'+role+' img','/buddy-avatar-'+role+'.webp')
@@ -510,7 +520,7 @@ def check_compact_buddy():
     chat('aya',aya)
     android_back()
     return_to_diary()
-    click(entry)
+    enter_chat()
     chat('aya',aya)
     capture('buddy-reentered')
     click('.buddy-chat-head .site-back')
