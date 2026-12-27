@@ -16,8 +16,8 @@ PKG = "xyz.haoduoyu.personal.nativepreview"
 OUT = Path("validation/updater")
 PORT = 8797
 ROOT = "http://127.0.0.1:8797"
-BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.2/"
-NAME = "haoduoyu-android-5.4.2.apk"
+BASE = "https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.3/"
+NAME = "haoduoyu-android-5.4.3.apk"
 requests = []
 
 
@@ -59,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/latest"):
             assets = [{"name": n, "browser_download_url": BASE + n, "size": len(apk)}
                       for n in (NAME, "SHA256SUMS.txt")]
-            data = json.dumps({"tag_name": "v5.4.2", "assets": assets,
+            data = json.dumps({"tag_name": "v5.4.3", "assets": assets,
                                "body": "合成更新走查 · 仅限模拟器"}).encode()
         elif self.path.endswith("/SHA256SUMS.txt"):
             data = f"{sha}  {NAME}\n".encode()
@@ -241,7 +241,7 @@ def exercise():
 
     tap({"安装"})
     tap({"update", "install", "更新", "安装"})
-    wait(lambda: "versionName=5.4.2" in shell(f"dumpsys package {PKG}"))
+    wait(lambda: "versionName=5.4.3" in shell(f"dumpsys package {PKG}"))
     print("Real system installer completed", sha, requests, flush=True)
 
 
@@ -331,7 +331,7 @@ def decline_notifications():
 # the app's records during the original wait, never log their text or tokens.
 def observe_manual_offer(nodes=None):
     if nodes is not None:
-        title = any(e.get("text") == "有新版本 5.4.2" for e in nodes)
+        title = any(e.get("text") == "有新版本 5.4.3" for e in nodes)
         buttons = [e for e in nodes if e.get("text") == "现在更新"]
         clickable = any(e.get("clickable") == "true" for e in buttons)
         print("Manual offer UI: app nodes", bool(nodes), "target title", title,
@@ -435,13 +435,13 @@ def published(path, checksum, mode="auto"):
     PKG = "xyz.haoduoyu.personal.livepwa.preview2"
     OUT.mkdir(parents=True, exist_ok=True)
     source = Path(path).stem.removeprefix("haoduoyu-android-")
-    code = {"5.3.3": 50303, "5.4.1": 50401}[source]
+    code = {"5.3.3": 50303, "5.4.1": 50401, "5.4.2": 50402}[source]
     assert mode == "auto" or (source == "5.3.3" and mode == "manual")
     manual = mode == "manual"
     print("Published upgrade", source, mode, flush=True)
     target = Path(checksum).read_text().strip()
     assert re.fullmatch("[0-9a-f]{64}", target)
-    # 5.4.1 registers the update UI only during normal foreground startup.
+    # 5.4.1 and 5.4.2 register the update UI only during normal foreground startup.
     # Prove the emulator's private resolver is in effect BEFORE installing.
     assert shell("getprop ro.hardware") in {"ranchu", "goldfish"}
     shell("svc wifi enable")
@@ -502,10 +502,10 @@ def published(path, checksum, mode="auto"):
         else:
             start("off")
         if source == "5.3.3":
-            accepted = tap({"现在更新"}, 35, PKG, ("有新版本 5.4.2",), "official-offer",
+            accepted = tap({"现在更新"}, 35, PKG, ("有新版本 5.4.3",), "official-offer",
                            observe=observe_manual_offer if manual else None)
         else:
-            accepted = tap({"安装"}, 300, PKG, ("有新版本 5.4.2", "校验通过，可以安装"), "verified-offer")
+            accepted = tap({"安装"}, 300, PKG, ("有新版本 5.4.3", "校验通过，可以安装"), "verified-offer")
 
     def confirm_installer(timeout):
         return tap({"update", "install", "更新", "安装"}, timeout, "com.android.packageinstaller",
@@ -522,21 +522,21 @@ def published(path, checksum, mode="auto"):
                 allow_source()
             confirmed = confirm_installer(150 if manual else 90)
     else:
-        with within(35, "5.4.1 source prompt", accepted):
-            print("5.4.1 offered verified 5.4.2 for installation", flush=True)
+        with within(35, f"{source} source prompt", accepted):
+            print(f"{source} offered verified 5.4.3 for installation", flush=True)
             tap({"去打开"}, 35, PKG)
         allow_source()
         confirmed = confirm_installer(90)
 
     with within(90, "installed version", confirmed):
         print("Confirmed in Android system installer", flush=True)
-        wait(lambda: "versionName=5.4.2" in shell(f"dumpsys package {PKG}"))
+        wait(lambda: "versionName=5.4.3" in shell(f"dumpsys package {PKG}"))
 
-    # 5.3.3 had only the version budget after confirmation. 5.4.1 also
+    # 5.3.3 had only the version budget after confirmation. 5.4.1 and 5.4.2 also
     # had a page budget. No separate extension for replacement or Home.
     reopen_start = confirmed if source == "5.3.3" else time.monotonic()
     with within(90, "verification, replacement and first reopen", reopen_start):
-        assert installed("5.4.2", 50402, target) == original
+        assert installed("5.4.3", 50403, target) == original
         print("UID and first install time unchanged, waiting for replacement broadcast", flush=True)
         wait(replacement_complete, 30)
         shell("input keyevent KEYCODE_HOME")
@@ -545,8 +545,8 @@ def published(path, checksum, mode="auto"):
         shell(f"am force-stop {PKG}")
         print("Replacement complete, relaunching once from Home", flush=True)
         assert page_storage() == "first"
-    shot("published-542-target")
-    print(f"Official {source} {mode} to 5.4.2 via in-app download and Android installer, same uid, first install and page storage passed")
+    shot("published-543-target")
+    print(f"Official {source} {mode} to 5.4.3 via in-app download and Android installer, same uid, first install and page storage passed")
 
 
 if __name__ == "__main__":
