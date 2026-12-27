@@ -371,22 +371,33 @@ def check_calendar():
         visible(sunday)
         visible('.dj-period '+month_tag)
         visible('.dj-days '+week_tag)
+        # Same score on initial open, after year/month changes and on Back from detail.
+        visible(sunday+'[data-points="8"] .dj-rating')
+        assert p.dom("""(() => {
+            const grid=document.querySelector('.dj-days');
+            const rated=grid.querySelector('[data-value="2026-05-10"] .dj-rating');
+            const blank=grid.querySelector('[data-value="2026-05-06"]');
+            return rated.innerText.trim()==='8' && !blank.hasAttribute('data-points') && !blank.querySelector('.dj-rating')
+              && document.querySelector('.dj-calendar .dj-stats > div:last-child b')?.textContent==='8.00';
+        })()"""),'Incorrect archive score, unscored day or monthly average'
     may_visible()
     # A week tag now sits inside its Sunday cell. Verify both hit regions independently.
     hit=p.dom("""(() => {
         const grid=document.querySelector('.dj-days'), day=grid.querySelector('[data-value="2026-05-10"]');
         const tag=day.nextElementSibling, cell=day.getBoundingClientRect(), mark=tag.getBoundingClientRect();
-        const label=day.querySelector('span').getBoundingClientRect();
+        const label=day.querySelector('span').getBoundingClientRect(),rating=day.querySelector('.dj-rating').getBoundingClientRect();
         const widths=Array.from(grid.querySelectorAll('button[data-value]'),b=>b.getBoundingClientRect().width);
         return {columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,spread:Math.max(...widths)-Math.min(...widths),
           week:tag.dataset.week,inside:mark.x>=cell.x && mark.y>=cell.y && mark.right<=cell.right+.5 && mark.bottom<cell.bottom,
           target:Math.min(mark.width,mark.height),date:[label.left+1,label.right-1,label.left+label.width/2].every(x=>
             document.elementFromPoint(x,label.top+label.height/2)?.closest('button')===day),
+          score:document.elementFromPoint(rating.left+rating.width/2,rating.top+rating.height/2)?.closest('button')===day,
           overflow:grid.closest('.dj-calendar').scrollWidth-grid.closest('.dj-calendar').clientWidth};
     })()""")
     print('May Sunday hit test',hit,flush=True)
     assert hit['columns']==7 and hit['spread']<1 and hit['overflow']<=1
     assert hit['week']=='2026-05-04' and hit['target']>=24 and hit['inside'] and hit['date']
+    assert hit['score'],hit
     capture('may-calendar')
     summary('.dj-days '+week_tag,'weekly',week_text,'sunday-week')
     summary('.dj-period '+month_tag,'monthly',month_text,'month-tag')
@@ -409,6 +420,11 @@ def check_calendar():
     before=p.dom(day_y)
     click(sunday+' span')
     wait("document.querySelector('.dj-read')?.innerText.includes('合成周日日记')")
+    until=time.monotonic()+10
+    while not any(c.get('noSeparateScore') for c in p.fixture_calls()):
+        if time.monotonic()>=until:raise AssertionError('Missing empty daily score from the local Worker')
+        time.sleep(.2)
+    wait("""document.querySelector('[data-meta="2026-05-10"] .dj-pts b')?.textContent==='8'""")
     capture('sunday-diary')
     android_back()
     may_visible()
@@ -419,6 +435,8 @@ def check_calendar():
     android_back()
     wait("!document.querySelector('.dj-calendar')")
     visible('.dj-picked[data-date="2026-05-10"]')
+    wait("""document.querySelector('.dj-picked[data-date="2026-05-10"] .t em')?.textContent.trim()==='8 分'""")
+    print('PASS empty daily score, archive 8 retained in detail, calendar and list, May average 8.00, unscored day blank',flush=True)
     print('PASS Sunday date opens distinct diary, Back → selected calendar day → list',before,after,flush=True)
     summary('.dj-tl [data-dj=monthly][data-month="2026-05"]','monthly',month_text,'list-month')
     summary('.dj-tl [data-dj=weekly][data-week="2026-05-04"]','weekly',week_text,'list-week')
@@ -574,9 +592,9 @@ def check_331():
         print('Loopback reads',path,len(reads),flush=True)
         if not reads:errors.append(AssertionError('No successful read '+path))
     assert not any(c['method']!='GET' and c['path'].startswith(('/api/v1/buddy','/api/v1/auth/buddy-chat-devices',
-                   '/api/v1/assistant/monthly','/api/v1/assistant/weekly')) for c in calls)
+                   '/api/v1/assistant/monthly','/api/v1/assistant/weekly','/api/v1/daily-scores')) for c in calls)
     assert p.dom('location.origin')==p.HOST and probe('331 finish')
-    print('PASS no buddy or summary write requested from device',flush=True)
+    print('PASS no buddy, summary or score write requested from device',flush=True)
     if errors:raise ExceptionGroup('Web 331 Android walkthrough',errors)
 
 def check():

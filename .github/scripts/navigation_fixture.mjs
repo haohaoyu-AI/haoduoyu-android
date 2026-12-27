@@ -84,6 +84,9 @@ for(const [week,markdown] of [
   if(!weeklySeed.ok)throw Error('Synthetic weekly seed returned '+weeklySeed.status);
 }
 if(process.env.NAVIGATION_WEB==='331'){
+  // Give the existing Sunday diary an archive score only. Leave May 6 unscored,
+  // and let the real local Worker return its normal empty daily score on May 10.
+  await app.db.prepare("UPDATE matrix_drive_archive SET score=8 WHERE id='may-10' AND date='2026-05-10'").run();
   // The business day comes from the fixture's Beijing clock. The dated May samples
   // above stay independent of this week's and a previous year's memories.
   const past=Number(day.slice(0,4))-6;
@@ -114,7 +117,10 @@ const final=source.replace("    if (url.pathname.startsWith('/api/')) {",mock+" 
   .replace('      calls.push({method: incoming.method',`      if(url.pathname==='/api/v1/recordings/enabled' && result.ok){
         const flag=await result.clone().json();flag.data.historyRecordings=true;result=Response.json(flag);
       }
-      calls.push({method: incoming.method`);
+      const sundayScore=url.pathname==='/api/v1/daily-scores' && url.searchParams.get('date')==='2026-05-10'
+        && incoming.method==='GET' && result.ok ? (await result.clone().json()).data : null;
+      calls.push({...(sundayScore ? {noSeparateScore:sundayScore.score===null && sundayScore.version===0} : {}),
+        method: incoming.method`);
 if(!final.includes(guard)||!final.includes(mock)||!final.includes(seed)||!final.includes('flag.data.historyRecordings'))throw Error('fixture mismatch');
 await writeFile('.github/scripts/navigation_server.mjs',final);
 
