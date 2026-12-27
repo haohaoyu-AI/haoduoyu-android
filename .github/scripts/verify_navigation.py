@@ -7,7 +7,7 @@ import pwa_parity as p
 reading=sys.argv[2:]==['--reading']
 full_331=sys.argv[2:]==['--reading-diary-buddy']
 diary_buddy=full_331 or sys.argv[2:]==['--diary-buddy']
-apk_version='5.4.2' if full_331 else '5.4.1'
+apk_version='5.4.3' if full_331 else '5.4.1'
 cold_screen=reading or diary_buddy
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 assert p.sh('getprop ro.kernel.qemu').strip()=='1' or p.sh('getprop ro.boot.qemu').strip()=='1'
@@ -18,7 +18,7 @@ p.adb('reverse','tcp:8797','tcp:8797')
 p.adb('install','-r',sys.argv[1],timeout=180)
 package=p.sh('dumpsys package '+p.PKG)
 assert 'versionName='+apk_version in package
-if full_331:assert 'versionCode=50402 ' in package
+if full_331:assert 'versionCode=50403 ' in package
 # Same 360 dp width with the repository's lower pixel count from pwa_cold_start.py.
 p.sh('wm size 720x1600' if cold_screen else 'wm size 1080x2400')
 p.sh('wm density 320' if cold_screen else 'wm density 480')
@@ -551,6 +551,33 @@ def check_compact_buddy():
     assert compact and keyboard,('Buddy layout with IME hidden, shown',compact,keyboard)
     print('PASS chat controls remain visible and hittable with keyboard shown',flush=True)
 
+def check_update_entry():
+    # Last step, after returning to the diary. Verify the actual injected
+    # update controls in the released app, without starting any download.
+    trigger='.mobile-bar .mobile-settings-trigger'
+    visible(trigger)
+    for _ in range(4):
+        if p.dom('scrollY<=1'):break
+        p.sh('input swipe 330 540 330 1160 460')
+        time.sleep(.8)
+    click(trigger)
+    about='[data-action="settings-tab"][data-tab="about"]'
+    visible(about)
+    assert '关于与更新' in p.dom('document.querySelector('+json.dumps(about)+').innerText')
+    click(about)
+    # On narrow screens the metadata lives on a hidden page heading.
+    wait("!!document.querySelector('#page-header[data-settings-tab=about]')")
+    visible('[data-client-slot=about] #android-update-settings')
+    update='#android-update-settings'
+    wait("document.querySelector('#android-update-settings [data-version]')?.textContent==="+json.dumps(apk_version))
+    assert p.dom("document.querySelector('#android-update-settings h2')?.textContent")=='应用更新'
+    button=update+' [data-update]'
+    visible(button)
+    assert p.dom('document.querySelector('+json.dumps(button)+').textContent')=='检查更新'
+    assert p.visible_box(button)
+    capture('about-update-543')
+    print('PASS released app Settings, About, app update card, installed version',apk_version,'Check updates reachable without tap',flush=True)
+
 def check_331():
     global ready_pid
     ready_pid=p.sh('pidof '+p.PKG,timeout=5).strip()
@@ -586,6 +613,7 @@ def check_331():
                 for _ in range(3):
                     if p.dom("!document.querySelector('#weekly,#monthly,.dj-calendar,.dj-back')"):break
                     android_back()
+    if full_331 and not errors:check_update_entry()
     calls=p.fixture_calls()
     for path in ('/api/v1/assistant/weekly','/api/v1/assistant/monthly','/api/v1/buddy/chat/agent-aya','/api/v1/buddy/chat/agent-erha'):
         reads=[c for c in calls if c['path'].split('?')[0]==path and c['method']=='GET' and c.get('status',200)==200]

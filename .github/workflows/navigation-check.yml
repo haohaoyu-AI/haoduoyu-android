@@ -1,4 +1,4 @@
-name: Isolated Android 5.4.2 reading, diary and buddy with web 331
+name: Isolated Android 5.4.3 reading, diary and buddy with web 331
 on:
   push:
     branches: [codex/verify-reading-330-android]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: c4a0c54cb46ac47702f998e07a718a11dcc309ed
+          ref: 66f5595c6e8f30561badbb1b00a09d23f46064e0
           path: web
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,13 +26,13 @@ jobs:
           python-version: '3.12'
       - name: Verify released APK and prepare synthetic site
         run: |
-          test "$(git -C web rev-parse HEAD)" = 'c4a0c54cb46ac47702f998e07a718a11dcc309ed'
-          curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.2/haoduoyu-android-5.4.2.apk
-          echo "520a2da785f8181022b91f85e67cb9e3731afaf27a963d4ded202760b07a95b7  released.apk" | sha256sum -c -
+          test "$(git -C web rev-parse HEAD)" = '66f5595c6e8f30561badbb1b00a09d23f46064e0'
+          curl -fsSL --retry 2 -o released.apk https://github.com/haohaoyu-AI/haoduoyu-android/releases/download/v5.4.3/haoduoyu-android-5.4.3.apk
+          echo "92dc21c0ecf435c15247d44f6b0be7164062c77fa68ee54fe16e644d733e00bb  released.apk" | sha256sum -c -
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --print-certs released.apk > "$RUNNER_TEMP/released-cert.txt"
           test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/released-cert.txt")" = 'Signer #1 certificate SHA-256 digest: c4f6e41e68f3042912a97a17741dfe38b7348d731fd8abc98986dd896616202c'
-          "$tools/aapt" dump badging released.apk | grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50402' versionName='5.4.2'"
+          "$tools/aapt" dump badging released.apk | grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50403' versionName='5.4.3'"
           echo "PASS fixed certificate, release digest and manifest, web $(git -C web rev-parse HEAD)"
           python -m pip install -q playwright==1.49.1 pillow==11.0.0 websocket-client==1.8.0
           node .github/scripts/navigation_fixture.mjs
