@@ -22,6 +22,7 @@ def tone(line, ms):
                "-f", "s16le", "-threads", "1", "-bitexact", "-",
                input=raw)
     if len(line)>1:
+        print("synthesized", len(line), "characters in", len(code)//32, "ms", flush=True)
         assert len(code) < 32*ms, "sentence would be cut"
     return code[:32*ms].ljust(32*ms, b"\0")
 
@@ -73,8 +74,8 @@ def main():
     assert "android.permission.RECORD_AUDIO: granted=true" not in text
     digits = b"".join(tone(c,t) for c,t in zip("一二三四五六七八九十",[700,900,800,700,900,800,900,700,700,900]))
     push("digits",digits.ljust(12*32000,b"\0"))
-    lines = ["今天阳光很好","我们一起去公园散步","下课以后我去图书馆看书"]
-    spoken = b"".join(tone(s,4500) for s in lines).ljust(16*32000,b"\0")
+    lines = ["今天天气好","我们去公园","下课我去看书"]
+    spoken = b"".join(tone(s,4800) for s in lines).ljust(16*32000,b"\0")
     push("reading",spoken)
     push("room",echoes(spoken))
     probe = "xyz.haoduoyu.personal.pwa.CaptionContinuityTest"
