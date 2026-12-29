@@ -244,6 +244,10 @@ def legacy(path):
     shell("svc wifi enable")
     wait(lambda: re.search(r"Transports: WIFI[^\n]*VALIDATED", shell("dumpsys connectivity")))
     assert "Success" in adb("install", path)
+    # Match the cold-start and picker fixtures. On the fresh Android 14
+    # emulator the OS notification prompt can cover the old update dialog.
+    assert shell("getprop ro.hardware") in {"ranchu", "goldfish"}
+    shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
     try:
