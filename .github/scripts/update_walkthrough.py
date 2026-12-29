@@ -206,6 +206,17 @@ def exercise():
 
 
 
+def phase(label):
+    # Only boolean observations of the disposable emulator, never raw UI or logs.
+    xml = shell("uiautomator dump /sdcard/view.xml >/dev/null && cat /sdcard/view.xml || true")
+    errors = shell("logcat -b crash -d -t 80")
+    print(label, "app foreground", PKG in xml, "crash", PKG in errors,
+          "WebView", "android.webkit.WebView" in xml,
+          "upgrade offer", "现在更新" in xml, "installer", "packageinstaller" in xml,
+          "settings", "检查 App 更新" in xml, "notification", "permissioncontroller" in xml,
+          "loopback", "tcp:8797" in adb("reverse", "--list"), flush=True)
+
+
 def legacy(path):
     # Published APK, original update code and real public GitHub assets.
     # Only the website is an isolated empty shell with a settings anchor.
@@ -222,15 +233,26 @@ def legacy(path):
                 <section><div id="offline-settings-entry"></div></section></main>
                 <script>let timer = setInterval(() => {
                     let button = document.querySelector('[data-update]');
-                    if (button) { clearInterval(timer); button.click(); }
+                    if (button) {
+                        clearInterval(timer);
+                        setTimeout(() => { fetch('/settings-clicked'); button.click(); }, 1500);
+                    }
                 }, 250)</script>""")
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Settings).serve_forever, daemon=True).start()
     OUT.mkdir(parents=True, exist_ok=True)
     adb("reverse", "tcp:8797", "tcp:8797")
-    adb("install", path)
+    shell("svc wifi enable")
+    wait(lambda: re.search(r"Transports: WIFI[^\n]*VALIDATED", shell("dumpsys connectivity")))
+    assert "Success" in adb("install", path)
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     launch()
-    tap({"现在更新"})
+    try:
+        tap({"现在更新"}, 55)
+    except AssertionError:
+        phase("legacy: no prompt after page request")
+        # Retry once by tapping the installed app's visible settings control.
+        tap({"检查 app 更新"}, 20, PKG)
+        tap({"现在更新"}, 60)
     shot("legacy-download")
     tap({"update", "install", "更新", "安装"}, 150)
     wait(lambda: "versionName=5.4.4" in shell(f"dumpsys package {PKG}"))
@@ -267,7 +289,15 @@ def published_543(path, checksum):
     original = installed("5.4.3", 50403, hashlib.sha256(Path(path).read_bytes()).hexdigest())
     # Reuse the isolated page from the picker test to check WebView storage.
     import file_chooser_walkthrough as fixture
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), fixture.Page)
+    class Probe(fixture.Page):
+        def do_GET(self):
+            print("isolated settings page requested", not self.path.startswith("/favicon"), flush=True)
+            super().do_GET()
+
+        def do_POST(self):
+            print("isolated page report", self.path == "/report", flush=True)
+            super().do_POST()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Probe)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("reverse", "tcp:8797", "tcp:8797")
 
@@ -290,7 +320,15 @@ def published_543(path, checksum):
     tap({"update", "install", "更新", "安装"}, 90, "com.android.packageinstaller")
     wait(lambda: "versionName=5.4.4" in shell(f"dumpsys package {PKG}"))
     assert installed("5.4.4", 50404, target) == original
-    assert page_storage() == "first"
+    # Wait for the installer and replacement broadcasts before a cold launch.
+    time.sleep(4)
+    shell(f"am force-stop {PKG}")
+    adb("reverse", "tcp:8797", "tcp:8797")
+    try:
+        assert page_storage() == "first"
+    except AssertionError:
+        phase("updated: local page did not confirm storage")
+        raise
     shot("published-544-target")
     print("Official 5.4.3 to 5.4.4 via in-app download and Android installer, same uid, first install and page storage")
 
