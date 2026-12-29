@@ -50,8 +50,22 @@ public final class FocusWorker extends Worker {
             WorkManager.getInstance(c).enqueueUniqueWork("focus-current",ExistingWorkPolicy.KEEP,request("read",0));
     }
 
+    // Only the minute heartbeat may share a confirmed idle widget snapshot.
+    // Explicit refreshes, actions, alarms and the observer keep their own deadlines.
+    static boolean needsDiscovery(JSONObject snapshot, int boot, long elapsed, String date) {
+        if (snapshot.optJSONObject("session") != null) return false;
+        JSONObject today = snapshot.optJSONObject("today");
+        long previous = snapshot.optLong("elapsed",-1);
+        return !snapshot.has("session") || !snapshot.isNull("session") || today == null
+                || !date.equals(today.optString("date")) || boot < 0 || boot != snapshot.optInt("boot",-1)
+                || previous < 0 || elapsed < previous || elapsed - previous >= 110000;
+    }
+
     public static void discover(Context c) {
-        if (Focus.read(c,"focus").optJSONObject("session") == null) refresh(c);
+        if (!TodaySurfaces.visible(c) || TodayData.signedOut(c)) return;
+        int boot = android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
+        if (needsDiscovery(Focus.read(c,"focus"),boot,android.os.SystemClock.elapsedRealtime(),
+                TodayData.day(java.time.Instant.now()))) refresh(c);
     }
 
     static void sync(Context c) {

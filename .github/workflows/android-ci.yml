@@ -68,7 +68,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50403' versionName='5.4.3'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50404' versionName='5.4.4'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -965,7 +965,7 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           python3 ../../.github/scripts/update_walkthrough.py prepare
           cp app/build.gradle "$RUNNER_TEMP/target.gradle"
-          sed -i "s/versionCode 50403/versionCode 50305/;s/versionName '5.4.3'/versionName '5.3.5'/" app/build.gradle
+          sed -i "s/versionCode 50404/versionCode 50305/;s/versionName '5.4.4'/versionName '5.3.5'/" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
           cp "$RUNNER_TEMP/target.gradle" app/build.gradle
@@ -1047,7 +1047,7 @@ jobs:
           if-no-files-found: warn
 
   published-in-app-update:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.3'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.4'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -1056,7 +1056,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view --json tagName --jq .tagName)" = v5.4.3
+          test "$(gh release view --json tagName --jq .tagName)" = v5.4.4
           gh release download v5.3.3 -p haoduoyu-android-5.3.3.apk
           echo "bf814b5fc43ee44d166fec37301ee2ec706f3b31bb134bdc506bda038f033ef0  haoduoyu-android-5.3.3.apk" | sha256sum -c -
       - name: Enable KVM
@@ -1076,8 +1076,8 @@ jobs:
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/updater/*.png') != ''
 
-  published-in-app-update-542:
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.3'
+  published-in-app-update-543:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v5.4.4'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1086,9 +1086,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')" = v5.4.3
+          test "$(gh release view --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')" = v5.4.4
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          for code in 50402 50403; do
+          for code in 50403 50404; do
             version="5.4.${code: -1}"
             apk="haoduoyu-android-$version.apk"
             gh release download "v$version" -p "$apk" -p SHA256SUMS.txt -D "$version"
@@ -1100,8 +1100,8 @@ jobs:
               "$tools/aapt" dump badging "$apk" | grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='$code' versionName='$version'"
             )
           done
-          echo '520a2da785f8181022b91f85e67cb9e3731afaf27a963d4ded202760b07a95b7  5.4.2/haoduoyu-android-5.4.2.apk' | sha256sum -c -
-          sha256sum 5.4.3/*.apk | cut -d' ' -f1 > target.sha256
+          echo '92dc21c0ecf435c15247d44f6b0be7164062c77fa68ee54fe16e644d733e00bb  5.4.3/haoduoyu-android-5.4.3.apk' | sha256sum -c -
+          sha256sum 5.4.4/*.apk | cut -d' ' -f1 > target.sha256
       - name: Isolate the website for this emulator only
         run: |
           sudo apt-get update -qq
@@ -1122,6 +1122,6 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -memory 3072 -no-boot-anim -camera-back none -no-snapshot -dns-server 127.0.0.1
-          script: python3 .github/scripts/update_walkthrough.py published-542 5.4.2/haoduoyu-android-5.4.2.apk target.sha256
+          script: python3 .github/scripts/update_walkthrough.py published-543 5.4.3/haoduoyu-android-5.4.3.apk target.sha256
       - uses: ./.github/actions/private-visuals
         if: always() && hashFiles('validation/updater/*.png') != ''
