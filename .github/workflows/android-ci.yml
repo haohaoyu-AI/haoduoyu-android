@@ -1,6 +1,8 @@
 name: Android CI
 on:
   pull_request:
+  schedule:
+    - cron: '37 18 * * *' # 02:37 Beijing, CI only
   workflow_dispatch:
     inputs:
       tag:
@@ -8,13 +10,30 @@ on:
         required: true
         type: string
 concurrency:
-  group: android-ci-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: android-ci-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  scope:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/ci_scope.py
+
   preview:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'unit'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -23,10 +42,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric/android-all-instrumented
-          key: robolectric-4.14.1-api28-api35-i7
       - name: Use the Maven Central mirror on CI runners
         working-directory: native-app/android
         run: |
@@ -86,6 +101,29 @@ jobs:
             native-app/android/app/build/outputs/apk/androidTest/debug/*.apk
             native-app/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  render-tests:
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-4.14.1-api28-api35-i7
+      - name: Use the Maven Central mirror on CI runners
+        working-directory: native-app/android
+        run: |
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Run synthetic JVM and native render tests
         working-directory: native-app/android
         run: gradle --console=plain :app:testCloudPreviewUnitTest
@@ -133,8 +171,10 @@ jobs:
             validation/native-current-review/*-review-360.png
             validation/launcher/*.png
           if-no-files-found: error
+
   pwa-parity:
-    needs: preview
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full'
     permissions:
       contents: read
       actions: read
@@ -228,8 +268,8 @@ jobs:
           if-no-files-found: error
   icon-shots:
     # 换图标时才跑：模拟器里拍应用列表和桌面图标、长按快捷菜单、启动画面、快捷设置磁贴。全程断网，不连网站。
-    needs: preview
-    if: github.event_name == 'pull_request'
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full' || needs.scope.outputs.scope == 'icon'
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -241,7 +281,12 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --name-only "$BASE" HEAD | grep -E '^native-app/android/app/src/main/res/(drawable/ic_(fish|launcher)|mipmap-|values/launcher\.xml)|^\.github/scripts/icon_shots\.py$'; then
+          if [[ "$GITHUB_EVENT_NAME" == schedule || -z "$BASE" ]]; then
+            echo changed=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-files"
+          if grep -E '^native-app/android/app/src/main/res/(drawable/ic_(fish|launcher)|mipmap-|values/launcher\.xml)|^\.github/scripts/icon_shots\.py$' "$RUNNER_TEMP/changed-files"; then
             echo changed=true >> "$GITHUB_OUTPUT"
           else
             echo changed=false >> "$GITHUB_OUTPUT"
@@ -282,7 +327,8 @@ jobs:
             !validation/icon-shots/**/*.mp4
           if-no-files-found: error
   voice-walkthrough:
-    needs: preview
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full'
     permissions:
       contents: read
       actions: read
@@ -373,7 +419,8 @@ jobs:
             !validation/voice-walkthrough/**/*.mp4
           if-no-files-found: error
   quick-note-walkthrough:
-    needs: preview
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full'
     permissions:
       contents: read
       actions: read
@@ -470,7 +517,8 @@ jobs:
             !validation/quick-note-walkthrough/**/logcat.txt
           if-no-files-found: error
   lecture-walkthrough:
-    needs: preview
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full'
     permissions:
       contents: read
       actions: read
@@ -591,7 +639,8 @@ jobs:
             !validation/lecture-walkthrough/**/logcat.txt
           if-no-files-found: error
   widget-device:
-    needs: preview
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full' || needs.scope.outputs.scope == 'widget'
     permissions:
       contents: read
       actions: read
@@ -702,7 +751,7 @@ jobs:
     # head, offline and online, with and without local records, then reopen the older app.
     # Synthetic records only; sync is never authorized, so nothing reaches the website.
     needs: preview
-    if: always() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    if: always() && !cancelled() && (needs.preview.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     permissions:
       contents: read
       actions: read
@@ -722,7 +771,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'workflow_dispatch'
         with:
           name: cloud-preview
           path: ${{ runner.temp }}/candidate
@@ -861,7 +910,7 @@ jobs:
             !validation/cold-start/**/*.mp4
           if-no-files-found: error
   baseline:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -897,7 +946,8 @@ jobs:
           if-no-files-found: error
 
   update-download:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'unit'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -942,8 +992,8 @@ jobs:
     # The real Android file picker on an emulator: the published 5.4.0 first, then this build
     # installed over it. A local page with <input multiple> reports what it was given. Three
     # synthetic tone files only; no website, no upload.
-    needs: preview
-    if: github.event_name == 'pull_request'
+    needs: [scope, preview]
+    if: needs.scope.outputs.scope == 'full' || needs.scope.outputs.scope == 'chooser'
     permissions:
       contents: read
       actions: read
