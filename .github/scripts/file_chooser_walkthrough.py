@@ -213,10 +213,10 @@ def open_picker(which):
     raise AssertionError("the page input did not open a picker: " + focus())
 
 
-def show_files(wanted):
+def show_files(wanted, controls=False):
     """Bring the synthetic files into view inside the picker. Returns the nodes."""
     def visible():
-        nodes = tree()
+        nodes = tree(controls=controls)
         return nodes if all(find(nodes, named(name)) for name in wanted) else None
     try:
         return wait(visible, 6, "files in the first picker view")
@@ -473,12 +473,21 @@ def export_audio():
     # Reuse the nonempty WAV just created through the same system provider.
     # A duplicate suggested name alone may simply create a numbered copy.
     existing = Path(target).name
-    export_fixture = (files[NAMES[1]], "audio/wav", "hdy-other.wav")
+    # Android 14 DownloadManager re-derives audio/x-wav from .wav. DocumentsUI
+    # disables the existing row for the site's audio/wav even though it can create it.
+    # Keep that real first save above. Only the second, conflicting Blob uses the alias.
+    index = sh("content query --uri content://media/external_primary/downloads "
+               "--projection mime_type:_size:is_pending "
+               f"--where \"_display_name='{existing}'\"")
+    say("MediaStore for saved synthetic WAV: " + index)
+    export_fixture = (files[NAMES[1]], "audio/x-wav", "hdy-other.wav")
     at = open_export()
-    old = find(show_files([existing]), lambda n: "documentsui" in n[3] and n[0] == existing)
+    old = find(show_files([existing], controls=True),
+               lambda n: n[3].endswith(".documentsui") and n[0] == existing and n[6].endswith("TextView"))
     assert old, "saved WAV missing from DocumentsUI"
-    say(f"select existing WAV: {old[2]} at {old[4:]}, SHA-256 {digest}")
-    tap(*old[4:])
+    say(f"existing WAV for audio/x-wav: {old[2]} at {old[4:6]}, enabled={old[7]}, SHA-256 {digest}")
+    assert old[7], "DocumentsUI disabled the existing WAV for audio/x-wav"
+    tap(*old[4:6])
 
     def control(stage):
         if since(at):
