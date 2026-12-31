@@ -5,6 +5,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Locale;
@@ -30,6 +32,8 @@ final class AudioStaging implements Closeable {
         }
     }
 
+    static final class UnsupportedFormat extends IOException { }
+
     private static String safeName(String mime, String name) throws IOException {
         String extensions;
         switch (mime) {
@@ -40,12 +44,13 @@ final class AudioStaging implements Closeable {
             case "audio/mpeg": extensions = "mp3"; break;
             case "audio/aac": extensions = "aac"; break;
             case "audio/flac": extensions = "flac"; break;
-            default: throw new IOException();
+            case "audio/amr": extensions = "amr"; break;
+            default: throw new UnsupportedFormat();
         }
         String clean = name.replaceAll("[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}]", "_").trim();
         int dot = clean.lastIndexOf('.');
         if (dot <= 0 || clean.startsWith(".")
-                || !clean.substring(dot + 1).toLowerCase(Locale.ROOT).matches(extensions)) throw new IOException();
+                || !clean.substring(dot + 1).toLowerCase(Locale.ROOT).matches(extensions)) throw new UnsupportedFormat();
         // Preserve the date and extension when a title exceeds filesystem limits.
         while (clean.getBytes(StandardCharsets.UTF_8).length > 240)
             clean = clean.substring(clean.offsetByCodePoints(0, 1));
@@ -63,6 +68,20 @@ final class AudioStaging implements Closeable {
 
     void verify() throws IOException {
         if (file.length() != size) throw new IOException();
+    }
+
+    boolean writeIfEmpty(FileChannel target) throws IOException {
+        if (target.size() != 0 || target.position() != 0) return false;
+        try {
+            copyTo(Channels.newOutputStream(target));
+            target.force(true);
+            if (target.size() != size) throw new IOException();
+            return true;
+        } catch (IOException | RuntimeException failed) {
+            // Only undo our own partial copy on the same, initially empty descriptor.
+            if (target.position() > 0 && target.position() == target.size()) target.truncate(0);
+            throw failed;
+        }
     }
 
     void copyTo(OutputStream output) throws IOException {

@@ -26,7 +26,7 @@ ROOT = "http://127.0.0.1:8797"
 OUT = Path("validation/file-chooser")
 NAMES = ["hdy-pick-a.wav", "hdy-pick-b.wav", "hdy-pick-c.wav"]
 files = {}
-export_wav = b""
+export_fixture = None
 events = []
 lock = threading.Lock()
 lines = []
@@ -61,8 +61,8 @@ button.style.cssText = 'position:fixed;left:0;top:43vh;width:100%;height:14vh';
 button.textContent = 'synthetic export';
 button.onclick = async () => {
   try {
-    const source = await (await fetch('/fixture.wav')).blob();
-    const saved = await window.HaoduoyuApp.saveAudio(source, 'hdy-tone-2026-12-31.wav');
+    const response = await fetch('/audio-fixture');
+    const saved = await window.HaoduoyuApp.saveAudio(await response.blob(), response.headers.get('X-Filename'));
     await send({event:'export', saved});
   } catch (e) { await send({event:'export', error:String(e)}); }
 };
@@ -78,10 +78,13 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = b"" if self.path.startswith("/favicon") else PAGE.encode()
-        if self.path == "/fixture.wav":
-            body = export_wav
+        mime, filename = "text/html; charset=UTF-8", None
+        if self.path == "/audio-fixture":
+            body, mime, filename = export_fixture
         self.send_response(200 if body else 204)
-        self.send_header("Content-Type", "audio/wav" if self.path == "/fixture.wav" else "text/html; charset=UTF-8")
+        self.send_header("Content-Type", mime)
+        if filename:
+            self.send_header("X-Filename", filename)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -412,7 +415,7 @@ def after(apk, published):
 
 
 def export_audio():
-    global export_wav
+    global export_fixture
     target = "/sdcard/Download/hdy-tone-2026-12-31.wav"
     assert sh(f"test ! -e {target} && echo absent") == "absent"
     buffer = io.BytesIO()
@@ -425,23 +428,69 @@ def export_audio():
     export_wav = buffer.getvalue()
     assert len(export_wav) == 4116 * 8000 + 44
     digest = hashlib.sha256(export_wav).hexdigest()
-    for save in (False, True):
+
+    def open_export():
         at = mark()
         button = wait(lambda: find(tree(), named("synthetic export")), 20, "export button")
         tap(*button[4:])
         wait(lambda: "documentsui" in focus().lower() or since(at), 120, "system save dialog")
         assert not since(at), since(at)
+        return at
+
+    def confirm_save():
+        confirm = wait(lambda: find(tree(), lambda n: n[0].lower() in {"save", "保存"}), 20, "save")
+        tap(*confirm[4:])
+
+    def outcome(at):
+        return wait(lambda: [e for e in since(at) if e["event"] == "export"], 60, "export result")
+
+    export_fixture = (export_wav, "audio/wav", "hdy-tone-2026-12-31.wav")
+    for save in (False, True):
+        at = open_export()
         if save:
-            confirm = wait(lambda: find(tree(), lambda n: n[0].lower() in {"save", "保存"}), 20, "save")
-            tap(*confirm[4:])
+            confirm_save()
         else:
             leave_picker()
-        result = wait(lambda: [e for e in since(at) if e["event"] == "export"], 60, "export result")
+        result = outcome(at)
         assert result == [{"event": "export", "saved": save}], result
         if not save:
             assert sh(f"test ! -e {target} && echo absent") == "absent"
     assert sh(f"sha256sum {target}").split()[0] == digest
     say(f"14 segments, 68:36, cancel then save, {len(export_wav)} bytes, SHA-256 {digest}")
+
+    amr = b"#!AMR\n" + bytes([0x7c]) * 50
+    export_fixture = (amr, "audio/amr", "hdy-history.amr")
+    at = open_export()
+    confirm_save()
+    assert outcome(at) == [{"event": "export", "saved": True}]
+    assert sh("sha256sum /sdcard/Download/hdy-history.amr").split()[0] == hashlib.sha256(amr).hexdigest()
+    say("Historical AMR saved byte for byte")
+
+    # Select an existing synthetic WAV by tapping its row, not by supplying a
+    # duplicate title (which DocumentsUI may automatically disambiguate).
+    export_fixture = (files[NAMES[1]], "audio/wav", "hdy-other.wav")
+    at = open_export()
+    old = find(show_files([NAMES[0]]), named(NAMES[0]))
+    tap(*old[4:])
+
+    def replacement():
+        if since(at):
+            return True
+        nodes = tree()
+        return (find(nodes, lambda n: n[0].lower() in {"replace", "替换", "覆盖", "ok", "确定"})
+                or find(nodes, lambda n: n[0].lower() in {"save", "保存"}))
+
+    # Some DocumentsUI builds go directly to the confirmation dialog.
+    for _ in range(2):
+        answer = wait(replacement, 20, "replacement dialog or export refusal")
+        if answer is True:
+            break
+        tap(*answer[4:])
+        time.sleep(0.6)
+    refused = outcome(at)
+    assert len(refused) == 1 and "换个文件名" in refused[0].get("error", ""), refused
+    assert sh("sha256sum /sdcard/Download/" + NAMES[0]).split()[0] == hashlib.sha256(files[NAMES[0]]).hexdigest()
+    say("Existing WAV refused after selecting its row, original SHA-256 unchanged")
 
 
 def push_fixture(path, dest):

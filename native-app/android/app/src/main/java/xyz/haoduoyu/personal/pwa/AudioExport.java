@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.webkit.WebView;
 
@@ -20,7 +21,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.Executor;
@@ -99,28 +99,36 @@ public final class AudioExport {
         } else if (result != Activity.RESULT_OK || uri == null || !"content".equals(uri.getScheme())
                 || !DocumentsContract.isDocumentUri(activity, uri)) {
             if (transfer != null) transfer.stop("error");
+        } else if (transfer == null || !trusted()) {
+            leaveDocument();
         } else {
-            // Never reuse a stale picker result for another document.
-            boolean save = transfer != null && trusted();
             IO.execute(() -> {
-                boolean saved = save && writeDocument(activity.getContentResolver(), uri, transfer.audio);
-                if (!saved) {
-                    try { DocumentsContract.deleteDocument(activity.getContentResolver(), uri); }
-                    catch (IOException | RuntimeException ignored) { /* Provider may be offline. */ }
-                }
-                if (transfer != null) ui.post(() -> transfer.stop(saved ? "saved" : "error"));
+                String outcome = writeDocument(activity.getContentResolver(), uri, transfer.audio);
+                ui.post(() -> transfer.stop(outcome));
             });
         }
         return true;
     }
 
-    private static boolean writeDocument(ContentResolver resolver, Uri uri, AudioStaging audio) {
-        try (OutputStream output = resolver.openOutputStream(uri, "wt")) {
-            if (output == null) return false;
-            audio.copyTo(output);
-            return true;
+    private static String writeDocument(ContentResolver resolver, Uri uri, AudioStaging audio) {
+        // CREATE_DOCUMENT can return an existing URI after a replacement prompt.
+        // Never delete that URI, even on cancellation, a stale result or an I/O error.
+        try (ParcelFileDescriptor probe = resolver.openFileDescriptor(uri, "r")) {
+            if (probe == null || probe.getStatSize() != 0) return "occupied";
+        } catch (IOException | RuntimeException unknown) {
+            return "occupied";
+        }
+
+        // "rw" does not request truncation. Recheck the actual destination descriptor
+        // before writing. Providers that cannot establish an empty regular file fail closed.
+        try (ParcelFileDescriptor target = resolver.openFileDescriptor(uri, "rw")) {
+            if (target == null || target.getStatSize() != 0) return "occupied";
+            try (ParcelFileDescriptor.AutoCloseOutputStream out =
+                         new ParcelFileDescriptor.AutoCloseOutputStream(target)) {
+                return audio.writeIfEmpty(out.getChannel()) ? "saved" : "occupied";
+            }
         } catch (IOException | RuntimeException failed) {
-            return false;
+            return "error";
         }
     }
 
@@ -153,6 +161,8 @@ public final class AudioExport {
                         audio.verify();
                         ui.post(this::choose);
                     } else throw new IOException();
+                } catch (AudioStaging.UnsupportedFormat invalid) {
+                    ui.post(() -> stop("format"));
                 } catch (IOException | JSONException | RuntimeException failure) {
                     ui.post(() -> stop("error"));
                 }

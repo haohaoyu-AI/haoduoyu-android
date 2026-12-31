@@ -11,7 +11,11 @@
         const result = data.slice(reply.id.length + 1);
         if (result === reply.expected || (reply.expected === 'saved' && result === 'cancel')) {
             reply.resolve(result !== 'cancel');
-        } else reply.reject(new Error('音频未能完整保存，请检查空间后重试'));
+        } else if (result === 'occupied') {
+            reply.reject(new Error('文件已有内容或无法确认文件为空，请换个文件名或保存位置'));
+        } else if (result === 'format') {
+            reply.reject(new Error('不支持此音频格式，或文件扩展名与音频格式不符'));
+        } else reply.reject(new Error('音频未能完整保存，请检查保存位置和可用空间后重试'));
     };
 
     function send(message, expected) {

@@ -37,12 +37,15 @@ const { createHash } = require('node:crypto');
                     waiting = true;
                     let ack;
                     if (op === 'begin') {
-                        if (filename !== '合成声音-2026-12-31.wav' || mime !== 'audio/wav') throw Error('metadata');
+                        if (mode === 'amr') {
+                            if (filename !== '历史.amr' || mime !== 'audio/amr') throw Error('AMR metadata');
+                        } else if (filename !== '合成声音-2026-12-31.wav' || mime !== 'audio/wav') throw Error('metadata');
                         ack = '0';
                     } else if (op === 'write') {
                         if (mode === 'saved') await window.sink(offset, bytes);
+                        if (mode === 'amr' && atob(bytes) !== '#!AMR\n|') throw Error('AMR payload');
                         ack = mode === 'bad' ? '1' : String(offset + atob(bytes).length);
-                    } else if (op === 'finish') ack = mode;
+                    } else if (op === 'finish') ack = mode === 'amr' ? 'saved' : mode;
                     else throw Error('unknown packet');
                     waiting = false;
                     this.onmessage({data:id + ':' + ack});
@@ -77,6 +80,13 @@ const { createHash } = require('node:crypto');
             if (!await rejected(save(small))) throw Error('wrong acknowledgement');
             mode = 'error';
             if (!await rejected(save(small))) throw Error('write failure');
+            for (const [code, message] of [['occupied','换个文件名'], ['format','格式']]) {
+                mode = code;
+                const error = await save(small).then(() => '', e => e.message);
+                if (!error.includes(message) || error.includes('空间')) throw Error('misleading error: ' + error);
+            }
+            mode = 'amr';
+            if (!await app.saveAudio(new Blob(['#!AMR\n|'], {type:'audio/amr'}), '历史.amr')) throw Error('AMR');
             return {parts:parts.length-1, seconds, size:blob.size, header:Array.from(header)};
         }, code);
 

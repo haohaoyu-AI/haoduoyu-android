@@ -5,7 +5,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Base64;
 
@@ -36,6 +39,46 @@ public class AudioStagingTest {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             audio.copyTo(output);
             assertArrayEquals(source, output.toByteArray());
+        }
+    }
+
+    @Test public void existingWavRemainsIntactEvenWithWriteAccess() throws IOException {
+        File existing = cache.newFile("existing.wav");
+        byte[] original = Base64.getDecoder().decode(
+                "UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA");
+        Files.write(existing.toPath(), original);
+        try (AudioStaging audio = new AudioStaging(cache.getRoot(), "audio/wav", "new.wav", 3);
+             RandomAccessFile output = new RandomAccessFile(existing, "rw")) {
+            audio.append(0, "AQID");
+            assertFalse(audio.writeIfEmpty(output.getChannel()));
+        }
+        assertArrayEquals(original, Files.readAllBytes(existing.toPath()));
+    }
+
+    @Test public void historicalAmrSavesOnceToEmptyTarget() throws IOException {
+        byte[] amr = {'#', '!', 'A', 'M', 'R', '\n', 0x7c};
+        File target = cache.newFile("history.amr");
+        try (AudioStaging audio = new AudioStaging(cache.getRoot(), "audio/amr", "历史.AMR", amr.length);
+             RandomAccessFile output = new RandomAccessFile(target, "rw")) {
+            audio.append(0, Base64.getEncoder().encodeToString(amr));
+            assertTrue(audio.writeIfEmpty(output.getChannel()));
+            output.seek(0);
+            assertFalse(audio.writeIfEmpty(output.getChannel()));
+        }
+        assertArrayEquals(amr, Files.readAllBytes(target.toPath()));
+        assertThrows(AudioStaging.UnsupportedFormat.class,
+                () -> new AudioStaging(cache.getRoot(), "audio/amr", "历史.wav", 1));
+    }
+
+    @Test public void allArchiveExtensionsHaveAnAudioType() throws IOException {
+        String[] pairs = {"mp3:mpeg", "m4a:mp4", "mp4:mp4", "webm:webm", "ogg:ogg",
+                "opus:ogg", "wav:wav", "aac:aac", "amr:amr", "flac:flac"};
+        for (String pair : pairs) {
+            String[] parts = pair.split(":");
+            String name = "原声." + parts[0];
+            try (AudioStaging audio = new AudioStaging(cache.getRoot(), "audio/" + parts[1], name, 1)) {
+                assertEquals(name, audio.name);
+            }
         }
     }
 
