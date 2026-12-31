@@ -68,7 +68,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/cloudPreview/app-cloudPreview.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
-          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50404' versionName='5.4.4'" "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='xyz.haoduoyu.personal.livepwa.preview2' versionCode='50405' versionName='5.4.5'" "$RUNNER_TEMP/preview-badging.txt"
           for permission in RECORD_AUDIO MODIFY_AUDIO_SETTINGS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE; do
             grep -F "uses-permission: name='android.permission.$permission'" "$RUNNER_TEMP/preview-badging.txt"
           done
@@ -965,7 +965,7 @@ jobs:
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }; mavenCentral()|g' settings.gradle
           python3 ../../.github/scripts/update_walkthrough.py prepare
           cp app/build.gradle "$RUNNER_TEMP/target.gradle"
-          sed -i "s/versionCode 50404/versionCode 50305/;s/versionName '5.4.4'/versionName '5.3.5'/" app/build.gradle
+          sed -i "s/versionCode 50405/versionCode 50305/;s/versionName '5.4.5'/versionName '5.3.5'/" app/build.gradle
           gradle --console=plain :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
           cp "$RUNNER_TEMP/target.gradle" app/build.gradle

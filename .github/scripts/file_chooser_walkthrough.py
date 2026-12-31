@@ -1,7 +1,7 @@
 """The real Android file picker with the signed APKs on an emulator.
 
 A page input with ``multiple`` asks the launcher shell for files. The published 5.4.0 is
-measured first, then this build is installed over it. Everything is synthetic: three tiny
+measured first, then this build is installed over it. Everything is synthetic: a 68:36 export and three tiny
 tone files made here, one local page on 127.0.0.1:8797 that only reports what it was given,
 no website, no upload and no recording from the phone.
 """
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import argparse
 import hashlib
+import io
 import json
 import math
 import re
@@ -25,6 +26,7 @@ ROOT = "http://127.0.0.1:8797"
 OUT = Path("validation/file-chooser")
 NAMES = ["hdy-pick-a.wav", "hdy-pick-b.wav", "hdy-pick-c.wav"]
 files = {}
+export_fixture = None
 events = []
 lock = threading.Lock()
 lines = []
@@ -54,6 +56,17 @@ for (const input of document.querySelectorAll('input')) {
   });
   input.addEventListener('cancel', () => send({event: 'cancel', input: input.id, seq: ++seq}));
 }
+const button = document.createElement('button');
+button.style.cssText = 'position:fixed;left:0;top:43vh;width:100%;height:14vh';
+button.textContent = 'synthetic export';
+button.onclick = async () => {
+  try {
+    const response = await fetch('/audio-fixture');
+    const saved = await window.HaoduoyuApp.saveAudio(await response.blob(), response.headers.get('X-Filename'));
+    await send({event:'export', saved});
+  } catch (e) { await send({event:'export', error:String(e)}); }
+};
+document.body.append(button);
 send({event: 'ready', agent: navigator.userAgent, kept: localStorage.getItem('installed-by')});
 localStorage.setItem('installed-by', localStorage.getItem('installed-by') || 'first');
 </script>"""
@@ -65,8 +78,13 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = b"" if self.path.startswith("/favicon") else PAGE.encode()
+        mime, filename = "text/html; charset=UTF-8", None
+        if self.path == "/audio-fixture":
+            body, mime, filename = export_fixture
         self.send_response(200 if body else 204)
-        self.send_header("Content-Type", "text/html; charset=UTF-8")
+        self.send_header("Content-Type", mime)
+        if filename:
+            self.send_header("X-Filename", filename)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -105,10 +123,11 @@ def wait(test, timeout, what):
     raise AssertionError("timed out: " + what)
 
 
-def tree():
-    """Visible nodes as (text, description, id, package, x, y)."""
+def tree(controls=False):
+    """Visible nodes as (text, description, id, package, x, y), optionally class/enabled/clickable."""
     for _ in range(8):
-        xml = sh("uiautomator dump /sdcard/hdy-view.xml >/dev/null 2>&1; cat /sdcard/hdy-view.xml 2>/dev/null")
+        xml = sh("rm -f /sdcard/hdy-view.xml && "
+                 "uiautomator dump /sdcard/hdy-view.xml >/dev/null 2>&1 && cat /sdcard/hdy-view.xml 2>/dev/null")
         start = xml.find("<hierarchy")
         if start >= 0:
             try:
@@ -120,8 +139,11 @@ def tree():
             for e in root.iter("node"):
                 box = [int(v) for v in re.findall(r"-?\d+", e.get("bounds", ""))]
                 if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
-                    nodes.append((e.get("text", ""), e.get("content-desc", ""), e.get("resource-id", ""),
-                                  e.get("package", ""), (box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+                    node = (e.get("text", ""), e.get("content-desc", ""), e.get("resource-id", ""),
+                            e.get("package", ""), (box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+                    if controls:
+                        node += (e.get("class", ""), e.get("enabled") == "true", e.get("clickable") == "true")
+                    nodes.append(node)
             return nodes
         time.sleep(0.5)
     return []
@@ -191,10 +213,10 @@ def open_picker(which):
     raise AssertionError("the page input did not open a picker: " + focus())
 
 
-def show_files(wanted):
+def show_files(wanted, controls=False):
     """Bring the synthetic files into view inside the picker. Returns the nodes."""
     def visible():
-        nodes = tree()
+        nodes = tree(controls=controls)
         return nodes if all(find(nodes, named(name)) for name in wanted) else None
     try:
         return wait(visible, 6, "files in the first picker view")
@@ -342,7 +364,7 @@ def before(apk):
 
 def after(apk, published):
     upgraded = start("this build", apk, False)
-    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.4", 50404, "first"), upgraded
+    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.5", 50405, "first"), upgraded
     assert (upgraded["first"], upgraded["uid"]) == (published["first"], published["uid"]), (published, upgraded)
     say(f"in-place upgrade: {published['name']} ({published['code']}) -> {upgraded['name']} ({upgraded['code']}), "
         "same uid and first install time, page storage kept")
@@ -394,6 +416,108 @@ def after(apk, published):
     assert all("refused=false" in shape for shape in shapes), shapes
     assert sum("files=2" in shape for shape in shapes) == 2 and sum("files=1" in shape for shape in shapes) == 2, shapes
     assert sum("code=0" in shape and "files=0" in shape for shape in shapes) == 1, shapes
+
+
+def export_audio():
+    global export_fixture
+    target = "/sdcard/Download/hdy-tone-2026-12-31.wav"
+    assert sh(f"test ! -e {target} && echo absent") == "absent"
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setparams((1, 1, 8000, 0, "NONE", "NONE"))
+        for part in range(14):
+            # Change frequency at each boundary, with zero phase at both ends.
+            tone = bytes(round(128 + 90 * math.sin(2 * math.pi * (330 + part) * i / 8000)) for i in range(8000))
+            audio.writeframes(tone * (300 if part < 13 else 216))
+    export_wav = buffer.getvalue()
+    assert len(export_wav) == 4116 * 8000 + 44
+    digest = hashlib.sha256(export_wav).hexdigest()
+
+    def open_export():
+        at = mark()
+        button = wait(lambda: find(tree(), named("synthetic export")), 20, "export button")
+        tap(*button[4:])
+        wait(lambda: "documentsui" in focus().lower() or since(at), 120, "system save dialog")
+        assert not since(at), since(at)
+        return at
+
+    def confirm_save():
+        confirm = wait(lambda: find(tree(), lambda n: n[0].lower() in {"save", "保存"}), 20, "save")
+        tap(*confirm[4:])
+
+    def outcome(at):
+        return wait(lambda: [e for e in since(at) if e["event"] == "export"], 60, "export result")
+
+    export_fixture = (export_wav, "audio/wav", "hdy-tone-2026-12-31.wav")
+    for save in (False, True):
+        at = open_export()
+        if save:
+            confirm_save()
+        else:
+            leave_picker()
+        result = outcome(at)
+        assert result == [{"event": "export", "saved": save}], result
+        if not save:
+            assert sh(f"test ! -e {target} && echo absent") == "absent"
+    assert sh(f"sha256sum {target}").split()[0] == digest
+    say(f"14 segments, 68:36, cancel then save, {len(export_wav)} bytes, SHA-256 {digest}")
+
+    amr = b"#!AMR\n" + bytes([0x7c]) * 50
+    export_fixture = (amr, "audio/amr", "hdy-history.amr")
+    at = open_export()
+    confirm_save()
+    assert outcome(at) == [{"event": "export", "saved": True}]
+    assert sh("sha256sum /sdcard/Download/hdy-history.amr").split()[0] == hashlib.sha256(amr).hexdigest()
+    say("Historical AMR saved byte for byte")
+
+    # Reuse the nonempty WAV just created through the same system provider.
+    # A duplicate suggested name alone may simply create a numbered copy.
+    existing = Path(target).name
+    # Android 14 DownloadManager re-derives audio/x-wav from .wav. DocumentsUI
+    # disables the existing row for the site's audio/wav even though it can create it.
+    # Keep that real first save above. Only the second, conflicting Blob uses the alias.
+    index = sh("content query --uri content://media/external_primary/downloads "
+               "--projection mime_type:_size:is_pending "
+               f"--where \"_display_name='{existing}'\"")
+    say("MediaStore for saved synthetic WAV: " + index)
+    export_fixture = (files[NAMES[1]], "audio/x-wav", "hdy-other.wav")
+    at = open_export()
+    old = find(show_files([existing], controls=True),
+               lambda n: n[3].endswith(".documentsui") and n[0] == existing and n[6].endswith("TextView"))
+    assert old, "saved WAV missing from DocumentsUI"
+    say(f"existing WAV for audio/x-wav: {old[2]} at {old[4:6]}, enabled={old[7]}, SHA-256 {digest}")
+    assert old[7], "DocumentsUI disabled the existing WAV for audio/x-wav"
+    tap(*old[4:6])
+
+    def control(stage):
+        if since(at):
+            raise AssertionError(f"picker ended before {stage}: {since(at)}")
+        nodes = [n for n in tree(controls=True) if n[3].endswith(".documentsui")]
+        # Log control roles and synthetic matches only, never arbitrary screen text.
+        say(f"{stage}: " + str([(n[2], n[4:9], existing in n[0]) for n in nodes
+                               if n[6].endswith(("Button", "EditText")) or existing in n[0]]))
+        selected = any(n[2] == "android:id/title" and n[6].endswith("EditText")
+                       and n[0] == existing for n in nodes)
+        dialog = any(n[2] == "android:id/message" and existing in n[0] for n in nodes)
+        if (stage == "save" and not selected) or (stage == "overwrite" and not dialog):
+            return None
+        labels = {"save", "保存"} if stage == "save" else {"ok", "确定", "replace", "替换", "覆盖"}
+        return find(nodes, lambda n: n[2] == "android:id/button1" and n[6].endswith("Button")
+                    and n[7] and n[8] and n[0].strip().lower() in labels)
+
+    try:
+        for stage in ("save", "overwrite"):
+            positive = wait(lambda: control(stage), 20, stage + " for the selected WAV")
+            say(f"tap {stage}: {positive[2]} at {positive[4:6]}")
+            tap(*positive[4:6])
+        refused = outcome(at)
+        assert len(refused) == 1 and "文件已有内容" in refused[0].get("error", "") and \
+            "换个文件名" in refused[0]["error"], refused
+    finally:
+        actual = sh(f"sha256sum {target}").split()[0]
+        say(f"existing WAV after picker: SHA-256 {actual}")
+        assert actual == digest, "saved WAV changed during replacement"
+    say("Confirmed overwrite refused, original SHA-256 unchanged")
 
 
 def push_fixture(path, dest):
@@ -470,6 +594,7 @@ def main():
     try:
         prepare_downloads()
         after(args.after, before(args.before))
+        export_audio()
         say("File picker walkthrough passed")
     except Exception as error:
         say("FAILED: " + repr(error))
