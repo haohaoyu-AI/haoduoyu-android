@@ -80,7 +80,7 @@ const { createHash } = require('node:crypto');
             if (!await rejected(save(small))) throw Error('wrong acknowledgement');
             mode = 'error';
             if (!await rejected(save(small))) throw Error('write failure');
-            for (const [code, message] of [['occupied','换个文件名'], ['format','格式']]) {
+            for (const [code, message] of [['occupied','文件已有内容，请换个文件名'], ['unverified','无法确认文件为空，请换个文件名'], ['format','格式']]) {
                 mode = code;
                 const error = await save(small).then(() => '', e => e.message);
                 if (!error.includes(message) || error.includes('空间')) throw Error('misleading error: ' + error);

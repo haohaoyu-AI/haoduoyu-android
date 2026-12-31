@@ -123,10 +123,11 @@ def wait(test, timeout, what):
     raise AssertionError("timed out: " + what)
 
 
-def tree():
-    """Visible nodes as (text, description, id, package, x, y)."""
+def tree(controls=False):
+    """Visible nodes as (text, description, id, package, x, y), optionally class/enabled/clickable."""
     for _ in range(8):
-        xml = sh("uiautomator dump /sdcard/hdy-view.xml >/dev/null 2>&1; cat /sdcard/hdy-view.xml 2>/dev/null")
+        xml = sh("rm -f /sdcard/hdy-view.xml && "
+                 "uiautomator dump /sdcard/hdy-view.xml >/dev/null 2>&1 && cat /sdcard/hdy-view.xml 2>/dev/null")
         start = xml.find("<hierarchy")
         if start >= 0:
             try:
@@ -138,8 +139,11 @@ def tree():
             for e in root.iter("node"):
                 box = [int(v) for v in re.findall(r"-?\d+", e.get("bounds", ""))]
                 if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
-                    nodes.append((e.get("text", ""), e.get("content-desc", ""), e.get("resource-id", ""),
-                                  e.get("package", ""), (box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+                    node = (e.get("text", ""), e.get("content-desc", ""), e.get("resource-id", ""),
+                            e.get("package", ""), (box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+                    if controls:
+                        node += (e.get("class", ""), e.get("enabled") == "true", e.get("clickable") == "true")
+                    nodes.append(node)
             return nodes
         time.sleep(0.5)
     return []
@@ -466,31 +470,45 @@ def export_audio():
     assert sh("sha256sum /sdcard/Download/hdy-history.amr").split()[0] == hashlib.sha256(amr).hexdigest()
     say("Historical AMR saved byte for byte")
 
-    # Select an existing synthetic WAV by tapping its row, not by supplying a
-    # duplicate title (which DocumentsUI may automatically disambiguate).
+    # Reuse the nonempty WAV just created through the same system provider.
+    # A duplicate suggested name alone may simply create a numbered copy.
+    existing = Path(target).name
     export_fixture = (files[NAMES[1]], "audio/wav", "hdy-other.wav")
     at = open_export()
-    old = find(show_files([NAMES[0]]), named(NAMES[0]))
+    old = find(show_files([existing]), lambda n: "documentsui" in n[3] and n[0] == existing)
+    assert old, "saved WAV missing from DocumentsUI"
+    say(f"select existing WAV: {old[2]} at {old[4:]}, SHA-256 {digest}")
     tap(*old[4:])
 
-    def replacement():
+    def control(stage):
         if since(at):
-            return True
-        nodes = tree()
-        return (find(nodes, lambda n: n[0].lower() in {"replace", "替换", "覆盖", "ok", "确定"})
-                or find(nodes, lambda n: n[0].lower() in {"save", "保存"}))
+            raise AssertionError(f"picker ended before {stage}: {since(at)}")
+        nodes = [n for n in tree(controls=True) if n[3].endswith(".documentsui")]
+        # Log control roles and synthetic matches only, never arbitrary screen text.
+        say(f"{stage}: " + str([(n[2], n[4:9], existing in n[0]) for n in nodes
+                               if n[6].endswith(("Button", "EditText")) or existing in n[0]]))
+        selected = any(n[2] == "android:id/title" and n[6].endswith("EditText")
+                       and n[0] == existing for n in nodes)
+        dialog = any(n[2] == "android:id/message" and existing in n[0] for n in nodes)
+        if (stage == "save" and not selected) or (stage == "overwrite" and not dialog):
+            return None
+        labels = {"save", "保存"} if stage == "save" else {"ok", "确定", "replace", "替换", "覆盖"}
+        return find(nodes, lambda n: n[2] == "android:id/button1" and n[6].endswith("Button")
+                    and n[7] and n[8] and n[0].strip().lower() in labels)
 
-    # Some DocumentsUI builds go directly to the confirmation dialog.
-    for _ in range(2):
-        answer = wait(replacement, 20, "replacement dialog or export refusal")
-        if answer is True:
-            break
-        tap(*answer[4:])
-        time.sleep(0.6)
-    refused = outcome(at)
-    assert len(refused) == 1 and "换个文件名" in refused[0].get("error", ""), refused
-    assert sh("sha256sum /sdcard/Download/" + NAMES[0]).split()[0] == hashlib.sha256(files[NAMES[0]]).hexdigest()
-    say("Existing WAV refused after selecting its row, original SHA-256 unchanged")
+    try:
+        for stage in ("save", "overwrite"):
+            positive = wait(lambda: control(stage), 20, stage + " for the selected WAV")
+            say(f"tap {stage}: {positive[2]} at {positive[4:6]}")
+            tap(*positive[4:6])
+        refused = outcome(at)
+        assert len(refused) == 1 and "文件已有内容" in refused[0].get("error", "") and \
+            "换个文件名" in refused[0]["error"], refused
+    finally:
+        actual = sh(f"sha256sum {target}").split()[0]
+        say(f"existing WAV after picker: SHA-256 {actual}")
+        assert actual == digest, "saved WAV changed during replacement"
+    say("Confirmed overwrite refused, original SHA-256 unchanged")
 
 
 def push_fixture(path, dest):

@@ -114,18 +114,22 @@ public final class AudioExport {
         // CREATE_DOCUMENT can return an existing URI after a replacement prompt.
         // Never delete that URI, even on cancellation, a stale result or an I/O error.
         try (ParcelFileDescriptor probe = resolver.openFileDescriptor(uri, "r")) {
-            if (probe == null || probe.getStatSize() != 0) return "occupied";
+            long size = probe == null ? -1 : probe.getStatSize();
+            if (size < 0) return "unverified";
+            if (size > 0) return "occupied";
         } catch (IOException | RuntimeException unknown) {
-            return "occupied";
+            return "unverified";
         }
 
         // "rw" does not request truncation. Recheck the actual destination descriptor
         // before writing. Providers that cannot establish an empty regular file fail closed.
         try (ParcelFileDescriptor target = resolver.openFileDescriptor(uri, "rw")) {
-            if (target == null || target.getStatSize() != 0) return "occupied";
+            long size = target == null ? -1 : target.getStatSize();
+            if (size < 0) return "unverified";
+            if (size > 0) return "occupied";
             try (ParcelFileDescriptor.AutoCloseOutputStream out =
                          new ParcelFileDescriptor.AutoCloseOutputStream(target)) {
-                return audio.writeIfEmpty(out.getChannel()) ? "saved" : "occupied";
+                return audio.writeIfEmpty(out.getChannel()) ? "saved" : "unverified";
             }
         } catch (IOException | RuntimeException failed) {
             return "error";
