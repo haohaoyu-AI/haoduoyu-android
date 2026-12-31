@@ -43,6 +43,11 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import xyz.haoduoyu.personal.pwa.AudioExport;
+import xyz.haoduoyu.personal.pwa.LiveSite;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -65,6 +70,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService fileChecks = Executors.newSingleThreadExecutor();
     private String backScript;
     private WebView web;
+    private AudioExport audioExport;
+    private String audioScript;
     private FrameLayout webFrame;
     private LinearLayout errorPanel;
     private TextView errorText;
@@ -97,6 +104,7 @@ public final class MainActivity extends Activity {
         recoveryPromptShown = savedState != null && savedState.getBoolean("recoveryPromptShown", false);
         buildLayout();
         backScript = readBackScript();
+        audioExport = new AudioExport(this);
         createWebView();
         legacy = LegacyRecoveryRuntime.get(this);
         refreshLegacy();
@@ -209,6 +217,15 @@ public final class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(false);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        audioScript = "(() => { if (window !== top || location.origin !== '" + LiveSite.ORIGIN
+                + "' || window.HaoduoyuApp) return; const api = " + audioExport.script()
+                + "; if (api.audioDownload) Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze(api)}); })()";
+        try {
+            audioExport.install(web, LiveSite.ORIGIN);
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(web, audioScript, java.util.Collections.singleton(LiveSite.ORIGIN));
+            }
+        } catch (RuntimeException unavailable) { /* Retry injection on page finish. */ }
         web.setWebViewClient(new BrowserClient());
         web.setWebChromeClient(new ChromeClient());
         web.setDownloadListener((url, userAgent, disposition, mime, length) -> {
@@ -319,6 +336,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            audioExport.leaveDocument();
             if (!UrlPolicy.isTrustedWebsite(url)) {
                 view.stopLoading();
                 failed = true;
@@ -346,6 +364,7 @@ public final class MainActivity extends Activity {
             if (web != view || !UrlPolicy.isTrustedWebsite(url)) return;
             CookieManager.getInstance().flush();
             if (failed) return; // WebView can call onPageFinished even after a network/TLS failure.
+            view.evaluateJavascript(audioScript, null);
             final int ticket = ++loadGeneration;
             progress.setVisibility(View.GONE);
             errorPanel.setVisibility(View.GONE);
@@ -383,6 +402,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            audioExport.leaveDocument();
             cancelFileChooser();
             ++loadGeneration;
             ++backGeneration;
@@ -493,6 +513,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (audioExport != null && audioExport.result(request, result, data)) return;
         if (request != activeFileRequest || fileCallback == null) return;
         if (result != RESULT_OK) { cancelFileChooser(); return; }
         final ValueCallback<Uri[]> pending = fileCallback;
@@ -627,6 +648,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (audioExport != null) audioExport.leaveDocument();
         handler.removeCallbacksAndMessages(null);
         if (legacy != null) legacy.unlisten(legacyListener);
         if (connectivity != null && networkCallback != null) {

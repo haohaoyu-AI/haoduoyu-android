@@ -1,7 +1,7 @@
 """The real Android file picker with the signed APKs on an emulator.
 
 A page input with ``multiple`` asks the launcher shell for files. The published 5.4.0 is
-measured first, then this build is installed over it. Everything is synthetic: three tiny
+measured first, then this build is installed over it. Everything is synthetic: a 68:36 export and three tiny
 tone files made here, one local page on 127.0.0.1:8797 that only reports what it was given,
 no website, no upload and no recording from the phone.
 """
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import argparse
 import hashlib
+import io
 import json
 import math
 import re
@@ -25,6 +26,7 @@ ROOT = "http://127.0.0.1:8797"
 OUT = Path("validation/file-chooser")
 NAMES = ["hdy-pick-a.wav", "hdy-pick-b.wav", "hdy-pick-c.wav"]
 files = {}
+export_wav = b""
 events = []
 lock = threading.Lock()
 lines = []
@@ -54,6 +56,17 @@ for (const input of document.querySelectorAll('input')) {
   });
   input.addEventListener('cancel', () => send({event: 'cancel', input: input.id, seq: ++seq}));
 }
+const button = document.createElement('button');
+button.style.cssText = 'position:fixed;left:0;top:43vh;width:100%;height:14vh';
+button.textContent = 'synthetic export';
+button.onclick = async () => {
+  try {
+    const source = await (await fetch('/fixture.wav')).blob();
+    const saved = await window.HaoduoyuApp.saveAudio(source, 'hdy-tone-2026-12-31.wav');
+    await send({event:'export', saved});
+  } catch (e) { await send({event:'export', error:String(e)}); }
+};
+document.body.append(button);
 send({event: 'ready', agent: navigator.userAgent, kept: localStorage.getItem('installed-by')});
 localStorage.setItem('installed-by', localStorage.getItem('installed-by') || 'first');
 </script>"""
@@ -65,8 +78,10 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = b"" if self.path.startswith("/favicon") else PAGE.encode()
+        if self.path == "/fixture.wav":
+            body = export_wav
         self.send_response(200 if body else 204)
-        self.send_header("Content-Type", "text/html; charset=UTF-8")
+        self.send_header("Content-Type", "audio/wav" if self.path == "/fixture.wav" else "text/html; charset=UTF-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -342,7 +357,7 @@ def before(apk):
 
 def after(apk, published):
     upgraded = start("this build", apk, False)
-    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.4", 50404, "first"), upgraded
+    assert (upgraded["name"], upgraded["code"], upgraded["kept"]) == ("5.4.5", 50405, "first"), upgraded
     assert (upgraded["first"], upgraded["uid"]) == (published["first"], published["uid"]), (published, upgraded)
     say(f"in-place upgrade: {published['name']} ({published['code']}) -> {upgraded['name']} ({upgraded['code']}), "
         "same uid and first install time, page storage kept")
@@ -394,6 +409,39 @@ def after(apk, published):
     assert all("refused=false" in shape for shape in shapes), shapes
     assert sum("files=2" in shape for shape in shapes) == 2 and sum("files=1" in shape for shape in shapes) == 2, shapes
     assert sum("code=0" in shape and "files=0" in shape for shape in shapes) == 1, shapes
+
+
+def export_audio():
+    global export_wav
+    target = "/sdcard/Download/hdy-tone-2026-12-31.wav"
+    assert sh(f"test ! -e {target} && echo absent") == "absent"
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setparams((1, 1, 8000, 0, "NONE", "NONE"))
+        for part in range(14):
+            # Change frequency at each boundary, with zero phase at both ends.
+            tone = bytes(round(128 + 90 * math.sin(2 * math.pi * (330 + part) * i / 8000)) for i in range(8000))
+            audio.writeframes(tone * (300 if part < 13 else 216))
+    export_wav = buffer.getvalue()
+    assert len(export_wav) == 4116 * 8000 + 44
+    digest = hashlib.sha256(export_wav).hexdigest()
+    for save in (False, True):
+        at = mark()
+        button = wait(lambda: find(tree(), named("synthetic export")), 20, "export button")
+        tap(*button[4:])
+        wait(lambda: "documentsui" in focus().lower() or since(at), 120, "system save dialog")
+        assert not since(at), since(at)
+        if save:
+            confirm = wait(lambda: find(tree(), lambda n: n[0].lower() in {"save", "保存"}), 20, "save")
+            tap(*confirm[4:])
+        else:
+            leave_picker()
+        result = wait(lambda: [e for e in since(at) if e["event"] == "export"], 60, "export result")
+        assert result == [{"event": "export", "saved": save}], result
+        if not save:
+            assert sh(f"test ! -e {target} && echo absent") == "absent"
+    assert sh(f"sha256sum {target}").split()[0] == digest
+    say(f"14 segments, 68:36, cancel then save, {len(export_wav)} bytes, SHA-256 {digest}")
 
 
 def push_fixture(path, dest):
@@ -470,6 +518,7 @@ def main():
     try:
         prepare_downloads()
         after(args.after, before(args.before))
+        export_audio()
         say("File picker walkthrough passed")
     except Exception as error:
         say("FAILED: " + repr(error))

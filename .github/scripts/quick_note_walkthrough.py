@@ -295,7 +295,7 @@ def back_leaves_on_second_press():
 
 
 def summary():
-    lines = ["# 大麦克风走查（5.4.4，CI 模拟器，线上同一版网站）", "",
+    lines = ["# 大麦克风走查（5.4.5，CI 模拟器，线上同一版网站）", "",
              f"- APK SHA-256：`{report.get('apk_sha256')}`",
              f"- 网页版本：haoduoyu-web `{report.get('web_commit')}`（网站 {report.get('web_build')}）",
              f"- 屏幕：{report.get('display')}", ""]

@@ -75,6 +75,7 @@ public final class PwaShellActivity extends Activity {
     private int generation;
     private boolean imeVisible;
     private WebView web;
+    private AudioExport audioExport;
     private final Runnable retry = () -> {
         if (fallback.showing() && online() && web != null) {
             fallback.connecting();
@@ -102,6 +103,7 @@ public final class PwaShellActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        audioExport = new AudioExport(this);
         showLecture = getIntent() != null && LectureService.OPEN.equals(getIntent().getAction());
         createdAt = SystemClock.uptimeMillis();
         synthetic = SyntheticBackend.from(this, getIntent());
@@ -267,7 +269,7 @@ public final class PwaShellActivity extends Activity {
                 + "const {type, action, id, maxMs, stream, textOnly} = detail;"
                 + "const pageOwner = window.__recordingOwner?.() || '';"
                 + "port.postMessage(JSON.stringify({type, action, id, maxMs, stream, textOnly, pageOwner})); });"
-                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({nativeLecture:connected,nativeTextOnly:connected,localPreview:"
+                + "Object.defineProperty(window,'HaoduoyuApp',{value:Object.freeze({...(" + audioExport.script() + "),nativeLecture:connected,nativeTextOnly:connected,localPreview:"
                 + (PhonePreview.available(this) ? "connected" : "false") + ",nativeRecord:connected,nativeRecordStream:"
                 + (NativeRecording.LIVE_SUPPORTED ? "connected" : "false") + ",version:"
                 + JSONObject.quote(BuildConfig.VERSION_NAME) + ",buildTime:" + JSONObject.quote(BuildConfig.BUILD_TIME)
@@ -311,6 +313,7 @@ public final class PwaShellActivity extends Activity {
                         });
                 voicePortInstalled = true;
             }
+            audioExport.install(web, origin);
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 metadataRegistration = WebViewCompat.addDocumentStartJavaScript(web, appMetadataScript(),
                         Collections.singleton(origin));
@@ -901,6 +904,7 @@ public final class PwaShellActivity extends Activity {
     }
 
     private void leaveVoiceDocument() {
+        audioExport.leaveDocument();
         playback.stop();
         cloud.forget();
         // A page reload, renderer loss or Activity recreation can outlast a
@@ -1088,6 +1092,7 @@ public final class PwaShellActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (audioExport.result(code, result, data)) return;
         if (code != FILE_REQUEST || fileCallback == null) return;
         // Answer the page exactly once, also when it asks again from inside the answer.
         ValueCallback<Uri[]> pending = fileCallback;
